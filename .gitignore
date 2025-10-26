@@ -9,6 +9,7 @@ Desktop.ini
 # IDE/Editor
 .idea/
 .vscode/
+.vs/
 *.iml
 
 # Logs & temps
@@ -35,7 +36,7 @@ logs/
 [Ll]ogs/
 [Mm]emoryCaptures/
 [Rr]ecordings/
-UserSettings/
+[Uu]ser[Ss]ettings/
 sysinfo.txt
 
 # Rider/VS 생성물
@@ -55,6 +56,13 @@ sysinfo.txt
 [Aa]sset[Bb]undles/
 aa/*
 !/aa/README*
+
+ServerData/
+Assets/StreamingAssets/aa/
+**/cache/
+**/_cache/
+*.bak
+*.tmp
 
 ############################################
 # Android/Kotlin (Wear OS 포함)
