@@ -1,0 +1,11 @@
+﻿namespace App.Infra
+{
+    /// <summary>프로젝트에서 사용하는 씬 Asset 경로를 한 곳에 모아 관리하는 상수 집합.</summary>
+
+    public static class SceneIds
+    {
+        public const string Bootstrap = "Assets/Scenes/_Bootstrap.unity";
+        public const string Title = "Assets/Scenes/Title.unity";
+        public const string MainMenu = "Assets/Scenes/MainMenu.unity";
+    }
+}

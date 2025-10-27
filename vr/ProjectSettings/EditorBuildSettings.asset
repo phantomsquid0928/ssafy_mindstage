@@ -8,6 +8,12 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/_Bootstrap.unity
     guid: 99c9720ab356a0642a771bea13969a05
+  - enabled: 1
+    path: Assets/Scenes/Title.unity
+    guid: 00dd675f41636e4469fe0740a48d6cab
+  - enabled: 1
+    path: Assets/Scenes/MainMenu.unity
+    guid: ee89f68ce8fe3144cb565ce820543d32
   m_configObjects:
     Unity.XR.Oculus.Settings: {fileID: 11400000, guid: 622edcd2a78257a4f930e667b91ab465,
       type: 2}
