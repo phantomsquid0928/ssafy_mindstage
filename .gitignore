@@ -133,6 +133,7 @@ __pycache__/
 venv/
 ENV/
 env/
+aienv/
 
 # 패키징/배포
 dist/
