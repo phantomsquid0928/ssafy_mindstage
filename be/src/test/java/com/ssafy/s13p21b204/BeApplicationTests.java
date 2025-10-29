@@ -1,4 +1,4 @@
-package com.ssafy.s13p21b204.be;
+package com.ssafy.s13p21b204;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
