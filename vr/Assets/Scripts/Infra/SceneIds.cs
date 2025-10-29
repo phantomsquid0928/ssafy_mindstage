@@ -7,5 +7,7 @@
         public const string Bootstrap = "Assets/Scenes/_Bootstrap.unity";
         public const string Title = "Assets/Scenes/Title.unity";
         public const string MainMenu = "Assets/Scenes/MainMenu.unity";
+        public const string ResumeList = "Assets/Scenes/ResumeList.unity";
+        public const string ResumeEdit = "Assets/Scenes/ResumeEdit.unity";
     }
 }
