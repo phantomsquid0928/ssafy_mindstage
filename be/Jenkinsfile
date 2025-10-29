@@ -3,10 +3,8 @@ pipeline {
 
     environment {
         TZ = "Asia/Seoul"
-
-        SRV_DIR        = "/srv"
-
-        BE_DIR         = "/workspace/backend/be"
+        SRV_DIR = "/srv"
+        BE_DIR = "/workspace/backend/be"
     }
 
     options {
@@ -15,23 +13,12 @@ pipeline {
 
     stages {
 
-        stage('Checkout develop') {
-            steps {
-                git(
-                    url: 'https://lab.ssafy.com/s13-final/S13P31B204.git',
-                    branch: 'develop',
-                    credentialsId: 'gitlab-personal'
-                )
-            }
-        }
-
         stage('Detect changes in be/') {
             steps {
                 script {
                     def changed = true
 
                     if (currentBuild.rawBuild.getPreviousBuild() != null) {
-
                         def diffOutput = sh(
                             script: """
                                 git fetch origin develop
