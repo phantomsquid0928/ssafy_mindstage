@@ -57,6 +57,9 @@ dependencies {
 	testImplementation 'org.springframework.security:spring-security-test'
 	runtimeOnly 'com.h2database:h2'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	implementation platform("software.amazon.awssdk:bom:2.25.66")
+	implementation "software.amazon.awssdk:s3"
+
 }
 
 tasks.named('test') {
