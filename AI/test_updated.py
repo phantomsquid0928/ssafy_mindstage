@@ -1,158 +1,166 @@
-#fastapi test code with mysql integration ? will be fastapi endpoint.
-
-
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+from typing import List, Dict, Any, Optional, Union
 import whisper
 import tempfile
 import os
-import shutil
-import mysql.connector
-from mysql.connector import Error
-from typing import Optional, Dict, Any, List
+from pathlib import Path
+import boto3
+from gtts import gTTS
+import uuid
+from datetime import datetime
 import json
 from pathlib import Path
+import pytesseract
+from PIL import Image
+import io
 
-# Language model imports (modify based on your actual models)
+# Import question generation model
 import sys
 sys.path.append(str(Path(__file__).parent))
-from models import *  # Import your custom models
+from models.question_model import generate_questions_from_context
 
-# Database configuration
-DB_CONFIG = {
-    "host": "localhost",  # Replace with actual host
-    "user": "your_username",  # Replace with actual username
-    "password": "your_password",  # Replace with actual password
-    "database": "interview_db",  # Replace with actual database name
-}
+# Request/Response Models
+class S3Input(BaseModel):
+    s3_key: str
 
-# Dummy table names (replace with actual ones once decided)
-TABLES = {
-    "resumes": "resumes",
-    "interviews": "interviews",
-    "resume_questions": "questions",
-    "resume_answers": "answers",
-    "jd_texts": "job_postings",
-    "companys": "companys",
-    "interview_questions": "dummy_interview_questions",
-    "interview_answers": "dummy_interview_answers"
-}
+class TextResponse(BaseModel):
+    status: str
+    text: str
 
-def get_db_connection():
-    """Create and return a database connection"""
+class S3ListResponse(BaseModel):
+    status: str
+    s3_keys: List[str]
+
+class ResumeQA(BaseModel):
+    question: str
+    answer: str
+
+class InterviewInput(BaseModel):
+    jd: str
+    resume: List[ResumeQA]
+    qna_history: List[Dict[str, str]] = []  # list of {question: str, answer: str}, empty for initial stage
+
+class EndInterviewInput(BaseModel):
+    jd: str
+    resume: List[ResumeQA]
+    qna_history: List[Dict[str, str]]
+    s3_keys: List[str]
+
+# AWS S3 Configuration
+AWS_ACCESS_KEY = os.getenv("AWS_ACCESS_KEY", "your_access_key")
+AWS_SECRET_KEY = os.getenv("AWS_SECRET_KEY", "your_secret_key")
+AWS_REGION = os.getenv("AWS_REGION", "ap-northeast-2")  # Seoul region
+S3_BUCKET = os.getenv("S3_BUCKET", "interview-recordings")
+
+# Initialize AWS clients
+try:
+    s3_client = boto3.client(
+        's3',
+        aws_access_key_id=AWS_ACCESS_KEY,
+        aws_secret_access_key=AWS_SECRET_KEY,
+        region_name=AWS_REGION
+    )
+except Exception as e:
+    print(f"Warning: Failed to initialize S3 client: {e}")
+    s3_client = None
+
+async def text_to_speech(text: str, lang: str = 'en') -> str:
+    """
+    Convert text to speech using gTTS and save to temporary file
+    Returns: path to temporary wav file
+    """
     try:
-        connection = mysql.connector.connect(**DB_CONFIG)
-        return connection
-    except Error as e:
-        print(f"Error connecting to MySQL: {e}")
-        raise HTTPException(status_code=500, detail="Database connection error")
+        # Create unique filename
+        temp_file = f"/tmp/tts_{uuid.uuid4()}.wav"
+        
+        # Generate TTS
+        tts = gTTS(text=text, lang=lang)
+        tts.save(temp_file)
+        
+        return temp_file
+    except Exception as e:
+        print(f"TTS generation failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to generate speech")
 
-async def store_resume_text(resume_id: int, text: str) -> bool:
-    """Store resume OCR text in database"""
-    connection = get_db_connection()
+async def upload_to_s3(file_path: str, folder: str = "questions") -> str:
+    """
+    Upload file to S3 and return the S3 key
+    """
+    if not s3_client:
+        raise HTTPException(status_code=500, detail="S3 client not initialized")
+    
     try:
-        cursor = connection.cursor()
-        query = f"""
-        INSERT INTO {TABLES['resumes']} (resume_id, ocr_text, created_at)
-        VALUES (%s, %s, NOW())
-        ON DUPLICATE KEY UPDATE ocr_text = %s, updated_at = NOW()
-        """
-        cursor.execute(query, (resume_id, text, text))
-        connection.commit()
-        return True
-    except Error as e:
-        print(f"Error storing resume text: {e}")
-        return False
+        # Generate S3 key with timestamp and uuid for uniqueness
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = Path(file_path).name
+        s3_key = f"{folder}/{timestamp}_{filename}"
+        
+        # Upload file
+        s3_client.upload_file(file_path, S3_BUCKET, s3_key)
+        
+        return s3_key
+    except Exception as e:
+        print(f"S3 upload failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to upload to S3")
     finally:
-        if connection.is_connected():
-            cursor.close()
-            connection.close()
+        # Cleanup temporary file
+        try:
+            os.remove(file_path)
+        except:
+            pass
 
-async def get_interview_state(interview_id: int) -> Optional[Dict[str, Any]]:
-    """Get interview state from database"""
-    connection = get_db_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        query = f"""
-        SELECT i.*, q.current_question, q.question_number
-        FROM {TABLES['interviews']} i
-        LEFT JOIN {TABLES['interview_questions']} q ON i.interview_id = q.interview_id
-        WHERE i.interview_id = %s
-        """
-        cursor.execute(query, (interview_id,))
-        return cursor.fetchone()
-    except Error as e:
-        print(f"Error getting interview state: {e}")
-        return None
-    finally:
-        if connection.is_connected():
-            cursor.close()
-            connection.close()
+async def generate_and_upload_tts(text: str, folder: str = "questions") -> str:
+    """
+    Generate TTS for text and upload to S3
+    Returns: S3 key of uploaded file
+    """
+    # Generate TTS file
+    wav_path = await text_to_speech(text)
+    
+    # Upload to S3 and get key
+    s3_key = await upload_to_s3(wav_path, folder)
+    
+    return s3_key
+# async def get_interview_context(interview_id: int) -> Dict[str, Any]:
+#     """Get complete interview context including JD, resume, and QnA history"""
+#     connection = get_db_connection()
+#     try:
+#         cursor = connection.cursor(dictionary=True)
+#         # Get resume and JD text
+#         query = f"""
+#         SELECT r.resume_text, j.jd_text, i.interview_id
+#         FROM {TABLES['interviews']} i
+#         JOIN {TABLES['resumes']} r ON i.resume_id = r.resume_id
+#         LEFT JOIN job_descriptions j ON i.job_id = j.job_id
+#         WHERE i.interview_id = %s
+#         """
+#         cursor.execute(query, (interview_id,))
+#         base_context = cursor.fetchone()
 
-async def store_interview_answer(interview_id: int, answer_text: str, question_number: int) -> bool:
-    """Store interview answer in database"""
-    connection = get_db_connection()
-    try:
-        cursor = connection.cursor()
-        query = f"""
-        INSERT INTO {TABLES['interview_answers']} 
-        (interview_id, question_number, answer_text, created_at)
-        VALUES (%s, %s, %s, NOW())
-        """
-        cursor.execute(query, (interview_id, question_number, answer_text))
-        connection.commit()
-        return True
-    except Error as e:
-        print(f"Error storing interview answer: {e}")
-        return False
-    finally:
-        if connection.is_connected():
-            cursor.close()
-            connection.close()
+#         # Get QnA history #FINISHED 
+#         query = f"""
+#         SELECT q.content as question, a.content as answer
+#         FROM {TABLES['interview_answers']} a
+#         JOIN {TABLES['interview_questions']} q USING (interview_question_id)
+#         WHERE interview_id = %s
+#         ORDER BY interview_question_id
+#         """
+#         cursor.execute(query, (interview_id,))
+#         qna_history = cursor.fetchall() #null or some list -> null : initial, some list : after first answer
 
-# Dummy S3 configuration
-S3_SERVER = "https://dummy-s3-server.com"
-S3_BUCKET = "interview-recordings"
-
-# TODO : implement actual logic <- especially query parts
-async def get_interview_context(interview_id: int) -> Dict[str, Any]:
-    """Get complete interview context including JD, resume, and QnA history"""
-    connection = get_db_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        # Get resume and JD text
-        query = f"""
-        SELECT r.resume_text, j.jd_text, i.interview_id
-        FROM {TABLES['interviews']} i
-        JOIN {TABLES['resumes']} r ON i.resume_id = r.resume_id
-        LEFT JOIN job_descriptions j ON i.job_id = j.job_id
-        WHERE i.interview_id = %s
-        """
-        cursor.execute(query, (interview_id,))
-        base_context = cursor.fetchone()
-
-        # Get QnA history #FINISHED 
-        query = f"""
-        SELECT q.content as question, a.content as answer
-        FROM {TABLES['interview_answers']} a
-        JOIN {TABLES['interview_questions']} q USING (interview_question_id)
-        WHERE interview_id = %s
-        ORDER BY interview_question_id
-        """
-        cursor.execute(query, (interview_id,))
-        qna_history = cursor.fetchall() #null or some list -> null : initial, some list : after first answer
-
-        return {
-            "resume_text": base_context["resume_text"],
-            "jd_text": base_context["jd_text"],
-            "qna_history": qna_history
-        }
-    except Error as e:
-        print(f"Error getting interview context: {e}")
-        raise HTTPException(status_code=500, detail="Failed to get interview context")
-    finally:
-        if connection.is_connected():
-            cursor.close()
-            connection.close()
+#         return {
+#             "resume_text": base_context["resume_text"],
+#             "jd_text": base_context["jd_text"],
+#             "qna_history": qna_history
+#         }
+#     except Error as e:
+#         print(f"Error getting interview context: {e}")
+#         raise HTTPException(status_code=500, detail="Failed to get interview context")
+#     finally:
+#         if connection.is_connected():
+#             cursor.close()
+#             connection.close()
 
 async def generate_questions(context: Dict[str, Any]) -> List[str]:
     """
@@ -204,147 +212,176 @@ async def generate_interview_report(context: Dict[str, Any]) -> str:
 
 def get_wav_from_s3(s3key: str) -> str:
     """
-    Dummy function to simulate getting a WAV file from S3
-    Returns: Path to the downloaded WAV file (dummy path for now)
+    Download a WAV file from S3
+    Returns: Path to the downloaded WAV file
     """
-    # In reality, this would use boto3 to access S3
-    # For now, just return a dummy path
-    dummy_path = f"/tmp/{s3key}.wav"
-    print(f"Accessing WAV file from S3: {S3_SERVER}/{S3_BUCKET}/{s3key}")
-    return dummy_path
+    if not s3_client:
+        raise HTTPException(status_code=500, detail="S3 client not initialized")
+    
+    try:
+        # Create local path for downloaded file
+        local_path = f"/tmp/download_{uuid.uuid4()}_{Path(s3key).name}"
+        
+        # Download file from S3
+        s3_client.download_file(S3_BUCKET, s3key, local_path)
+        
+        return local_path
+    except Exception as e:
+        print(f"Failed to download from S3: {e}")
+        raise HTTPException(status_code=500, detail="Failed to download audio file")
 
 
 app = FastAPI()
-model = whisper.load_model("small")
+whisper_model = whisper.load_model("small")
 
-states = {} #store interview states per user
+class OCRRequest(BaseModel):
+    s3_key: str
+    ocr_type: str = "tesseract"  # "tesseract" or "custom"
 
-#get : resume_id, pdf file        : out 을 텍스트로만 해도 되나? (spring에 맡기기)
-#out : success / fail, if suc, then store result text to db
-@app.post("/api/v1/ocr/{resume_id}")
-async def s(resume_id: int, file: UploadFile = File(...)):
+@app.post("/api/v1/ocr", response_model=TextResponse)
+async def perform_ocr(input_data: OCRRequest):
     """
-    Process OCR on uploaded PDF and store result in database
+    Process OCR on image from S3 and return extracted text
+    Supports both Tesseract OCR and custom model (dummy for now)
     """
-    print(f"Received file: {file.filename}")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
-        tmp.write(await file.read())
-        tmp_path = tmp.name
-
     try:
-        # result = model.transcribe(tmp_path)
-        # text = result["text"]
-        dummy_text = "Dummy OCR text for testing"  # Replace with actual OCR result
+        # Download image from S3
+        local_path = None
+        try:
+            local_path = get_wav_from_s3(input_data.s3_key)  # Reusing the download function
+            
+            if input_data.ocr_type == "tesseract":
+                # Use Tesseract OCR
+                try:
+                    image = Image.open(local_path)
+                    text = pytesseract.image_to_string(image)
+                except Exception as e:
+                    print(f"Tesseract OCR failed: {e}")
+                    text = "Error: Tesseract OCR processing failed"
+            else:
+                # Custom model (dummy implementation)
+                text = (
+                    f"[Custom Model OCR Result]\n"
+                    f"Processed file: {input_data.s3_key}\n"
+                    f"Mock detected text: This is a simulation of custom OCR model output.\n"
+                    f"Confidence: 0.95"
+                )
+        finally:
+            # Cleanup downloaded file
+            if local_path and os.path.exists(local_path):
+                os.remove(local_path)
         
-        success = await store_resume_text(resume_id, dummy_text)
-        if not success:
-            raise HTTPException(status_code=500, detail="Failed to store resume text")
-        
-        return {"status": "success", "resume_id": resume_id}
-    finally:
-        os.remove(tmp_path)
+        return TextResponse(
+            status="success",
+            text=text
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
-#initially create interview questions for user
-@app.post("/api/v1/interview/start/{interview_id}/{s3key}")
-async def s1(interview_id: int, s3key: str):
+@app.post("/api/v1/interview/start", response_model=S3ListResponse)
+async def s1(input_data: InterviewInput):
     """
-    Initialize interview session and generate initial questions
-    Returns s3_keys for generated TTS wav files (dummy for now)
+    Generate interview questions based on JD and resume
+    Returns list of S3 keys for the generated TTS audio files:
+    - If qna_history is empty (initial stage): returns multiple questions
+    - If qna_history has items (middle stage): returns single question
     """
-    # Get complete context including JD and resume
-    context = await get_interview_context(interview_id)
-    
-    # Generate initial questions using language model
-    questions = await generate_questions(context)
-    
-    # TODO: In next patch - Generate TTS for questions and upload to S3
-    # For now, return dummy s3 keys
-    question_wavs = [f"question_{i}_{interview_id}.wav" for i in range(len(questions))]
-    
-    # Store questions in database
-    connection = get_db_connection()
     try:
-        cursor = connection.cursor()
-        for i, (question, wav_key) in enumerate(zip(questions, question_wavs)):
-            query = f"""
-            INSERT INTO {TABLES['interview_questions']}
-            (interview_id, question_number, question, wav_s3_key)
-            VALUES (%s, %s, %s, %s)
-            """
-            cursor.execute(query, (interview_id, i+1, question, wav_key))
-        connection.commit()
-    finally:
-        if connection.is_connected():
-            cursor.close()
-            connection.close()
-    
-    return {
-        "status": "started",
-        "questions": questions,
-        "s3_keys": question_wavs
-    }
-
-#with current db context, generate next question
-@app.post("/api/v1/interview/answer/{interview_id}/{s3key}")
-async def s2(interview_id: int, s3key: str):
-    """
-    Process answer and generate next question based on context
-    """
-    # Get complete context including previous QnA
-    context = await get_interview_context(interview_id)
-    
-    # Generate next question using language model
-    next_question = await generate_next_question(context)
-    
-    # TODO: In next patch - Generate TTS for question and upload to S3
-    # For now, return dummy s3 key
-    question_wav = f"question_next_{interview_id}.wav"
-    
-    # Store new question
-    connection = get_db_connection()
-    try:
-        cursor = connection.cursor()
-        query = f"""
-        INSERT INTO {TABLES['interview_questions']}
-        (interview_id, question_number, question, wav_s3_key)
-        VALUES (%s, %s, %s, %s)
-        """
-        next_question_num = len(context['qna_history']) + 1
-        cursor.execute(query, (interview_id, next_question_num, next_question, question_wav))
-        connection.commit()
-    finally:
-        if connection.is_connected():
-            cursor.close()
-            connection.close()
-    
-    return {
-        "status": "processed",
-        "next_question": next_question,
-        "s3_key": question_wav
-    }
-
-#end interview session
-@app.get("/api/v1/interview/end/{interview_id}/{s3key}")
-async def s3(interview_id: int, s3key: str):
-    """
-    End interview and generate final report
-    """
-    # Get complete interview context
-    context = await get_interview_context(interview_id)
-    context['interview_id'] = interview_id  # Add interview_id for report generation
-    
-    # Generate interview report
-    report_path = await generate_interview_report(context)
-    
-    # TODO: In production, would upload report to S3 or appropriate storage
-    
-    return {
-        "status": "completed",
-        "report_path": report_path,
-        "context_summary": {
-            "total_questions": len(context['qna_history']),
-            "interview_duration": "30 minutes",  # Dummy value
-            "overall_score": "Good"  # Dummy value
+        # Format context for question generation
+        context = {
+            "jd": input_data.jd,
+            "resume": [{"question": qa.question, "answer": qa.answer} 
+                      for qa in input_data.resume],
+            "qna": input_data.qna_history
         }
-    }
+        
+        # Determine if this is initial stage
+        is_initial = len(input_data.qna_history) == 0
+        n_questions = 5 if is_initial else 1  # Generate bundle of 5 questions for initial stage
+        
+        # Generate questions
+        questions = generate_questions_from_context(context, n_questions=n_questions)
+        if not questions:
+            raise HTTPException(status_code=500, detail="Failed to generate questions")
+        
+        # Generate TTS for each question and upload to S3
+        s3_keys = []
+        for i, question in enumerate(questions):
+            try:
+                s3_key = await generate_and_upload_tts(
+                    question,
+                    folder="questions/initial" if is_initial else "questions/followup"
+                )
+                s3_keys.append(s3_key)
+            except Exception as e:
+                print(f"Failed to process question {i+1}: {e}")
+                # Continue with other questions if some fail
+                continue
+        
+        if not s3_keys:
+            raise HTTPException(status_code=500, detail="Failed to generate any audio files")
+        
+        return S3ListResponse(
+            status="success",
+            s3_keys=s3_keys
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/interview/answer", response_model=S3ListResponse)
+async def s2(input_data: InterviewInput):
+    """
+    Generate next question based on conversation history.
+    This is an alias for /interview/start that always returns a single question.
+    """
+    # Reuse s1 logic - it will automatically return single question
+    # since qna_history is not empty
+    return await s1(input_data)
+
+@app.post("/api/v1/interview/end", response_model=S3ListResponse)
+async def s3(input_data: EndInterviewInput):
+    """
+    Generate final interview report
+    Returns S3 key for the generated PDF report
+    """
+    try:
+        # Format full context
+        context = {
+            "jd": input_data.jd,
+            "resume": [{"question": qa.question, "answer": qa.answer} 
+                      for qa in input_data.resume],
+            "qna": input_data.qna_history,
+            "audio_files": input_data.s3_keys
+        }
+        
+        # TODO: Generate actual PDF report here
+        # For now, create a simple text report
+        report_text = (
+            f"Interview Report\n\n"
+            f"Job Description:\n{context['jd']}\n\n"
+            f"Resume:\n" + "\n".join(f"Q: {qa['question']}\nA: {qa['answer']}" for qa in context['resume']) + "\n\n"
+            f"Interview QnA:\n" + "\n".join(f"Q: {qa['question']}\nA: {qa['answer']}" for qa in context['qna'])
+        )
+        
+        # Save report to temporary file
+        report_path = f"/tmp/report_{uuid.uuid4()}.txt"  # Change to .pdf when implementing PDF generation
+        with open(report_path, 'w') as f:
+            f.write(report_text)
+        
+        # Upload report to S3
+        try:
+            report_s3_key = await upload_to_s3(report_path, folder="reports")
+        finally:
+            # Cleanup temporary file
+            try:
+                os.remove(report_path)
+            except:
+                pass
+        
+        return S3ListResponse(
+            status="success",
+            s3_keys=[report_s3_key]  # Return as list for consistency with other endpoints
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
