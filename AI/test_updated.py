@@ -14,6 +14,13 @@ from PIL import Image
 import io
 import requests
 
+# Load environment variables
+import os
+from dotenv import load_dotenv
+
+# Load .env file
+load_dotenv()
+
 # Import question generation model
 import sys
 sys.path.append(str(Path(__file__).parent))
@@ -55,16 +62,34 @@ class EndInterviewResponse(BaseModel):
 
 from pathlib import Path
 
+# TTS test mode: when true, generate a small silent WAV instead of calling external service
+TTS_TEST_MODE = os.getenv("TTS_TEST_MODE", "true").lower() == "true"
+
 async def text_to_speech(text: str, lang: str = 'en') -> str:
     """
-    Convert text to speech using gTTS and save to temporary file
+    Convert text to speech. In test mode, generate a silent WAV stub.
     Returns: path to temporary wav file
     """
     try:
         # Create unique filename
         temp_file = f"/tmp/tts_{uuid.uuid4()}.wav"
         
-        # Generate TTS TODO modify tts model to your needs
+        if TTS_TEST_MODE:
+            # generate 0.5s of silence at 16000 Hz, 16-bit mono
+            import wave
+            import struct
+            framerate = 16000
+            duration_s = 0.5
+            nframes = int(framerate * duration_s)
+            with wave.open(temp_file, 'w') as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(framerate)
+                for _ in range(nframes):
+                    wf.writeframes(struct.pack('<h', 0))
+            return temp_file
+        
+        # Generate real TTS (gTTS)
         tts = gTTS(text=text, lang=lang)
         tts.save(temp_file)
         
@@ -149,7 +174,21 @@ async def generate_next_question(context: Dict[str, Any]) -> str:
 
 
 app = FastAPI()
-whisper_model = whisper.load_model("small")
+# STT test mode: when true, do not load heavy Whisper model and use a deterministic stub
+STT_TEST_MODE = os.getenv("STT_TEST_MODE", "true").lower() == "true"
+whisper_model = None
+if not STT_TEST_MODE:
+    try:
+        whisper_model = whisper.load_model("small")
+    except Exception as e:
+        print(f"Warning: Failed to load Whisper model: {e}")
+        whisper_model = None
+
+def _stt_stub(wav_path: str) -> str:
+    """Simple deterministic STT stub for tests."""
+    # Optionally use filename to vary output
+    base = Path(wav_path).name
+    return f"[STT stub] transcribed from {base}"
 
 class OCRRequest(BaseModel):
     s3_key: str
@@ -201,22 +240,28 @@ async def s1(input_data: InterviewInput):
         
         # Handle STT if wav file provided (non-initial stage)
         if input_data.latest_wav_file_url:
-            # Download WAV file from pre-signed URL
-            local_wav = None
-            try:
-                response = requests.get(input_data.latest_wav_file_url)
-                response.raise_for_status()
-                
-                local_wav = f"/tmp/input_{uuid.uuid4()}.wav"
-                with open(local_wav, 'wb') as f:
-                    f.write(response.content)
-                
-                # Process with Whisper
-                result = whisper_model.transcribe(local_wav)
-                converted_text = result["text"]
-            finally:
-                if local_wav and os.path.exists(local_wav):
-                    os.remove(local_wav)
+            if STT_TEST_MODE:
+                # In test mode, we don't need to download the file
+                converted_text = _stt_stub(input_data.latest_wav_file_url)
+            else:
+                # Download WAV file from pre-signed URL
+                local_wav = None
+                try:
+                    response = requests.get(input_data.latest_wav_file_url)
+                    response.raise_for_status()
+                    
+                    local_wav = f"/tmp/input_{uuid.uuid4()}.wav"
+                    with open(local_wav, 'wb') as f:
+                        f.write(response.content)
+                    
+                    # Process with Whisper
+                    if not whisper_model:
+                        raise HTTPException(status_code=500, detail="STT model not available")
+                    result = whisper_model.transcribe(local_wav)
+                    converted_text = result.get("text", "")
+                finally:
+                    if local_wav and os.path.exists(local_wav):
+                        os.remove(local_wav)
         
         # Format context for question generation
         context = {
