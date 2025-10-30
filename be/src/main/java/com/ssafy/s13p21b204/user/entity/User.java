@@ -71,6 +71,10 @@ public class User extends BaseEntity {
     this.email = email;
   }
 
+  public void changeName(String name) {
+    this.name = name;
+  }
+
   public void changeWatchEnabled(boolean enabled) {
     this.watchEnabled = enabled;
   }

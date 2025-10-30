@@ -75,7 +75,8 @@ public class SecurityConfig {
                 "/swagger-ui/**",
                 "/swagger-ui.html",
                 "/h2-console/**",
-                "/api/auth/**"
+                "/api/auth/**",
+                "/api/s3/**"
             ).permitAll()
             .requestMatchers("/admin/**").hasRole("ADMIN")
             .anyRequest().authenticated()
