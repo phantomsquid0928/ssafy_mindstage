@@ -4,8 +4,6 @@ from typing import List, Dict, Any, Optional, Union
 import whisper
 import tempfile
 import os
-from pathlib import Path
-import boto3
 from gtts import gTTS
 import uuid
 from datetime import datetime
@@ -14,56 +12,48 @@ from pathlib import Path
 import pytesseract
 from PIL import Image
 import io
+import requests
 
 # Import question generation model
 import sys
 sys.path.append(str(Path(__file__).parent))
 from models.question_model import generate_questions_from_context
+from models.report_model import generate_interview_report as generate_report
 
 # Request/Response Models
-class S3Input(BaseModel):
-    s3_key: str
+class OCRInput(BaseModel):
+    pre_signed_url: str
 
 class TextResponse(BaseModel):
     status: str
     text: str
 
-class S3ListResponse(BaseModel):
-    status: str
-    s3_keys: List[str]
-
-class ResumeQA(BaseModel):
-    question: str
-    answer: str
+class ResumeQAItem(BaseModel):
+    num: str
+    content: str
 
 class InterviewInput(BaseModel):
     jd: str
-    resume: List[ResumeQA]
-    qna_history: List[Dict[str, str]] = []  # list of {question: str, answer: str}, empty for initial stage
+    resume: List[ResumeQAItem]
+    qna_history: List[Dict[str, str]] = []  # list of {question: str, answer: str}
+    latest_wav_file_url: Optional[str] = None  # Pre-signed URL for downloading user's WAV
+    saved_tts_file_url: List[str] = []  # Pre-signed URLs for uploading TTS results (one-per-question)
 
 class EndInterviewInput(BaseModel):
     jd: str
-    resume: List[ResumeQA]
+    resume: List[ResumeQAItem]
     qna_history: List[Dict[str, str]]
-    s3_keys: List[str]
+    preflight_urls: List[str]  # List of pre-signed URLs for downloading WAV files
 
-# AWS S3 Configuration
-AWS_ACCESS_KEY = os.getenv("AWS_ACCESS_KEY", "your_access_key")
-AWS_SECRET_KEY = os.getenv("AWS_SECRET_KEY", "your_secret_key")
-AWS_REGION = os.getenv("AWS_REGION", "ap-northeast-2")  # Seoul region
-S3_BUCKET = os.getenv("S3_BUCKET", "interview-recordings")
+class InterviewResponse(BaseModel):
+    status: str
+    converted_text: str
 
-# Initialize AWS clients
-try:
-    s3_client = boto3.client(
-        's3',
-        aws_access_key_id=AWS_ACCESS_KEY,
-        aws_secret_access_key=AWS_SECRET_KEY,
-        region_name=AWS_REGION
-    )
-except Exception as e:
-    print(f"Warning: Failed to initialize S3 client: {e}")
-    s3_client = None
+class EndInterviewResponse(BaseModel):
+    status: str
+    result: Dict[str, Any]  # Flexible structure for report results
+
+from pathlib import Path
 
 async def text_to_speech(text: str, lang: str = 'en') -> str:
     """
@@ -74,7 +64,7 @@ async def text_to_speech(text: str, lang: str = 'en') -> str:
         # Create unique filename
         temp_file = f"/tmp/tts_{uuid.uuid4()}.wav"
         
-        # Generate TTS
+        # Generate TTS TODO modify tts model to your needs
         tts = gTTS(text=text, lang=lang)
         tts.save(temp_file)
         
@@ -82,46 +72,6 @@ async def text_to_speech(text: str, lang: str = 'en') -> str:
     except Exception as e:
         print(f"TTS generation failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to generate speech")
-
-async def upload_to_s3(file_path: str, folder: str = "questions") -> str:
-    """
-    Upload file to S3 and return the S3 key
-    """
-    if not s3_client:
-        raise HTTPException(status_code=500, detail="S3 client not initialized")
-    
-    try:
-        # Generate S3 key with timestamp and uuid for uniqueness
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = Path(file_path).name
-        s3_key = f"{folder}/{timestamp}_{filename}"
-        
-        # Upload file
-        s3_client.upload_file(file_path, S3_BUCKET, s3_key)
-        
-        return s3_key
-    except Exception as e:
-        print(f"S3 upload failed: {e}")
-        raise HTTPException(status_code=500, detail="Failed to upload to S3")
-    finally:
-        # Cleanup temporary file
-        try:
-            os.remove(file_path)
-        except:
-            pass
-
-async def generate_and_upload_tts(text: str, folder: str = "questions") -> str:
-    """
-    Generate TTS for text and upload to S3
-    Returns: S3 key of uploaded file
-    """
-    # Generate TTS file
-    wav_path = await text_to_speech(text)
-    
-    # Upload to S3 and get key
-    s3_key = await upload_to_s3(wav_path, folder)
-    
-    return s3_key
 # async def get_interview_context(interview_id: int) -> Dict[str, Any]:
 #     """Get complete interview context including JD, resume, and QnA history"""
 #     connection = get_db_connection()
@@ -193,42 +143,9 @@ async def generate_next_question(context: Dict[str, Any]) -> str:
         print(f"Error generating next question: {e}")
         raise HTTPException(status_code=500, detail="Failed to generate next question")
 
-async def generate_interview_report(context: Dict[str, Any]) -> str:
-    """
-    Generate interview report based on full context
-    Returns path to generated PDF report
-    """
-    try:
-        # TODO: Replace with actual report generation
-        # report = your_report_model.generate_report(context)
-        dummy_report_path = f"/tmp/interview_report_{context.get('interview_id')}.pdf"
-        # In reality, would generate actual PDF here
-        with open(dummy_report_path, 'w') as f:
-            f.write("Dummy interview report content")
-        return dummy_report_path
-    except Exception as e:
-        print(f"Error generating report: {e}")
-        raise HTTPException(status_code=500, detail="Failed to generate interview report")
 
-def get_wav_from_s3(s3key: str) -> str:
-    """
-    Download a WAV file from S3
-    Returns: Path to the downloaded WAV file
-    """
-    if not s3_client:
-        raise HTTPException(status_code=500, detail="S3 client not initialized")
-    
-    try:
-        # Create local path for downloaded file
-        local_path = f"/tmp/download_{uuid.uuid4()}_{Path(s3key).name}"
-        
-        # Download file from S3
-        s3_client.download_file(S3_BUCKET, s3key, local_path)
-        
-        return local_path
-    except Exception as e:
-        print(f"Failed to download from S3: {e}")
-        raise HTTPException(status_code=500, detail="Failed to download audio file")
+
+# Note: S3 direct helpers removed. This app uses pre-signed URLs (HTTP GET/PUT) for uploads and downloads.
 
 
 app = FastAPI()
@@ -239,33 +156,27 @@ class OCRRequest(BaseModel):
     ocr_type: str = "tesseract"  # "tesseract" or "custom"
 
 @app.post("/api/v1/ocr", response_model=TextResponse)
-async def perform_ocr(input_data: OCRRequest):
+async def perform_ocr(input_data: OCRInput):
     """
-    Process OCR on image from S3 and return extracted text
-    Supports both Tesseract OCR and custom model (dummy for now)
+    Process OCR on image from pre-signed URL and return extracted text
     """
     try:
-        # Download image from S3
+        # Download image from pre-signed URL
         local_path = None
         try:
-            local_path = get_wav_from_s3(input_data.s3_key)  # Reusing the download function
+            # Download using requests
+            response = requests.get(input_data.pre_signed_url)
+            response.raise_for_status()
             
-            if input_data.ocr_type == "tesseract":
-                # Use Tesseract OCR
-                try:
-                    image = Image.open(local_path)
-                    text = pytesseract.image_to_string(image)
-                except Exception as e:
-                    print(f"Tesseract OCR failed: {e}")
-                    text = "Error: Tesseract OCR processing failed"
-            else:
-                # Custom model (dummy implementation)
-                text = (
-                    f"[Custom Model OCR Result]\n"
-                    f"Processed file: {input_data.s3_key}\n"
-                    f"Mock detected text: This is a simulation of custom OCR model output.\n"
-                    f"Confidence: 0.95"
-                )
+            # Save temporarily
+            local_path = f"/tmp/ocr_{uuid.uuid4()}.png"
+            with open(local_path, 'wb') as f:
+                f.write(response.content)
+            
+            # Process with Tesseract
+            image = Image.open(local_path)
+            text = pytesseract.image_to_string(image)
+            
         finally:
             # Cleanup downloaded file
             if local_path and os.path.exists(local_path):
@@ -278,110 +189,160 @@ async def perform_ocr(input_data: OCRRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/v1/interview/start", response_model=S3ListResponse)
+@app.post("/api/v1/interview/start", response_model=InterviewResponse)
 async def s1(input_data: InterviewInput):
     """
     Generate interview questions based on JD and resume
-    Returns list of S3 keys for the generated TTS audio files:
-    - If qna_history is empty (initial stage): returns multiple questions
-    - If qna_history has items (middle stage): returns single question
+    Process speech-to-text if wav file provided
+    Upload TTS result to provided pre-signed URL
     """
     try:
+        converted_text = ""
+        
+        # Handle STT if wav file provided (non-initial stage)
+        if input_data.latest_wav_file_url:
+            # Download WAV file from pre-signed URL
+            local_wav = None
+            try:
+                response = requests.get(input_data.latest_wav_file_url)
+                response.raise_for_status()
+                
+                local_wav = f"/tmp/input_{uuid.uuid4()}.wav"
+                with open(local_wav, 'wb') as f:
+                    f.write(response.content)
+                
+                # Process with Whisper
+                result = whisper_model.transcribe(local_wav)
+                converted_text = result["text"]
+            finally:
+                if local_wav and os.path.exists(local_wav):
+                    os.remove(local_wav)
+        
         # Format context for question generation
         context = {
             "jd": input_data.jd,
-            "resume": [{"question": qa.question, "answer": qa.answer} 
+            "resume": [{"question": qa.num, "answer": qa.content} 
                       for qa in input_data.resume],
             "qna": input_data.qna_history
         }
         
         # Determine if this is initial stage
         is_initial = len(input_data.qna_history) == 0
-        n_questions = 5 if is_initial else 1  # Generate bundle of 5 questions for initial stage
+        n_questions = 5 if is_initial else 1
         
-        # Generate questions
+        # Generate next question(s)
         questions = generate_questions_from_context(context, n_questions=n_questions)
         if not questions:
             raise HTTPException(status_code=500, detail="Failed to generate questions")
         
-        # Generate TTS for each question and upload to S3
-        s3_keys = []
-        for i, question in enumerate(questions):
-            try:
-                s3_key = await generate_and_upload_tts(
-                    question,
-                    folder="questions/initial" if is_initial else "questions/followup"
-                )
-                s3_keys.append(s3_key)
-            except Exception as e:
-                print(f"Failed to process question {i+1}: {e}")
-                # Continue with other questions if some fail
+        # Generate and upload TTS files. If multiple questions are generated (initial stage)
+        # the caller can provide multiple pre-signed upload URLs in saved_tts_file_url.
+        # We'll upload up to the number of provided URLs (in order).
+        provided_urls = input_data.saved_tts_file_url or []
+        # For each question, if there's a corresponding upload URL, generate TTS and PUT it.
+        for idx, question in enumerate(questions):
+            if idx >= len(provided_urls):
+                # no upload URL provided for this question — skip uploading but continue
+                print(f"No upload URL provided for question {idx+1}; skipping TTS upload")
                 continue
+
+            upload_url = provided_urls[idx]
+            tts_file = None
+            try:
+                tts_file = await text_to_speech(question)
+                with open(tts_file, 'rb') as f:
+                    resp = requests.put(upload_url, data=f.read())
+                    resp.raise_for_status()
+                print(f"Uploaded TTS for question {idx+1} to provided URL")
+            except Exception as e:
+                print(f"Failed to upload TTS for question {idx+1}: {e}")
+                # continue to attempt remaining questions
+            finally:
+                if tts_file and os.path.exists(tts_file):
+                    os.remove(tts_file)
         
-        if not s3_keys:
-            raise HTTPException(status_code=500, detail="Failed to generate any audio files")
-        
-        return S3ListResponse(
+        return InterviewResponse(
             status="success",
-            s3_keys=s3_keys
+            converted_text=converted_text
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/v1/interview/answer", response_model=S3ListResponse)
+@app.post("/api/v1/interview/answer", response_model=InterviewResponse)
 async def s2(input_data: InterviewInput):
     """
-    Generate next question based on conversation history.
-    This is an alias for /interview/start that always returns a single question.
+    Alias for /interview/start - handles both STT and next question generation
     """
-    # Reuse s1 logic - it will automatically return single question
-    # since qna_history is not empty
     return await s1(input_data)
 
-@app.post("/api/v1/interview/end", response_model=S3ListResponse)
+@app.post("/api/v1/interview/end", response_model=EndInterviewResponse)
 async def s3(input_data: EndInterviewInput):
     """
-    Generate final interview report
-    Returns S3 key for the generated PDF report
+    Generate final interview report including audio analysis
+    Returns comprehensive interview assessment
     """
     try:
-        # Format full context
-        context = {
-            "jd": input_data.jd,
-            "resume": [{"question": qa.question, "answer": qa.answer} 
-                      for qa in input_data.resume],
-            "qna": input_data.qna_history,
-            "audio_files": input_data.s3_keys
-        }
-        
-        # TODO: Generate actual PDF report here
-        # For now, create a simple text report
-        report_text = (
-            f"Interview Report\n\n"
-            f"Job Description:\n{context['jd']}\n\n"
-            f"Resume:\n" + "\n".join(f"Q: {qa['question']}\nA: {qa['answer']}" for qa in context['resume']) + "\n\n"
-            f"Interview QnA:\n" + "\n".join(f"Q: {qa['question']}\nA: {qa['answer']}" for qa in context['qna'])
-        )
-        
-        # Save report to temporary file
-        report_path = f"/tmp/report_{uuid.uuid4()}.txt"  # Change to .pdf when implementing PDF generation
-        with open(report_path, 'w') as f:
-            f.write(report_text)
-        
-        # Upload report to S3
+        # Download all WAV files for analysis
+        local_wav_files = []
         try:
-            report_s3_key = await upload_to_s3(report_path, folder="reports")
+            for url in input_data.preflight_urls:
+                response = requests.get(url)
+                response.raise_for_status()
+                
+                local_path = f"/tmp/analysis_{uuid.uuid4()}.wav"
+                with open(local_path, 'wb') as f:
+                    f.write(response.content)
+                local_wav_files.append(local_path)
+            
+            # Format context for report generation
+            context = {
+                "jd": input_data.jd,
+                "resume": [{"question": qa.num, "answer": qa.content} 
+                          for qa in input_data.resume],
+                "qna": input_data.qna_history,
+            }
+            
+            # Generate report using report_model
+            report_path = f"/tmp/report_{uuid.uuid4()}.pdf"
+            final_report_path = generate_report(
+                context=context,
+                audio_files=local_wav_files,
+                output_path=report_path
+            )
+            
+            # Read the generated report for result
+            with open(final_report_path, 'r') as f:
+                report_content = f.read()
+            
+            # Return analysis results
+            return EndInterviewResponse(
+                status="success",
+                result={
+                    "report_content": report_content,
+                    "summary": "Interview analysis complete",
+                    "recommendations": "Ready for next stage"
+                }
+            )
+            
         finally:
-            # Cleanup temporary file
-            try:
-                os.remove(report_path)
-            except:
-                pass
-        
-        return S3ListResponse(
-            status="success",
-            s3_keys=[report_s3_key]  # Return as list for consistency with other endpoints
-        )
+            # Cleanup all temporary files
+            for path in local_wav_files:
+                try:
+                    if os.path.exists(path):
+                        os.remove(path)
+                except Exception as e:
+                    print(f"Warning: Failed to cleanup WAV file {path}: {e}")
+            
+            if os.path.exists(report_path):
+                try:
+                    os.remove(report_path)
+                except Exception as e:
+                    print(f"Warning: Failed to cleanup report file: {e}")
+                    
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"Error generating report: {str(e)}")
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Failed to generate interview report: {str(e)}"
+        )
 
