@@ -14,7 +14,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "유저", description = "유저 관련 API")
@@ -44,9 +46,17 @@ public class UserController {
       )
   })
   @GetMapping("/me")
-  public ResponseEntity<ApiResult<UserResponseDto>> self(@AuthenticationPrincipal UserPrincipal userPrincipal) {
+  public ResponseEntity<ApiResult<UserResponseDto>> self(
+      @AuthenticationPrincipal UserPrincipal userPrincipal) {
     return ResponseEntity.ok(ApiResult.success(userService.findMe(userPrincipal.getUserId())));
   }
 
+  @Operation(summary = "유저 이름 변경",description = "유저의 이름만 변경합니다.")
+  @PatchMapping("/me")
+  public ResponseEntity<ApiResult<Void>> changeName(
+      @AuthenticationPrincipal UserPrincipal userPrincipal, @RequestParam String name) {
+    userService.changeName(userPrincipal.getUserId(), name);
+    return ResponseEntity.ok(ApiResult.success(null));
+  }
 
 }
