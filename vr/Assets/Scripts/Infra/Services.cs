@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using App.Auth;
+using App.Services;
+using Unity.VisualScripting;
 
 
 namespace App.Infra
@@ -94,6 +96,18 @@ namespace App.Infra
         {
             get => TryResolve<IResumeService>();
             set => Register<IResumeService>(value, overwrite: true);
+        }
+
+        public static ITtsProvider Tts
+        {
+            get => TryResolve<ITtsProvider>();
+            set => Register<ITtsProvider>(value, overwrite: true);
+        }
+
+        public static ISttService Stt
+        {
+            get => TryResolve<ISttService>();
+            set => Register<ISttService>(value, overwrite: true);
         }
     }
 }

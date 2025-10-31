@@ -20,11 +20,11 @@ public class MainMenuController : MonoBehaviour
     private void Awake()
     {
         btnResumes.onClick.AddListener(OnClickResumes);
+        btnInterview.onClick.AddListener(OnClickInterview);
     }
 
     void Start()
     {
-        btnInterview.onClick.AddListener(() => Debug.Log("TODO: 면접 준비 씬으로"));
         btnReports.onClick.AddListener(() => Debug.Log("TODO: 리포트 목록 씬으로"));
         btnSettings.onClick.AddListener(() => Debug.Log("TODO: 설정 씬으로"));
     }
@@ -41,6 +41,32 @@ public class MainMenuController : MonoBehaviour
         try
         {
             await App.Infra.SceneLoader.LoadSingleAsync(SceneIds.ResumeList);
+            navigated = true; // 성공적으로 다른 씬으로 이동
+        }
+        catch (Exception ex)
+        {
+            Debug.LogException(ex);
+        }
+        finally
+        {
+            // 씬 이동에 실패했거나(=navigated==false) 이 오브젝트/버튼이 아직 살아 있을 때만 되돌림
+            if (!navigated && this && btn) btn.interactable = true;
+            _navigating = false;
+        }
+    }
+
+    private async void OnClickInterview()
+    {
+        if (_navigating) return;
+        _navigating = true;
+
+        var btn = btnInterview;
+        if (btn) btn.interactable = false;
+
+        bool navigated = false;
+        try
+        {
+            await App.Infra.SceneLoader.LoadSingleAsync(SceneIds.InterviewPrepare);
             navigated = true; // 성공적으로 다른 씬으로 이동
         }
         catch (Exception ex)

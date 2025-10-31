@@ -46,7 +46,9 @@ namespace App.Infra
             req.downloadHandler = new DownloadHandlerBuffer();
             var op = req.SendWebRequest(); while (!op.isDone) await Task.Yield();
 
-            if (req.result != UnityWebRequest.Result.Success) throw new System.Exception(req.error);
+            if (req.result != UnityWebRequest.Result.Success) throw new System.Exception(
+    $"HTTP {(long)req.responseCode} {req.error}\n{req.downloadHandler?.text}"
+);
 
             return JsonUtility.FromJson<Wrapper<T>>(Wrap(req.downloadHandler.text)).data;
         }

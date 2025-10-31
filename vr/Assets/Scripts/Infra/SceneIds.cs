@@ -9,5 +9,8 @@
         public const string MainMenu = "Assets/Scenes/MainMenu.unity";
         public const string ResumeList = "Assets/Scenes/ResumeList.unity";
         public const string ResumeEdit = "Assets/Scenes/ResumeEdit.unity";
+        public const string Interview = "Assets/Scenes/Interview.unity";
+        public const string InterviewPrepare = "Assets/Scenes/InterviewPrepare.unity";
+        public const string QuestionSetSelect = "Assets/Scenes/QuestionSetSelect.unity";
     }
 }

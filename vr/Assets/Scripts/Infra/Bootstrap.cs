@@ -17,12 +17,21 @@ public class Bootstrap : MonoBehaviour
         Application.targetFrameRate = 90;
         QualitySettings.vSyncCount = 0;
 
+        HttpClientBase.BaseUrl = "https://mindstage.duckdns.org";
+        // presigned-url는 공개라 토큰 불필요
+        //HttpClientBase.TokenProvider = () => null;
+
         // 서비스 바인딩
         if (useDummyBackend)
         {
             Services.Register<IAuthService>(new DummyAuthService());
             Services.Register<ILookupService>(new DummyLookupService());
             Services.Register<IResumeService>(new DummyResumeService());
+            Services.Register<ITtsProvider>(new DummyTtsProvider());
+            Services.Register<ISttService>(new DummySttService());
+            Services.Register<IWearLinkService>(new DummyWearLinkService());
+            Services.Register<IQuestionSetService>(new DummyQuestionSetService());
+            //Services.Register<IS3Service>(new S3ApiService());
         }
         else
         {
