@@ -27,7 +27,7 @@ namespace App.Presentation.Prepare
         public Button btnUnlink;
 
         public TMP_Text idText;      
-        public TMP_Text serialText;  
+        public TMP_Text serialText;
 
         [Header("Nav")]
         public Button btnNext;                 // 질문 세트 선택으로 이동
@@ -64,10 +64,12 @@ namespace App.Presentation.Prepare
 
         void Update()
         {
-            if (!_updating) return;
-
-            float meter = mic ? mic.levelRms * 8f : 0f;
-            rmsBar.fillAmount = Mathf.Clamp01(meter);
+            if (mic != null)
+            {
+                // 시각적으로 보기 좋게 약간의 게인/스무딩
+                float target = Mathf.Clamp01(mic.LevelRms * 1.8f);
+                if (rmsBar) rmsBar.fillAmount = target;
+            }
         }
 
         void InitMicUI()
@@ -83,7 +85,11 @@ namespace App.Presentation.Prepare
             micDropdown.value = idx;
             micDropdown.onValueChanged.AddListener(i => {
                 var dev = opts[Mathf.Clamp(i, 0, opts.Count - 1)];
-                if (dev != "(장치 없음)") mic.selectedDevice = dev;
+                if (dev != "(장치 없음)")
+                {
+                    mic.selectedDevice = dev;
+                    mic.RestartMetering();
+                }
             });
 
             sampleRateText.text = $"샘플레이트: {mic.sampleRate} Hz";
