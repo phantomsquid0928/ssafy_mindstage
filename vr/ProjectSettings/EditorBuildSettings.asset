@@ -29,6 +29,9 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/QuestionSetSelect.unity
     guid: a124d62951fa8b045a9eb2e51bc4e86e
+  - enabled: 1
+    path: Assets/Scenes/Settings.unity
+    guid: 5ce8437f0afb3f74d8b66477e868b051
   m_configObjects:
     Unity.XR.Oculus.Settings: {fileID: 11400000, guid: 622edcd2a78257a4f930e667b91ab465,
       type: 2}

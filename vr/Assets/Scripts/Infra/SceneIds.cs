@@ -12,5 +12,7 @@
         public const string Interview = "Assets/Scenes/Interview.unity";
         public const string InterviewPrepare = "Assets/Scenes/InterviewPrepare.unity";
         public const string QuestionSetSelect = "Assets/Scenes/QuestionSetSelect.unity";
+        public const string Settings = "Assets/Scenes/Settings.unity";
+        
     }
 }

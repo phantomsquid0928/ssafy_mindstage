@@ -12,12 +12,16 @@ namespace App.Presentation.Interview
     {
         [Range(8000, 48000)] public int sampleRate = 48000;
         public string selectedDevice;
-        public bool IsRecording => _clip != null && Microphone.IsRecording(selectedDevice);
-        public float levelRms { get; private set; }
+        public bool IsRecording { get; private set; }
+        public float LevelRms { get; private set; }
 
+        AudioSource _src;
         AudioClip _clip;
         const int MAX_SECONDS = 180;
         float[] _readBuf = new float[1024];
+
+        const int WindowSize = 1024;
+        float[] _win = new float[WindowSize];
 
         // 마지막 녹음 길이(초) – 참고용
         public float lastRecordDurationSec { get; private set; }
@@ -25,13 +29,22 @@ namespace App.Presentation.Interview
         AudioClip _meterClip;
         Coroutine _meterCo;
 
+        string _meterDevice;
+
+
         void Awake()
         {
-            if (Microphone.devices.Length > 0) selectedDevice = Microphone.devices[0];
+            _src = GetComponent<AudioSource>();
+            _src.playOnAwake = false;
+            _src.loop = true;
+            _src.mute = true;          // 에코 방지(무관)
+            _src.spatialBlend = 0f;
+            _src.ignoreListenerPause = true;
         }
 
         public void StartRecord()
         {
+            Debug.Log(IsRecording);
             if (IsRecording) return;
             _clip = Microphone.Start(selectedDevice, false, MAX_SECONDS, sampleRate);
         }
@@ -70,17 +83,27 @@ namespace App.Presentation.Interview
             return outClip;
         }
 
+
         void Update()
         {
-            if (!IsRecording) { levelRms = 0; return; }
-            int micPos = Microphone.GetPosition(selectedDevice);
-            if (micPos >= _readBuf.Length)
+            if (!IsRecording || _clip == null) { LevelRms = 0f; return; }
+
+            // 현재 마이크 위치 기준으로 윈도우 크기만큼 직접 읽어서 RMS 계산
+            int pos = Microphone.GetPosition(selectedDevice);
+            if (pos < WindowSize) { LevelRms = 0f; return; }
+
+            int start = pos - WindowSize;               // 루프 중이라면 음수 가능 → 보정
+            if (start < 0) start += _clip.samples;
+
+            _clip.GetData(_win, start);
+
+            double sum = 0;
+            for (int i = 0; i < WindowSize; i++)
             {
-                _clip.GetData(_readBuf, micPos - _readBuf.Length);
-                // RMS
-                double sum = 0; for (int i = 0; i < _readBuf.Length; i++) sum += _readBuf[i] * _readBuf[i];
-                levelRms = Mathf.Sqrt((float)(sum / _readBuf.Length));
+                float s = _win[i];
+                sum += s * s;
             }
+            LevelRms = Mathf.Sqrt((float)(sum / WindowSize));  // 0~1 정도
         }
 
         // WAV 인메모리 인코딩
@@ -115,35 +138,41 @@ namespace App.Presentation.Interview
         /// <summary>저장 없이 레벨만 측정(미리듣기/미터용)</summary>
         public void StartMetering()
         {
-            if (_meterCo != null) return;
+            StopMetering();
 
-            // 장치 없으면 기본 선택
             if (string.IsNullOrEmpty(selectedDevice))
-                selectedDevice = Microphone.devices.FirstOrDefault();
-
-            if (string.IsNullOrEmpty(selectedDevice)) return;
-
-            // 1초 루프 캡처 시작 (무음 재생)
-            _meterClip = Microphone.Start(selectedDevice, loop: true, lengthSec: 1, frequency: sampleRate);
-
-            var src = GetComponent<AudioSource>();
-            if (src != null)
             {
-                src.clip = _meterClip;
-                src.loop = true;
-                src.mute = true;   // 소리 출력 X
-                src.Play();
+                if (Microphone.devices.Length == 0) { IsRecording = false; return; }
+                selectedDevice = Microphone.devices[0];
             }
 
-            _meterCo = StartCoroutine(MeterLoop());
+            // 길이 1초 루프 클립
+            _clip = Microphone.Start(selectedDevice, true, 1, sampleRate);
+            _src.clip = _clip;
+            _src.Play();               // 재생 여부와 무관하도록 아래서 직접 읽지만, 안전하게 Play
+
+            StartCoroutine(WaitForStart());
+        }
+
+        IEnumerator WaitForStart()
+        {
+            // 마이크가 움직이기 시작할 때까지 대기
+            while (Microphone.GetPosition(selectedDevice) <= 0) yield return null;
+            IsRecording = true;
         }
 
         public void StopMetering()
         {
-            if (_meterCo != null) { StopCoroutine(_meterCo); _meterCo = null; }
-            if (!string.IsNullOrEmpty(selectedDevice)) Microphone.End(selectedDevice);
-            _meterClip = null;
+            if (_clip != null)
+            {
+                _src.Stop();
+                Microphone.End(selectedDevice);
+                _clip = null;
+            }
+            IsRecording = false;
+            LevelRms = 0f;
         }
+
 
         IEnumerator MeterLoop()
         {
@@ -151,9 +180,9 @@ namespace App.Presentation.Interview
             const int N = 1024;
             var buf = new float[N];
 
-            while (_meterClip != null && Microphone.IsRecording(selectedDevice))
+            while (_meterClip != null && !string.IsNullOrEmpty(_meterDevice) && Microphone.IsRecording(_meterDevice))
             {
-                int pos = Microphone.GetPosition(selectedDevice);
+                int pos = Microphone.GetPosition(_meterDevice);
                 if (pos >= N)           // 안전한 구간만 읽기
                 {
                     int start = pos - N;
@@ -162,11 +191,17 @@ namespace App.Presentation.Interview
 
                     float sum = 0f;
                     for (int i = 0; i < N; i++) { float s = buf[i]; sum += s * s; }
-                    levelRms = Mathf.Sqrt(sum / N);   // 0..~ 값
+                    LevelRms = Mathf.Sqrt(sum / N);   // 0..~ 값
                 }
 
                 yield return new WaitForSeconds(0.05f);
             }
+        }
+
+        public void RestartMetering()
+        {
+            StopMetering();
+            StartMetering();
         }
 
         private void OnDestroy()
