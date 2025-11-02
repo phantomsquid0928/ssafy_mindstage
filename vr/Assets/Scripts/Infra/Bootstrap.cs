@@ -32,6 +32,7 @@ public class Bootstrap : MonoBehaviour
             Services.Register<IWearLinkService>(new DummyWearLinkService());
             Services.Register<IQuestionSetService>(new DummyQuestionSetService());
             //Services.Register<IS3Service>(new S3ApiService());
+            Services.Register<IReportService>(new DummyReportService());
         }
         else
         {

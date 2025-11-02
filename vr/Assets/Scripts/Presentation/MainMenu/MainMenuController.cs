@@ -14,6 +14,7 @@ public class MainMenuController : MonoBehaviour
     public Button btnResumes;
     public Button btnReports;
     public Button btnSettings;
+    public Button btnQuit;
 
     bool _navigating;
 
@@ -22,11 +23,13 @@ public class MainMenuController : MonoBehaviour
         btnResumes.onClick.AddListener(OnClickResumes);
         btnInterview.onClick.AddListener(OnClickInterview);
         btnSettings.onClick.AddListener(OnClickSettings);
+        btnReports.onClick.AddListener(OnClickReports);
+        btnQuit.onClick.AddListener(OnClickQuit);
     }
 
     void Start()
     {
-        btnReports.onClick.AddListener(() => Debug.Log("TODO: 리포트 목록 씬으로"));
+
     }
 
     private async void OnClickResumes()
@@ -105,5 +108,41 @@ public class MainMenuController : MonoBehaviour
             if (!navigated && this && btn) btn.interactable = true;
             _navigating = false;
         }
+    }
+
+    private async void OnClickReports()
+    {
+        if (_navigating) return;
+        _navigating = true;
+
+        var btn = btnReports;
+        if (btn) btn.interactable = false;
+
+        bool navigated = false;
+        try
+        {
+            await App.Infra.SceneLoader.LoadSingleAsync(SceneIds.ResultsList);
+            navigated = true; // 성공적으로 다른 씬으로 이동
+        }
+        catch (Exception ex)
+        {
+            Debug.LogException(ex);
+        }
+        finally
+        {
+            // 씬 이동에 실패했거나(=navigated==false) 이 오브젝트/버튼이 아직 살아 있을 때만 되돌림
+            if (!navigated && this && btn) btn.interactable = true;
+            _navigating = false;
+        }
+    }
+
+    void OnClickQuit()
+    {
+        // 저장 등 필요한 정리 없으면 바로 종료
+        PlayerPrefs.Save();         // 선택
+        Application.Quit();
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#endif
     }
 }

@@ -19,10 +19,13 @@ public class ResumeListController : MonoBehaviour
     public TMP_Dropdown ddJob;
     public Button btnSearch;
     public Button btnCreate;
+    public Button btnBack;
 
     [Header("Table")]
     public Transform tableContent;      // ScrollView Content
     public GameObject rowPrefab;        // TableRow_Resume.prefab
+
+
 
     ILookupService _lookup;
     IResumeService _resume;
@@ -41,6 +44,7 @@ public class ResumeListController : MonoBehaviour
 
         btnSearch.onClick.AddListener(() => _ = Reload());
         btnCreate.onClick.AddListener(() => _ = OnCreate());
+        btnBack.onClick.AddListener(() => _ = App.Infra.SceneLoader.LoadSingleAsync(SceneIds.MainMenu));
 
         await LoadCompanies();
         await Reload();
