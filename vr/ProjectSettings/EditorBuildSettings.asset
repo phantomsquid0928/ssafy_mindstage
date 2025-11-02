@@ -32,6 +32,12 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/Settings.unity
     guid: 5ce8437f0afb3f74d8b66477e868b051
+  - enabled: 1
+    path: Assets/Scenes/ResultsList.unity
+    guid: 9f3295a59ddeb99448b0cc62303c3b22
+  - enabled: 1
+    path: Assets/Scenes/ReportDetail.unity
+    guid: ac4d2968f71ed1f489fbd555a7cd1ca9
   m_configObjects:
     Unity.XR.Oculus.Settings: {fileID: 11400000, guid: 622edcd2a78257a4f930e667b91ab465,
       type: 2}

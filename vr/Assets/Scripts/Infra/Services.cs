@@ -109,5 +109,11 @@ namespace App.Infra
             get => TryResolve<ISttService>();
             set => Register<ISttService>(value, overwrite: true);
         }
+
+        public static IReportService Report
+        {
+            get => TryResolve<IReportService>();
+            set => Register<IReportService>(value, overwrite: true);
+        }
     }
 }

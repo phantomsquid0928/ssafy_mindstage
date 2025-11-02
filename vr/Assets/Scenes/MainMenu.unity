@@ -1184,6 +1184,7 @@ MonoBehaviour:
   btnResumes: {fileID: 1429659561}
   btnReports: {fileID: 24937945}
   btnSettings: {fileID: 990834226}
+  btnQuit: {fileID: 726070895}
 --- !u!4 &515206952
 Transform:
   m_ObjectHideFlags: 0
