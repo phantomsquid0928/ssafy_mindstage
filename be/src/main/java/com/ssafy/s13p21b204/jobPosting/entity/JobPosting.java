@@ -1,0 +1,61 @@
+package com.ssafy.s13p21b204.jobPosting.entity;
+
+import com.ssafy.s13p21b204.company.entity.Company;
+import com.ssafy.s13p21b204.global.entity.Status;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import java.time.LocalDateTime;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+@Entity
+@Table(name = "job_postings")
+@Getter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor(access = AccessLevel.PROTECTED)
+public class JobPosting {
+  @Id
+  @GeneratedValue(strategy = GenerationType.IDENTITY)
+  private Long JobPostingId;
+
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "company_id", nullable = false)
+  private Company company;
+
+  @Enumerated(EnumType.STRING)
+  @Column(nullable = false)
+  @Builder.Default
+  private Part part = Part.SOFTWARE;
+
+  @Column(nullable = false)
+  private LocalDateTime createdAt;
+
+  @Column(nullable = false)
+  private LocalDateTime expiredAt;
+
+  @Column(nullable = false)
+  @Builder.Default
+  private Status status = Status.ACTIVE;
+
+  public enum Part{
+    MARKETING, // 국내영업 마케팅
+    SOFTWARE,  // SW개발 - 서버 소프트웨어
+    QUALITY    // 품질/서비스-품질
+  }
+  public void PostingEnd(){
+    this.status = Status.INACTIVE;
+  }
+}

@@ -68,7 +68,7 @@ public class AuthController {
     UserResponseDto signUpUser = authService.signUp(signUpRequestDto);
 
     return ResponseEntity.ok()
-        .body(ApiResult.success(signUpUser));
+        .body(ApiResult.create(signUpUser));
   }
 
   @Operation(summary = "로그인", description = "이메일과 비밀번호로 로그인하고 토큰을 쿠키에 저장합니다.")
