@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "관리자 채용 공고",description = "채용 공고 관리 API")
+@Tag(name = "(관리자) 채용 공고",description = "채용 공고 관리 API")
 @RestController
 @RequestMapping("/api/admin/JobPosting")
 @RequiredArgsConstructor
