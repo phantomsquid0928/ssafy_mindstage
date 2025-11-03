@@ -17,6 +17,7 @@ public class ErrorMessage {
 
   // 404 NOT Found
   public static final String COMPANY_NOT_FOUND = "기업이 없습니다.";
+  public static final String DEVICE_NOT_FOUND = "워치가 없습니다.";
 
   // 409 Conflict
   public static final String EMAIL_ALREADY_EXISTS="존재하는 이메일입니다.";
