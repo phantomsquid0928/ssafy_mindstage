@@ -165,7 +165,7 @@ public class AuthController {
 
     return ResponseEntity.ok()
         .headers(headers)
-        .body(ApiResult.success(204, "로그아웃 완료", null));
+        .body(ApiResult.success(200,"로그아웃 성공, 쿠키 삭제 및 리프레시 토큰 제거 완료",null));
   }
 
   @Operation(summary = "이메일 사용 가능 여부 확인", description = "회원가입 전 이메일 중복 여부를 확인합니다.")
@@ -226,7 +226,7 @@ public class AuthController {
   public ResponseEntity<ApiResult<Void>> changePassword(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
       @Valid @RequestBody ChangePasswordDto changePasswordDto) {
-    
+
     authService.changePassword(userPrincipal.getUserId(), changePasswordDto);
     return ResponseEntity.ok(ApiResult.success(200, "비밀번호 변경 완료", null));
   }
