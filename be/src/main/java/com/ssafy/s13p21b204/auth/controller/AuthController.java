@@ -163,7 +163,7 @@ public class AuthController {
 
     return ResponseEntity.ok()
         .headers(headers)
-        .body(ApiResult.success(204, "로그아웃 완료", null));
+        .body(ApiResult.success(null));
   }
 
   @Operation(summary = "이메일 사용 가능 여부 확인", description = "회원가입 전 이메일 중복 여부를 확인합니다.")

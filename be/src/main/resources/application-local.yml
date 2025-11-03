@@ -3,11 +3,18 @@ spring:
     activate:
       on-profile: local
 
+  # H2 데이터베이스 설정 (메모리 DB)
   datasource:
-    driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:mindstage_local}?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8&serverTimezone=Asia/Seoul
-    username: ${DB_USER:root}
-    password: ${DB_PASSWORD:root}
+    driver-class-name: org.h2.Driver
+    url: jdbc:h2:mem:testdb;MODE=MySQL;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    username: sa
+    password:
+  
+  # H2 콘솔 활성화
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
 
   jpa:
     hibernate:
@@ -15,20 +22,13 @@ spring:
     properties:
       hibernate:
         format_sql: true
-        show_sql: true
-        dialect: org.hibernate.dialect.MySQL8Dialect
+        show_sql: false
+        dialect: org.hibernate.dialect.H2Dialect
     open-in-view: false
 
+  # Redis 설정
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
-
-logging:
-  level:
-    root: info
-    org.hibernate.SQL: debug
-    org.springframework.web: debug
-  file:
-    name: ${SPRING_LOG_PATH:logs/local.log}

@@ -3,7 +3,9 @@ spring:
     name: be
   jackson:
     time-zone: Asia/Seoul
-
+  profiles:
+    active: local
+# Server
 server:
   port: 8080
   servlet:
@@ -29,7 +31,3 @@ cloud:
       secret-key: ${AWS_SECRET_ACCESS_KEY}
     s3:
       bucket: ${AWS_S3_BUCKET:mindstage-bucket}
-
-logging:
-  pattern:
-    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"

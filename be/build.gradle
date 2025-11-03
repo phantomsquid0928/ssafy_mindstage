@@ -38,28 +38,34 @@ dependencies {
 	// SWAGGER
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.0'
 
+	// AWS S3
+	implementation platform('software.amazon.awssdk:bom:2.25.66')
+	implementation 'software.amazon.awssdk:s3'
+	implementation 'software.amazon.awssdk:s3-transfer-manager'
+
 	// JWT
 	implementation 'io.jsonwebtoken:jjwt-api:0.12.5'
 	runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.12.5'
 	runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.12.5'
 
-	// OAuth2 관련 의존성 제거 (로컬 로그인만 사용)
-	// implementation 'org.springframework.boot:spring-boot-starter-oauth2-client'
+	// MongoDB - 나중에 HeartBeat 기능 구현 시 사용
+	implementation 'org.springframework.boot:spring-boot-starter-data-mongodb'
 
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springframework.boot:spring-boot-starter-web'
 
 	compileOnly 'org.projectlombok:lombok'
 	developmentOnly 'org.springframework.boot:spring-boot-devtools'
-	runtimeOnly 'com.mysql:mysql-connector-j'
 	annotationProcessor 'org.projectlombok:lombok'
+	
+	// Database
+	runtimeOnly 'com.h2database:h2'
+	runtimeOnly 'com.mysql:mysql-connector-j'
+	
+	// Test
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
 	testImplementation 'org.springframework.security:spring-security-test'
-	runtimeOnly 'com.h2database:h2'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-	implementation platform("software.amazon.awssdk:bom:2.25.66")
-	implementation "software.amazon.awssdk:s3"
-
 }
 
 tasks.named('test') {
