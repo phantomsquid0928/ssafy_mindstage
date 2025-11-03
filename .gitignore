@@ -127,6 +127,7 @@ out/
 __pycache__/
 *.py[cod]
 *$py.class
+aihubshell
 
 # 가상환경
 .venv/
@@ -160,7 +161,6 @@ htmlcov/
 data/raw/
 data/interim/
 data/processed/
-models/
 checkpoints/
 runs/
 *.pt
@@ -168,3 +168,6 @@ runs/
 *.onnx
 *.ckpt
 *.h5
+
+*.wav
+*.zip

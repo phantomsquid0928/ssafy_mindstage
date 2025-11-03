@@ -13,3 +13,14 @@ requests==2.31.0
 pytest==7.4.0
 httpx==0.28.1
 python-dotenv==1.2.1
+numpy
+matplotlib
+pandas
+seaborn
+kobert_transformers
+ipywidgets
+torch
+transformers
+notebook
+jupyterlab
+jupyterlab_widgets
