@@ -1,6 +1,7 @@
 package com.ssafy.s13p21b204.auth.service;
 
 
+import com.ssafy.s13p21b204.auth.dto.ChangePasswordDto;
 import com.ssafy.s13p21b204.auth.dto.LoginRequestDto;
 import com.ssafy.s13p21b204.auth.dto.SignUpRequestDto;
 import com.ssafy.s13p21b204.auth.dto.TokenResponseDto;
@@ -32,4 +33,9 @@ public interface AuthService {
    * 이메일 사용 가능 여부 확인
    */
   boolean isEmailAvailable(String email);
+
+  /**
+   * 비밀번호 변경
+   */
+  void changePassword(Long userId, ChangePasswordDto changePasswordDto);
 }
