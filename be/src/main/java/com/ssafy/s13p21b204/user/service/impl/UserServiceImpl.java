@@ -26,22 +26,20 @@ public class UserServiceImpl implements UserService {
     User u = userRepository.findById(userId)
         .orElseThrow(() -> {
           log.warn("[UserService] 유저 조회 실패");
-         return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.USER_NOT_FOUND);
+          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.USER_NOT_FOUND);
         });
     return UserResponseDto.from(u);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional
   @Override
   public void changeName(Long userId, String name) {
     log.info("[UserService] 유저 이름 변경 시도");
-    User existingUser = userRepository.findById(userId).orElseThrow(()->{
+    User existingUser = userRepository.findById(userId).orElseThrow(() -> {
       log.warn("[UserService] 유저 이름 변경 실패 - 유저 없음");
       throw ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.USER_NOT_FOUND);
     });
     existingUser.changeName(name);
     log.info("[UserService] 유저 이름 변경 완료");
   }
-
-
 }

@@ -1,6 +1,7 @@
 package com.ssafy.s13p21b204.auth.service.impl;
 
 
+import com.ssafy.s13p21b204.auth.dto.ChangePasswordDto;
 import com.ssafy.s13p21b204.auth.dto.LoginRequestDto;
 import com.ssafy.s13p21b204.auth.dto.SignUpRequestDto;
 import com.ssafy.s13p21b204.auth.dto.TokenResponseDto;
@@ -108,6 +109,13 @@ public class AuthServiceImpl implements AuthService {
   public TokenResponseDto refreshToken(String refreshToken) {
     log.info("[AuthService] 토큰 재발급 시도");
 
+    // 리프레시 토큰이 없는 경우
+    if (refreshToken == null || refreshToken.isBlank()) {
+      log.warn("[AuthService] 토큰 재발급 실패 - 리프레시 토큰 없음");
+      throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.MISSING_REFRESH_TOKEN);
+    }
+
+    // 리프레시 토큰 유효성 검증
     if (!jwtTokenProvider.validateToken(refreshToken)) {
       log.warn("[AuthService] 토큰 재발급 실패 status={}, reason={}",
           HttpStatus.UNAUTHORIZED.value(), ErrorMessage.INVALID_REFRESH_TOKEN);
@@ -115,11 +123,11 @@ public class AuthServiceImpl implements AuthService {
     }
 
     Long userId = jwtTokenProvider.getUserIdFromToken(refreshToken);
-    
+
     // Redis에서 리프레시 토큰 조회하여 검증
     String redisKey = "RT:" + userId;
     String storedToken = redisDao.getRefreshToken(redisKey);
-    
+
     if (storedToken == null) {
       log.error("[AuthService] 토큰 재발급 실패 - 저장된 리프레시 토큰 없음, userId={}", userId);
       throw ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.REFRESH_TOKEN_NOT_FOUND);
@@ -133,7 +141,7 @@ public class AuthServiceImpl implements AuthService {
     // JWT에서 이메일과 역할 정보 추출 (DB 조회 없이)
     String email = jwtTokenProvider.getEmailFromToken(refreshToken);
     String role = jwtTokenProvider.getRoleFromToken(refreshToken);
-    
+
     String newAccessToken = jwtTokenProvider.createAccessToken(userId, email, role);
     String newRefreshToken = jwtTokenProvider.createRefreshToken(userId, email, role);
 
@@ -163,10 +171,39 @@ public class AuthServiceImpl implements AuthService {
   }
 
 
-@Override
-@Transactional(readOnly = true)
-public boolean isEmailAvailable(String email) {
+  @Override
+  @Transactional(readOnly = true)
+  public boolean isEmailAvailable(String email) {
+    log.info("[AuthService] 이메일 중복 확인");
     return !userRepository.existsByEmail(email);
-}
+  }
+
+  @Override
+  @Transactional
+  public void changePassword(Long userId, ChangePasswordDto changePasswordDto) {
+    log.info("[AuthService] 비밀번호 변경 시도");
+    
+    // 사용자 조회
+    User user = userRepository.findById(userId).orElseThrow(() -> {
+      log.warn("[AuthService] 비밀번호 변경 실패 - 유저 없음");
+      return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.USER_NOT_FOUND);
+    });
+    
+    // 기존 비밀번호 일치 여부 확인
+    if (!passwordEncoder.matches(changePasswordDto.oldPassword(), user.getPassword())) {
+      log.warn("[AuthService] 비밀번호 변경 실패 - 기존 비밀번호 불일치");
+      throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.INVALID_PASSWORD);
+    }
+    
+    // 새 비밀번호가 기존 비밀번호와 동일한지 확인
+    if (passwordEncoder.matches(changePasswordDto.newPassword(), user.getPassword())) {
+      log.warn("[AuthService] 비밀번호 변경 실패 - 이전과 동일한 비밀번호");
+      throw ApiException.of(HttpStatus.UNPROCESSABLE_ENTITY, ErrorMessage.SAME_PASSWORD);
+    }
+    
+    // 비밀번호 변경
+    user.changePassword(passwordEncoder.encode(changePasswordDto.newPassword()));
+    log.info("[AuthService] 비밀번호 변경 완료");
+  }
 
 }

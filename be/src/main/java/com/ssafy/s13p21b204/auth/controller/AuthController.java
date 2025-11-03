@@ -1,6 +1,7 @@
 package com.ssafy.s13p21b204.auth.controller;
 
 
+import com.ssafy.s13p21b204.auth.dto.ChangePasswordDto;
 import com.ssafy.s13p21b204.auth.dto.LoginRequestDto;
 import com.ssafy.s13p21b204.auth.dto.SignUpRequestDto;
 import com.ssafy.s13p21b204.auth.dto.TokenResponseDto;
@@ -25,6 +26,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -163,7 +165,7 @@ public class AuthController {
 
     return ResponseEntity.ok()
         .headers(headers)
-        .body(ApiResult.success(null));
+        .body(ApiResult.success(204, "로그아웃 완료", null));
   }
 
   @Operation(summary = "이메일 사용 가능 여부 확인", description = "회원가입 전 이메일 중복 여부를 확인합니다.")
@@ -190,5 +192,42 @@ public class AuthController {
 
     boolean isAvailable = authService.isEmailAvailable(normalizedEmail);
     return ResponseEntity.ok(ApiResult.success(isAvailable));
+  }
+
+  @Operation(summary = "비밀번호 변경", description = "기존 비밀번호가 맞고, 이전 비밀번호와 다른 경우 변경합니다.")
+  @ApiResponses(value = {
+      @ApiResponse(
+          responseCode = "200",
+          description = "비밀번호 변경 성공",
+          content = @Content(schema = @Schema(implementation = ApiResult.class))
+      ),
+      @ApiResponse(
+          responseCode = "400",
+          description = "기존 비밀번호가 일치하지 않습니다. / 요청 파라미터가 올바르지 않습니다.",
+          content = @Content(schema = @Schema(implementation = ApiResult.class))
+      ),
+      @ApiResponse(
+          responseCode = "401",
+          description = "인증 토큰이 필요합니다. 로그인해주세요.",
+          content = @Content(schema = @Schema(implementation = ApiResult.class))
+      ),
+      @ApiResponse(
+          responseCode = "404",
+          description = "해당 유저를 찾을 수 없습니다.",
+          content = @Content(schema = @Schema(implementation = ApiResult.class))
+      ),
+      @ApiResponse(
+          responseCode = "422",
+          description = "기존 비밀번호로 변경할 수 없습니다.",
+          content = @Content(schema = @Schema(implementation = ApiResult.class))
+      )
+  })
+  @PatchMapping("/change-password")
+  public ResponseEntity<ApiResult<Void>> changePassword(
+      @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @Valid @RequestBody ChangePasswordDto changePasswordDto) {
+    
+    authService.changePassword(userPrincipal.getUserId(), changePasswordDto);
+    return ResponseEntity.ok(ApiResult.success(200, "비밀번호 변경 완료", null));
   }
 }

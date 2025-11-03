@@ -4,6 +4,7 @@ import com.ssafy.s13p21b204.global.s3.dto.PresignedUrlRequestDto;
 import com.ssafy.s13p21b204.global.s3.dto.PresignedUrlResponseDto;
 import com.ssafy.s13p21b204.global.s3.service.S3Service;
 import com.ssafy.s13p21b204.global.util.ApiResult;
+import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Hidden
 @Tag(name = "S3", description = "S3 Presigned URL 관련 API(임시)")
 @RestController
 @RequestMapping("/api/s3")
