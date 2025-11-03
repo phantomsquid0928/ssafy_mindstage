@@ -25,11 +25,13 @@ public class ErrorMessage {
   public static final String COMPANY_NOT_FOUND = "기업이 없습니다.";
   public static final String DEVICE_NOT_FOUND = "워치가 없습니다.";
   public static final String USER_NOT_FOUND = "해당 유저를 찾을 수 없습니다.";
+  public static final String JOB_POSTING_NOT_FOUND = "채용 공고를 찾을 수 없습니다.";
 
 
   // 409 Conflict
   public static final String EMAIL_ALREADY_EXISTS = "존재하는 이메일입니다.";
   public static final String DEVICE_ALREADY_REGISTERED = "이미 디바이스가 등록되었습니다.";
+  public static final String JOB_POSTING_ALREADY_EXISTS = "이미 진행 중인 채용공고가 있습니다.";
 
   // 422 Unprocessable Entity
   public static final String SAME_PASSWORD = "기존 비밀번호로 변경할 수 없습니다.";

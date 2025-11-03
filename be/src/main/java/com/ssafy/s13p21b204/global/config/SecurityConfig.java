@@ -67,8 +67,11 @@ public class SecurityConfig {
     http
         .cors(Customizer.withDefaults())
         .csrf(AbstractHttpConfigurer::disable)
+        .headers(headers -> headers
+            .frameOptions(frameOptions -> frameOptions.disable())
+        )
         .sessionManagement(
-            session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)) // 로컬 로그인으로 STATELESS 변경
+            session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(authorize -> authorize
             .requestMatchers(
                 "/v3/api-docs/**",
@@ -76,9 +79,9 @@ public class SecurityConfig {
                 "/swagger-ui.html",
                 "/h2-console/**",
                 "/api/auth/**",
-                "/api/s3/**"
+                "/favicon.ico"
             ).permitAll()
-            .requestMatchers("/admin/**").hasRole("ADMIN")
+            .requestMatchers("/api/admin/**").hasRole("ADMIN")
             .anyRequest().authenticated()
         )
         .exceptionHandling(exceptions -> exceptions
