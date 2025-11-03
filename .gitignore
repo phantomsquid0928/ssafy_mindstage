@@ -160,7 +160,6 @@ htmlcov/
 data/raw/
 data/interim/
 data/processed/
-models/
 checkpoints/
 runs/
 *.pt
