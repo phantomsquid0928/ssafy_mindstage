@@ -971,6 +971,26 @@ MonoBehaviour:
   vrCanvas: {fileID: 645694289}
   desktopUI: {fileID: 422853698}
   xrUI: {fileID: 422853699}
+  sharedPageRoot: {fileID: 0}
+  desktopContainer: {fileID: 0}
+  vrContainer: {fileID: 0}
+  placeSharedRootInFrontOnVR: 1
+  vrPlaceDistance: 70
+  vrYawOnlyBillboard: 1
+  desktopPanelRoot: {fileID: 0}
+  vrPanelRoot: {fileID: 0}
+  xrOriginRoot: {fileID: 0}
+  xrMainCamera: {fileID: 0}
+  desktopCamera: {fileID: 0}
+  enableWhenVR: []
+  enableWhenDesktop: []
+  autoPollXR: 1
+  pollInterval: 0.5
+  autoSwitchOnPresence: 1
+  requireHmdWornForVR: 1
+  wearEnterDelay: 0.4
+  wearExitDelay: 0.8
+  desktopLock: 0
 --- !u!1 &440213510
 GameObject:
   m_ObjectHideFlags: 0
@@ -1185,6 +1205,7 @@ MonoBehaviour:
   btnReports: {fileID: 24937945}
   btnSettings: {fileID: 990834226}
   btnQuit: {fileID: 726070895}
+  btnLogout: {fileID: 1479852270}
 --- !u!4 &515206952
 Transform:
   m_ObjectHideFlags: 0

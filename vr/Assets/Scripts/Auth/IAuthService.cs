@@ -13,7 +13,12 @@ namespace App.Auth
     public interface IAuthService
     {
         Task<LoginResult> LoginAsync(string id, string password);
-        Task<LoginResult> RegisterAsync(string id, string password);
+        Task<LoginResult> RegisterAsync(string email, string password, string name);
+        Task<(bool ok, bool available, string message)> CheckEmailAvailableAsync(string email);
+        Task<(bool ok, string message)> LogoutAsync();
+        Task<(bool ok, string accessToken, string message)> RefreshAsync();
+
+
         bool HasAccessToken();             // PlayerPrefs 등에 저장된 토큰 존재하는지 여부
         void ClearToken();
     }

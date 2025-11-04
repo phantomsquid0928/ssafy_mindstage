@@ -596,6 +596,11 @@ MonoBehaviour:
   enableWhenDesktop: []
   autoPollXR: 1
   pollInterval: 0.5
+  autoSwitchOnPresence: 1
+  requireHmdWornForVR: 1
+  wearEnterDelay: 0.4
+  wearExitDelay: 0.8
+  desktopLock: 0
 --- !u!1 &440213510
 GameObject:
   m_ObjectHideFlags: 0
@@ -3084,7 +3089,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c63719660883d3c42b788e9aecbc0282, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  useDummyBackend: 1
+  useDummyBackend: 0
 --- !u!4 &2039140755
 Transform:
   m_ObjectHideFlags: 0
