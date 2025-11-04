@@ -1,5 +1,0 @@
-0:Communication
-1:Integrity
-2:Adaptability
-3:Teamwork_Leadership
-4:Job_Competency
