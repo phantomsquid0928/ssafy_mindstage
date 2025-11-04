@@ -15,4 +15,5 @@ COPY . .
 ENV TZ=Asia/Seoul
 ENV PYTHONUNBUFFERED=1
 
-CMD ["uvicorn", "AI.test_updated:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "test_updated:app", "--host", "0.0.0.0", "--port", "8000"]
+
