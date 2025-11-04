@@ -1,6 +1,6 @@
 package com.ssafy.s13p21b204.question.dto;
 
-import com.ssafy.s13p21b204.question.enttiy.Question;
+import com.ssafy.s13p21b204.question.entity.Question;
 
 public record QuestionResponseDto(
     Long questionId,

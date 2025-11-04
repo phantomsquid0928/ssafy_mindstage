@@ -3,7 +3,7 @@ package com.ssafy.s13p21b204.jobPosting.entity;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.ssafy.s13p21b204.company.entity.Company;
 import com.ssafy.s13p21b204.global.entity.Status;
-import com.ssafy.s13p21b204.question.enttiy.Question;
+import com.ssafy.s13p21b204.question.entity.Question;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;

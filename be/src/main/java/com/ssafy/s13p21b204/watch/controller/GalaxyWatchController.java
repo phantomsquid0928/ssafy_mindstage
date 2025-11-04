@@ -7,6 +7,8 @@ import com.ssafy.s13p21b204.watch.dto.GalaxyResponseDto;
 import com.ssafy.s13p21b204.watch.dto.GalaxyUpdateDto;
 import com.ssafy.s13p21b204.watch.service.GalaxyWatchService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,12 +32,39 @@ public class GalaxyWatchController {
 
   private final GalaxyWatchService galaxyWatchService;
 
-  @Operation(summary = "워치 등록", description = "유저가 워치의 uuid를 입력하여 서버에 등록합니다.")
-  @ApiResponses(value = {
-      @ApiResponse(responseCode = "200", description = "워치 등록 성공"),
-      @ApiResponse(responseCode = "409", description = "이미 디바이스가 등록되었습니다."),
-      @ApiResponse(responseCode = "401", description = "인증되지 않은 사용자입니다."),
-      @ApiResponse(responseCode = "400", description = "요청 파라미터가 올바르지 않습니다.")
+  @Operation(
+      summary = "워치 등록",
+      description = "유저가 워치의 uuid를 입력하여 서버에 등록합니다."
+  )
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "워치 등록 성공"
+      ),
+      @ApiResponse(
+          responseCode = "400",
+          description = """
+              • UUID는 필수입니다.
+              • 모델명은 필수입니다.
+              • 요청 파라미터가 올바르지 않습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"요청 파라미터가 올바르지 않습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "409",
+          description = """
+              • 이미 디바이스가 등록되었습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"이미 디바이스가 등록되었습니다.\"}"
+              )
+          )
+      )
   })
   @PostMapping("/register")
   public ResponseEntity<ApiResult<GalaxyResponseDto>> register(
@@ -45,10 +74,15 @@ public class GalaxyWatchController {
         galaxyWatchService.registerWatch(userPrincipal.getUserId(), galaxyRequestDto)));
   }
 
-  @Operation(summary = "내 워치 조회", description = "등록된 워치 정보를 조회합니다.")
-  @ApiResponses(value = {
-      @ApiResponse(responseCode = "200", description = "워치 조회 성공 (없으면 null)"),
-      @ApiResponse(responseCode = "401", description = "인증되지 않은 사용자입니다.")
+  @Operation(
+      summary = "내 워치 조회",
+      description = "등록된 워치 정보를 조회합니다."
+  )
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "워치 조회 성공 (등록된 워치가 없으면 null 반환)"
+      )
   })
   @GetMapping("/me")
   public ResponseEntity<ApiResult<GalaxyResponseDto>> me(
@@ -57,12 +91,37 @@ public class GalaxyWatchController {
         galaxyWatchService.getWatch(userPrincipal.getUserId())));
   }
 
-  @Operation(summary = "워치 정보 변경", description = "워치 UUID, 모델명을 변경합니다.")
-  @ApiResponses(value = {
-      @ApiResponse(responseCode = "200", description = "워치 정보 변경 성공"),
-      @ApiResponse(responseCode = "404", description = "등록된 워치를 찾을 수 없습니다."),
-      @ApiResponse(responseCode = "401", description = "인증되지 않은 사용자입니다."),
-      @ApiResponse(responseCode = "400", description = "요청 파라미터가 올바르지 않습니다.")
+  @Operation(
+      summary = "워치 정보 변경",
+      description = "워치 UUID, 모델명을 변경합니다."
+  )
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "워치 정보 변경 성공"
+      ),
+      @ApiResponse(
+          responseCode = "400",
+          description = """
+              • 요청 파라미터가 올바르지 않습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"요청 파라미터가 올바르지 않습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "404",
+          description = """
+              • 워치가 없습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"워치가 없습니다.\"}"
+              )
+          )
+      )
   })
   @PutMapping("/me")
   public ResponseEntity<ApiResult<GalaxyResponseDto>> updateWatch(
@@ -72,11 +131,26 @@ public class GalaxyWatchController {
         galaxyWatchService.updateWatch(userPrincipal.getUserId(), galaxyUpdateDto)));
   }
 
-  @Operation(summary = "워치 삭제", description = "등록된 워치를 삭제합니다.")
-  @ApiResponses(value = {
-      @ApiResponse(responseCode = "200", description = "워치 삭제 성공"),
-      @ApiResponse(responseCode = "404", description = "등록된 워치를 찾을 수 없습니다."),
-      @ApiResponse(responseCode = "401", description = "인증되지 않은 사용자입니다.")
+  @Operation(
+      summary = "워치 삭제",
+      description = "등록된 워치를 삭제합니다."
+  )
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "워치 삭제 성공"
+      ),
+      @ApiResponse(
+          responseCode = "404",
+          description = """
+              • 워치가 없습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"워치가 없습니다.\"}"
+              )
+          )
+      )
   })
   @DeleteMapping("/me")
   public ResponseEntity<ApiResult<Void>> deleteWatch(

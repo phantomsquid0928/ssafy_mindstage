@@ -6,6 +6,7 @@ import com.ssafy.s13p21b204.user.dto.UserResponseDto;
 import com.ssafy.s13p21b204.user.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -27,22 +28,26 @@ public class UserController {
 
   private final UserService userService;
 
-  @Operation(summary = "내 정보 조회", description = "현재 로그인한 사용자의 정보를 조회합니다.")
-  @ApiResponses(value = {
+  @Operation(
+      summary = "내 정보 조회",
+      description = "현재 로그인한 사용자의 정보를 조회합니다."
+  )
+  @ApiResponses({
       @ApiResponse(
           responseCode = "200",
           description = "사용자 정보 조회 성공",
           content = @Content(schema = @Schema(implementation = UserResponseDto.class))
       ),
       @ApiResponse(
-          responseCode = "401",
-          description = "인증 토큰이 필요합니다. 로그인해주세요.",
-          content = @Content(schema = @Schema(implementation = ApiResult.class))
-      ),
-      @ApiResponse(
           responseCode = "404",
-          description = "해당 유저를 찾을 수 없습니다.",
-          content = @Content(schema = @Schema(implementation = ApiResult.class))
+          description = """
+              • 해당 유저를 찾을 수 없습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"해당 유저를 찾을 수 없습니다.\"}"
+              )
+          )
       )
   })
   @GetMapping("/me")
@@ -51,7 +56,27 @@ public class UserController {
     return ResponseEntity.ok(ApiResult.success(userService.findMe(userPrincipal.getUserId())));
   }
 
-  @Operation(summary = "유저 이름 변경",description = "유저의 이름만 변경합니다.")
+  @Operation(
+      summary = "유저 이름 변경",
+      description = "유저의 이름만 변경합니다."
+  )
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "이름 변경 성공"
+      ),
+      @ApiResponse(
+          responseCode = "404",
+          description = """
+              • 해당 유저를 찾을 수 없습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"해당 유저를 찾을 수 없습니다.\"}"
+              )
+          )
+      )
+  })
   @PatchMapping("/me")
   public ResponseEntity<ApiResult<Void>> changeName(
       @AuthenticationPrincipal UserPrincipal userPrincipal, @RequestParam String name) {
