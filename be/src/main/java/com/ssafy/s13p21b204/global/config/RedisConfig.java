@@ -17,6 +17,9 @@ public class RedisConfig {
 
   @Value("${spring.data.redis.port}")
   private int port;
+  
+  @Value("${spring.data.redis.password}")
+  private String password;
 
   /**
    * RedisConnectionFactory는 Redis 서버와의 연결을 관리
