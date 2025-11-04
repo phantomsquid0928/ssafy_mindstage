@@ -31,3 +31,7 @@ logging:
     org.springframework.web: info
   file:
     name: ${SPRING_LOG_PATH:/var/log/spring/app-dev.log}
+
+ai:
+  fastapi:
+    base-url: ${AI_FASTAPI_BASE_URL:http://localhost:8000}
