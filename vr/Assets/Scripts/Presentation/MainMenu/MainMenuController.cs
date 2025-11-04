@@ -15,6 +15,7 @@ public class MainMenuController : MonoBehaviour
     public Button btnReports;
     public Button btnSettings;
     public Button btnQuit;
+    public Button btnLogout;
 
     bool _navigating;
 
@@ -25,11 +26,7 @@ public class MainMenuController : MonoBehaviour
         btnSettings.onClick.AddListener(OnClickSettings);
         btnReports.onClick.AddListener(OnClickReports);
         btnQuit.onClick.AddListener(OnClickQuit);
-    }
-
-    void Start()
-    {
-
+        btnLogout.onClick.AddListener(OnClickLogout);
     }
 
     private async void OnClickResumes()
@@ -144,5 +141,33 @@ public class MainMenuController : MonoBehaviour
 #if UNITY_EDITOR
         UnityEditor.EditorApplication.isPlaying = false;
 #endif
+    }
+
+    private async void OnClickLogout()
+    {
+        if (_navigating) return;
+        _navigating = true;
+
+        var btn = btnLogout;
+        if (btn) btn.interactable = false;
+
+        bool navigated = false;
+        try
+        {
+            var (ok, msg) = await App.Infra.Services.Auth.LogoutAsync();
+            if (!ok) Debug.LogWarning($"Logout result: {msg}");
+
+            await App.Infra.SceneLoader.LoadSingleAsync(App.Infra.SceneIds.Title);
+            navigated = true;
+        }
+        catch (Exception ex)
+        {
+            Debug.LogException(ex);
+        }
+        finally
+        {
+            if (!navigated && this && btn) btn.interactable = true;
+            _navigating = false;
+        }
     }
 }

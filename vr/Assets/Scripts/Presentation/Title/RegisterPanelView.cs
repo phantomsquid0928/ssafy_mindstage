@@ -15,17 +15,43 @@ public class RegisterPanelView : MonoBehaviour
 
     [Header("Buttons")]
     public Button btnSubmit;     // 회원가입 실행
-    public Button btnBack;       // ← 타이틀로
     public Button btnToLogin;    // 로그인 화면으로
     public Button btnReset;      // 폼 초기화
     public Button btnCheckDup;   // 중복 확인
+
+    [Header("Colors")]
+    public Color successColor = new Color(0.1f, 0.75f, 0.1f); // 초록
+    Color _defaultErrorColor;
+
+    void Awake()
+    {
+        if (errorText) _defaultErrorColor = Color.red; // 기본(빨강) 저장
+        Debug.Log(errorText.color);
+    }
 
     public string Email => emailInput ? emailInput.text.Trim() : "";
     public string Password => pwInput ? pwInput.text : "";
     public string PasswordConfirm => pwConfirmInput ? pwConfirmInput.text : "";
     public string UserName => nameInput ? nameInput.text.Trim() : "";
 
-    public void SetError(string msg) { if (errorText) errorText.text = msg ?? ""; }
+    public void SetError(string msg)
+    {
+        if (!errorText) return;
+        errorText.color = _defaultErrorColor;
+        errorText.text = msg ?? "";
+    }
+
+    public void SetSuccessMessage(string msg)
+    {
+        if (!errorText) return;
+        errorText.color = successColor;
+        errorText.text = msg ?? "";
+    }
+
+    public void UseDefaultErrorColor()
+    {
+        if (errorText) errorText.color = _defaultErrorColor;
+    }
 
     public void ResetFields()
     {

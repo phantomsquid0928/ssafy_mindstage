@@ -62,6 +62,9 @@ public class UiModeSwitcher : MonoBehaviour
     bool _curVrOn;                                   // 현재 모드 캐시
     float _wearT, _unwearT;                          // 디바운스 타이머
 
+    [Header("Runtime Lock")]
+    public bool desktopLock; // 인스펙터에서 상태 확인용
+
     enum ForceMode { None, Desktop, VR }
     ForceMode _force = ForceMode.None;
     bool _lastXR;
@@ -134,6 +137,13 @@ public class UiModeSwitcher : MonoBehaviour
         var wait = new WaitForSeconds(pollInterval);
         while (true)
         {
+            if (desktopLock)
+            {
+                if (_curVrOn) ApplyMode(false); // 잠금 유지 중엔 항상 PC
+                yield return wait;
+                continue;
+            }
+
             bool xrRunning = IsXRRunning();
             bool worn = IsHmdWorn(out bool presenceSupported);
             bool wornOk = !autoSwitchOnPresence || !requireHmdWornForVR || (presenceSupported ? worn : true);
@@ -155,6 +165,8 @@ public class UiModeSwitcher : MonoBehaviour
 
     void Update()
     {
+        if (desktopLock) return; // 잠금 시 키 무시
+
         if (Keyboard.current != null)
         {
             if (Keyboard.current.f1Key.wasPressedThisFrame) SwitchToDesktop();
@@ -342,6 +354,7 @@ public class UiModeSwitcher : MonoBehaviour
 
     public void ToggleMode()
     {
+        if (desktopLock) return; // 잠금 시 토글 무시
         if (_curVrOn) SwitchToDesktop();
         else SwitchToVR();
     }
@@ -357,5 +370,19 @@ public class UiModeSwitcher : MonoBehaviour
 
         // 안전 차원에서 localPosition.z도 0으로
         var lp = rt.localPosition; lp.z = 0f; rt.localPosition = lp;
+    }
+
+    public void LockDesktop()
+    {
+        desktopLock = true;
+        _force = ForceMode.Desktop;
+        ApplyMode(false);         // 즉시 PC로
+    }
+
+    public void UnlockDesktopToAuto()
+    {
+        desktopLock = false;
+        _force = ForceMode.None;  // 자동 전환 복귀
+        ApplyMode(IsXRRunning());
     }
 }

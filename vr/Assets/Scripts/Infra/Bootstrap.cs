@@ -18,8 +18,6 @@ public class Bootstrap : MonoBehaviour
         QualitySettings.vSyncCount = 0;
 
         HttpClientBase.BaseUrl = "https://mindstage.duckdns.org";
-        // presigned-url는 공개라 토큰 불필요
-        //HttpClientBase.TokenProvider = () => null;
 
         // 서비스 바인딩
         if (useDummyBackend)
@@ -36,7 +34,17 @@ public class Bootstrap : MonoBehaviour
         }
         else
         {
+            // 실 서비스 등록 (현재는 Auth만 실호출, 나머지는 추후 교체)
+            Services.Register<IAuthService>(new AuthHttpService(HttpClientBase.BaseUrl));
 
+            // 나머지는 당분간 더미 유지 (추가 연동 시 실 구현으로 교체 예정)
+            Services.Register<ILookupService>(new DummyLookupService());
+            Services.Register<IResumeService>(new DummyResumeService());
+            Services.Register<ITtsProvider>(new DummyTtsProvider());
+            Services.Register<ISttService>(new DummySttService());
+            Services.Register<IWearLinkService>(new DummyWearLinkService());
+            Services.Register<IQuestionSetService>(new DummyQuestionSetService());
+            Services.Register<IReportService>(new DummyReportService());
         }
 
 
