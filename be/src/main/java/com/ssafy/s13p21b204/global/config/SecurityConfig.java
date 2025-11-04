@@ -48,11 +48,14 @@ public class SecurityConfig {
   @Bean
   public CorsConfigurationSource corsConfigurationSource() {
     CorsConfiguration configuration = new CorsConfiguration();
-    configuration.setAllowedOrigins(List.of(// 필요에 맞춰서 설정
-        "*"
+    configuration.setAllowedOriginPatterns(List.of(
+        "https://mindstage.duckdns.org",
+        "http://localhost:3000",
+        "http://localhost:5173"
     ));
-    configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+    configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
     configuration.setAllowedHeaders(Arrays.asList("*"));
+    configuration.setExposedHeaders(Arrays.asList("Authorization", "Set-Cookie"));
     configuration.setAllowCredentials(true);
     configuration.setMaxAge(3600L);
 
@@ -79,7 +82,8 @@ public class SecurityConfig {
                 "/swagger-ui.html",
                 "/h2-console/**",
                 "/api/auth/**",
-                "/favicon.ico"
+                "/favicon.ico",
+                "/error"
             ).permitAll()
             .requestMatchers("/api/admin/**").hasRole("ADMIN")
             .anyRequest().authenticated()
