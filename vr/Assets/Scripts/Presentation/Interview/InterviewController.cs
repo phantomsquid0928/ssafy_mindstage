@@ -41,7 +41,7 @@ namespace App.Presentation.Interview
         InterviewSet _set;
         ITtsProvider _tts;
         ISttService _stt;
-        IS3Service _s3;
+        //IS3Service _s3;
         readonly List<string> _uploadedFileKeys = new();
         readonly List<(string fileKey, string fileName)> _uploaded = new();
 
@@ -64,7 +64,7 @@ namespace App.Presentation.Interview
         {
             _tts = ServiceHub.Resolve<ITtsProvider>();
             _stt = ServiceHub.Resolve<ISttService>();
-            _s3 = ServiceHub.Resolve<IS3Service>();
+            //_s3 = ServiceHub.Resolve<IS3Service>();
 
             _session = new InterviewSession { sessionId = System.Guid.NewGuid().ToString(), prepSeconds = prepSeconds, answerSeconds = answerSeconds };
             _set = DummySet(); // 실제론 Resume 매핑 확인 후 자동 선택/스킵
@@ -237,6 +237,7 @@ namespace App.Presentation.Interview
             return path;
         }
 
+        /*
         async Task<string> UploadAnswerWav(byte[] wavBytes, int qIndex)
         {
             string clientKeyGuess = $"interview/{_session.sessionId}/q{qIndex:D2}.wav";
@@ -276,6 +277,7 @@ namespace App.Presentation.Interview
                 }
             }
         }
+        */
 
 
     }
