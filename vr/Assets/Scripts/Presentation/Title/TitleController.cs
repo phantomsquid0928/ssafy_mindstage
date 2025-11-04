@@ -1,11 +1,8 @@
 ﻿using App.Infra;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
-using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 
 /// <summary>타이틀 화면 제어. 로그인 팝업 표시/검증 후 메인으로 전환(로그인 필수 게이트).</summary>
 
@@ -13,8 +10,10 @@ public class TitleController : MonoBehaviour
 {
     [SerializeField] private TitlePanelRefs view;
     [SerializeField] private UiModeSwitcher switcher;
-    private LoginPopupView _popup;                  
+
     private bool _bound;
+
+    enum Panel { Title, Login, Register }
 
     void Awake()
     {
@@ -22,9 +21,9 @@ public class TitleController : MonoBehaviour
             view = FindAnyObjectByType<TitlePanelRefs>(FindObjectsInactive.Include);
         if (!switcher)
             switcher = FindAnyObjectByType<UiModeSwitcher>(FindObjectsInactive.Include);
-        if (!view) Debug.LogError("[Title] TitlePanelRefs를 찾지 못했습니다.");
-    }
 
+        if (!view) Debug.LogError("[Title] TitlePanelRefs가 없습니다.");
+    }
 
     void OnEnable() => Bind();
     void OnDisable() => Unbind();
@@ -32,158 +31,162 @@ public class TitleController : MonoBehaviour
     void Bind()
     {
         if (_bound || !view) return;
-        view.btnLogin.onClick.AddListener(OnClickLogin);
-        view.btnQuit.onClick.AddListener(() => Application.Quit());
 
+        // 타이틀 버튼
+        if (view.btnStart) view.btnStart.onClick.AddListener(() => Show(Panel.Login));
+        if (view.btnQuit) view.btnQuit.onClick.AddListener(
+            () =>
+            {
+                Application.Quit();
+#if UNITY_EDITOR
+                UnityEditor.EditorApplication.isPlaying = false;
+#endif
+            }
+        ); 
+
+        // 로그인 패널
+        if (view.loginView)
+        {
+            view.loginView.SetError("");
+            if (view.loginView.btnLogin) view.loginView.btnLogin.onClick.AddListener(() => _ = DoLoginAsync());
+            if (view.loginView.btnRegister) view.loginView.btnRegister.onClick.AddListener(() => Show(Panel.Register)); // “회원가입”으로 이동
+            if (view.loginView.btnCancel) view.loginView.btnCancel.onClick.AddListener(() => Show(Panel.Title));     // ← 타이틀로
+        }
+
+        // 회원가입 패널
+        if (view.registerView)
+        {
+            view.registerView.SetError("");
+            if (view.registerView.btnSubmit) view.registerView.btnSubmit.onClick.AddListener(() => _ = DoRegisterAsync());
+            if (view.registerView.btnBack) view.registerView.btnBack.onClick.AddListener(() => Show(Panel.Login));
+            if (view.registerView.btnToLogin) view.registerView.btnToLogin.onClick.AddListener(() => Show(Panel.Login));
+            if (view.registerView.btnReset) view.registerView.btnReset.onClick.AddListener(() => view.registerView.ResetFields());
+            // 중복확인은 서비스 준비되면 연결하세요.
+        }
+
+        // UI 전환 버튼
         if (view.btnToggleUi) view.btnToggleUi.onClick.AddListener(OnClickToggleUi);
-
         if (switcher) switcher.ModeChanged += OnUiModeChanged;
 
+        // 초기 패널은 타이틀
+        Show(Panel.Title);
+
+        // 시작 시에도 올바른 아이콘이 보이도록 즉시 갱신
         UpdateToggleUiIcon();
+
         _bound = true;
-        Debug.Log($"[Title] Bind OK -> {view.gameObject.name} / btnLogin:{view.btnLogin}");
     }
 
     void Unbind()
     {
         if (!_bound || !view) return;
-        view.btnLogin.onClick.RemoveListener(OnClickLogin);
-        view.btnQuit.onClick.RemoveAllListeners();
+
+        if (view.btnStart) view.btnStart.onClick.RemoveAllListeners();
+        if (view.btnQuit) view.btnQuit.onClick.RemoveAllListeners();
+
+        if (view.loginView)
+        {
+            if (view.loginView.btnLogin) view.loginView.btnLogin.onClick.RemoveAllListeners();
+            if (view.loginView.btnRegister) view.loginView.btnRegister.onClick.RemoveAllListeners();
+            if (view.loginView.btnCancel) view.loginView.btnCancel.onClick.RemoveAllListeners();
+        }
+
+        if (view.registerView)
+        {
+            if (view.registerView.btnSubmit) view.registerView.btnSubmit.onClick.RemoveAllListeners();
+            if (view.registerView.btnBack) view.registerView.btnBack.onClick.RemoveAllListeners();
+            if (view.registerView.btnToLogin) view.registerView.btnToLogin.onClick.RemoveAllListeners();
+            if (view.registerView.btnReset) view.registerView.btnReset.onClick.RemoveAllListeners();
+        }
 
         if (view.btnToggleUi) view.btnToggleUi.onClick.RemoveAllListeners();
-
         if (switcher) switcher.ModeChanged -= OnUiModeChanged;
 
         _bound = false;
     }
 
-    void OnUiModeChanged(bool vrOn) => UpdateToggleUiIcon();
-
-
-    void OnClickLogin()
+    // 패널 전환
+    void Show(Panel p)
     {
-        if (!view || !view.loginPopupPrefab) { Debug.LogError("[Title] loginPopupPrefab null"); return; }
-        if (_popup) return;
+        if (!view) return;
 
-        // 안정적으로 Parent 선택
-        var parent = ResolvePopupParent();
-        if (!parent) { Debug.LogError("[Title] Popup parent not found"); return; }
+        if (view.panelTitle) view.panelTitle.SetActive(p == Panel.Title);
+        if (view.panelLogin) view.panelLogin.SetActive(p == Panel.Login);
+        if (view.panelRegister) view.panelRegister.SetActive(p == Panel.Register);
 
-        // Parent가 꺼져있으면 켜주기 + 최상단으로
-        if (!parent.gameObject.activeSelf) parent.gameObject.SetActive(true);
+        // 포커스/메시지 초기화
+        if (p == Panel.Login && view.loginView)
+        {
+            view.loginView.SetError("");
+            view.loginView.FocusIdNextFrame();
+        }
+        else if (p == Panel.Register && view.registerView)
+        {
+            view.registerView.SetError("");
+            view.registerView.FocusEmailNextFrame();
+        }
+    }
 
-        var go = Instantiate(view.loginPopupPrefab);
-        var rt = go.transform as RectTransform;
-        rt.SetParent(parent, worldPositionStays: false);
-        rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
-        rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
-        rt.SetAsLastSibling();
+    // 인증
+    async Task DoLoginAsync()
+    {
+        if (view?.loginView == null) return;
 
-        _popup = go.GetComponent<LoginPopupView>();
-        if (!_popup) { Debug.LogError("[Title] LoginPopupView missing"); return; }
+        var id = view.loginView.Id;
+        var pw = view.loginView.Pw;
 
-        var cg = go.GetComponentInParent<CanvasGroup>();
-        if (cg) { cg.alpha = 1; cg.interactable = true; cg.blocksRaycasts = true; }
+        var res = await Services.Auth.LoginAsync(id, pw);
+        if (!res.ok) { view.loginView.SetError(res.message); return; }
 
-        _popup.SetError("");
-        _popup.FocusIdNextFrame();
-        _popup.btnCancel.onClick.AddListener(ClosePopup);
-        _popup.btnLogin.onClick.AddListener(() => _ = DoLoginAsync());
-        _popup.btnRegister.onClick.AddListener(() => _ = DoRegisterAsync());
-
-        Debug.Log($"[Title] Popup shown → parent={PathOf(parent)}");
+        await SceneLoader.LoadSingleAsync(SceneIds.MainMenu);
     }
 
     async Task DoRegisterAsync()
     {
-        if (_popup == null) return;
-        var res = await Services.Auth.RegisterAsync(_popup.Id, _popup.Pw);
-        _popup.SetError(res.message);
-    }
+        if (view?.registerView == null) return;
 
-    async Task DoLoginAsync()
-    {
-        if (_popup == null) return;
-        var res = await Services.Auth.LoginAsync(_popup.Id, _popup.Pw);
-        if (!res.ok) { _popup.SetError(res.message); return; }
-
-        ClosePopup();
-        await SceneLoader.LoadSingleAsync(SceneIds.MainMenu);
-    }
-
-    void ClosePopup()
-    {
-        if (_popup)
+        // 간단한 클라이언트 검증
+        if (view.registerView.Password != view.registerView.PasswordConfirm)
         {
-            // 리스너 해제(메모리/중복 클릭 방지)
-            _popup.btnCancel.onClick.RemoveAllListeners();
-            _popup.btnLogin.onClick.RemoveAllListeners();
-            _popup.btnRegister.onClick.RemoveAllListeners();
-
-            Destroy(_popup.gameObject);
-            _popup = null;
+            view.registerView.SetError("비밀번호 확인이 일치하지 않습니다.");
+            return;
         }
-    }
-
-    static string PathOf(Transform t)
-    {
-        if (!t) return "(null)";
-        var p = t.name;
-        for (var cur = t.parent; cur; cur = cur.parent) p = cur.name + "/" + p;
-        return p;
-    }
-
-    RectTransform ResolvePopupParent()
-    {
-        // 1) 우선 명시된 popupRoot 사용 (활성일 때)
-        if (view && view.popupRoot && view.popupRoot.gameObject.activeInHierarchy)
-            return view.popupRoot;
-
-        // 2) 같은 Canvas 아래에서 "LoginRoot" 찾아봄(이름 기준)
-        var canvas = view ? view.GetComponentInParent<Canvas>(true) : null;
-        if (canvas)
+        if (string.IsNullOrWhiteSpace(view.registerView.Email))
         {
-            var found = canvas.GetComponentsInChildren<RectTransform>(true)
-                              .FirstOrDefault(x => x.name == "LoginRoot");
-            if (found && found.gameObject.activeInHierarchy) return found;
+            view.registerView.SetError("이메일을 입력하세요.");
+            return;
         }
 
-        // 3) 최후: 씬 전체에서 이름 검색
-        var g = GameObject.Find("LoginRoot");
-        if (g && g.activeInHierarchy) return g.transform as RectTransform;
+        var res = await Services.Auth.RegisterAsync(view.registerView.Email, view.registerView.Password);
+        if (!res.ok) { view.registerView.SetError(res.message); return; }
 
-        // 4) 정말 없으면 패널 자신
-        return view ? (RectTransform)view.transform : null;
+        // 가입 성공 → 로그인 화면으로
+        Show(Panel.Login);
+        if (view.loginView) { view.loginView.SetError(""); view.loginView.idInput.text = view.registerView.Email; }
     }
 
+    // =============== UI 모드 전환 버튼/아이콘 ===============
     void OnClickToggleUi()
     {
         if (!switcher)
-        {
             switcher = FindAnyObjectByType<UiModeSwitcher>(FindObjectsInactive.Include);
-            if (!switcher) { Debug.LogWarning("[Title] UiModeSwitcher not found"); return; }
-        }
-        switcher.ToggleMode();
+
+        if (!switcher) { Debug.LogWarning("[Title] UiModeSwitcher not found"); return; }
+
+        switcher.ToggleMode();   // 내부에서 ApplyMode + 상태 고정
         UpdateToggleUiIcon();
     }
 
+    void OnUiModeChanged(bool _) => UpdateToggleUiIcon();
+
     void UpdateToggleUiIcon()
     {
-        if (!view) return;
-
-        // 아이콘 이미지를 가져오되, 지정이 없으면 버튼의 기본 Image 사용
-        Image icon = view.btnToggleUi.image;
-
+        if (!view || !view.btnToggleUi) return;
+        var icon = view.btnToggleUi.image;
         if (!icon) return;
 
-        // 현재 모드가 VR이면 “PC로 전환” 아이콘을 보여주고, 반대면 “VR로 전환” 아이콘
         bool isVr = switcher && switcher.IsVrMode;
-        Sprite target = isVr ? view.spritePcIcon : view.spriteVrIcon;
-
-        if (target != null)
-            icon.sprite = target;
-        else
-            Debug.LogWarning("[Title] Toggle UI icon sprite가 비어있습니다.");
+        // 현재 모드가 VR이면 “PC로 전환” 아이콘을 보여주고, 반대면 “VR로 전환”
+        icon.sprite = isVr ? view.spritePcIcon : view.spriteVrIcon;
     }
-
 }
