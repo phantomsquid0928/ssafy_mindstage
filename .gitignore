@@ -169,5 +169,16 @@ runs/
 *.ckpt
 *.h5
 
+*.txt
+*.csv
 *.wav
 *.zip
+
+############################################
+# 데이터/모델(대용량 산출물 예시)
+############################################
+kobert_emotion_model/
+kobert_emotion_model/
+kobert_intent_multilabel_model/
+csv_collection/
+Code/
