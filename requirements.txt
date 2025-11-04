@@ -28,3 +28,5 @@ jupyterlab
 jupyterlab_widgets
 openai
 accelerate
+librosa
+soundfile
