@@ -20,7 +20,7 @@ import org.hibernate.annotations.SQLRestriction;
 @AllArgsConstructor(access = AccessLevel.PROTECTED)
 @Getter
 @Builder
-@Table(name = "companys")
+@Table(name = "companies")
 @SQLDelete(sql = "UPDATE companies SET status = 'DELETED', deleted_at = NOW() WHERE company_id = ?")
 @SQLRestriction("deleted_at IS NULL")
 public class Company extends BaseEntity {
