@@ -1,6 +1,6 @@
 package com.ssafy.s13p21b204.global.config;
 
-import com.ssafy.s13p21b204.auth.entity.CacheNames;
+import com.ssafy.s13p21b204.global.redis.CacheNames;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;

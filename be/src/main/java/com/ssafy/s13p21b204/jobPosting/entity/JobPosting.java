@@ -50,6 +50,9 @@ public class JobPosting {
   @Builder.Default
   private Status status = Status.ACTIVE;
 
+  @Column(length = 500)
+  private String s3PreferenceFileKey;  // S3에 저장된 직무 우대사항 PDF 파일 경로 (선택 사항)
+
   public enum Part{
     MARKETING, // 국내영업 마케팅
     SOFTWARE,  // SW개발 - 서버 소프트웨어
