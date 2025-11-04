@@ -6,6 +6,7 @@ import com.ssafy.s13p21b204.company.service.CompanyService;
 import com.ssafy.s13p21b204.global.util.ApiResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -22,13 +23,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @RequestMapping("/api/admin/company")
 @PreAuthorize("hasRole('ADMIN')")
-public class CompanyController {
+public class CompanyAdminController {
 
   private final CompanyService companyService;
 
   @Operation(summary = "(관리자용) 기업 등록", description = "서비스에서 제공할 기업을 생성합니다.")
   @PostMapping("/register")
-  public ApiResult<Void> registerCompany(@RequestBody CompanyRequestDto companyRequestDto) {
+  public ApiResult<Void> registerCompany(@Valid @RequestBody CompanyRequestDto companyRequestDto) {
     companyService.registerCompany(companyRequestDto);
     return ApiResult.create(null);
   }

@@ -26,6 +26,10 @@ public class CompanyServiceImpl implements CompanyService {
   @Transactional
   public void registerCompany(CompanyRequestDto companyRequestDto) {
     log.info("[CompanyService] 기업 등록 시도");
+    if (companyRepository.existsByName(companyRequestDto.companyName())) {
+      log.warn("[CompanyService] 기업 등록 실패 - 중복된 기업");
+      throw ApiException.of(HttpStatus.CONFLICT, ErrorMessage.COMPANY_NAME_ALREADY_EXISTS);
+    }
     Company c = Company.builder()
         .name(companyRequestDto.companyName())
         .size(companyRequestDto.size())
@@ -38,7 +42,7 @@ public class CompanyServiceImpl implements CompanyService {
   @Transactional
   public void deleteCompany(Long companyId) {
     log.info("[CompanyService] 기업 삭제 시도");
-    Company c = companyRepository.findById(companyId).orElseThrow(()->{
+    Company c = companyRepository.findById(companyId).orElseThrow(() -> {
       log.warn("[CompanyService] 기업 삭제 실패 - 존재하지 않는 기업 (ID: {})", companyId);
       return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.COMPANY_NOT_FOUND);
     });
@@ -53,7 +57,7 @@ public class CompanyServiceImpl implements CompanyService {
     List<Company> companies = companyRepository.findAll();
     log.info("[CompanyService] 전체 기업 목록 조회 - {}건 조회", companies.size());
     List<CompanyResponseDto> companyResponseDtos = new ArrayList<>();
-    for(Company c : companies) {
+    for (Company c : companies) {
       companyResponseDtos.add(CompanyResponseDto.of(c));
     }
     log.info("[CompanyService] 전체 기업 목록 조회 성공");
