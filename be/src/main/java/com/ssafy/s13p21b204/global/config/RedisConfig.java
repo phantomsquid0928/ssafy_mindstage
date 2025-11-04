@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSerializer;
@@ -17,7 +18,7 @@ public class RedisConfig {
 
   @Value("${spring.data.redis.port}")
   private int port;
-  
+
   @Value("${spring.data.redis.password}")
   private String password;
 
@@ -35,9 +36,18 @@ public class RedisConfig {
    * StringRedisSerializer: binary 데이터로 저장되기 때문에 이를 String으로 변환 UTF-8 인코딩 방식 사용
    * GenericJackson2JsonRedisSerializer는 Redis에 저장되는 객체를 JSON 형식으로 직렬화, 역직렬화
    */
-  @Bean
+   @Bean
   public RedisConnectionFactory redisConnectionFactory() {
-    return new LettuceConnectionFactory(host, port);
+
+    RedisStandaloneConfiguration config = new RedisStandaloneConfiguration();
+    config.setHostName(host);
+    config.setPort(port);
+
+    if (password != null && !password.isBlank()) {
+      config.setPassword(password);
+    }
+
+    return new LettuceConnectionFactory(config);
   }
 
   @Bean
