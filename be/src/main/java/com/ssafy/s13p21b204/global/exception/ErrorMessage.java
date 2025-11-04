@@ -8,6 +8,9 @@ public class ErrorMessage {
   public static final String OAUTH2_NOT_SUPPORT = "지원하지 않는 소셜 로그인입니다.";
   public static final String QUESTION_LIST_EMPTY = "질문이 최소 1개 이상 필요합니다.";
   public static final String QUESTION_CONTENT_EMPTY = "질문 내용이 비어있습니다.";
+  public static final String JOB_POSTING_EXPIRED = "채용공고가 만료되었습니다.  ";
+  public static final String ANSWER_TOO_SHORT = "답변은 최소 10자 이상 작성해주세요.";
+  public static final String ANSWER_TOO_LONG = "답변이 글자수 제한을 초과했습니다.";
 
   // 401 Unauthorized 
   public static final String UNAUTHORIZED = "인증이 필요합니다.";
@@ -29,7 +32,7 @@ public class ErrorMessage {
   public static final String DEVICE_NOT_FOUND = "워치가 없습니다.";
   public static final String USER_NOT_FOUND = "해당 유저를 찾을 수 없습니다.";
   public static final String JOB_POSTING_NOT_FOUND = "채용 공고를 찾을 수 없습니다.";
-
+  public static final String QUESTION_NOT_FOUND = "해당 질문을 찾을 수 없습니다.";
 
   // 409 Conflict
   public static final String EMAIL_ALREADY_EXISTS = "존재하는 이메일입니다.";

@@ -1,5 +1,6 @@
-package com.ssafy.s13p21b204.question.enttiy;
+package com.ssafy.s13p21b204.resume.entity;
 
+import com.ssafy.s13p21b204.global.entity.BaseEntity;
 import com.ssafy.s13p21b204.jobPosting.entity.JobPosting;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -17,26 +18,22 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 @Entity
-@Table(name = "questions")
+@Table(name = "resumes")
 @Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor
 @Builder
-@NoArgsConstructor
-@AllArgsConstructor(access = AccessLevel.PROTECTED)
-public class Question {
+public class Resume extends BaseEntity {
 
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
-  private Long questionId;
+  private Long resumeId;
+
+  @Column(nullable = false)
+  private Long userId;
 
   @ManyToOne(fetch = FetchType.LAZY)
   @JoinColumn(name = "job_posting_id")
   private JobPosting jobPosting;
 
-  @Column(nullable = false)
-  private String content;
-
-  @Column(nullable = false)
-  private Integer limitCnt;
-
 }
-
