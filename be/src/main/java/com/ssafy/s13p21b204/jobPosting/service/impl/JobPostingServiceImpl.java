@@ -6,13 +6,16 @@ import com.ssafy.s13p21b204.global.entity.Status;
 import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
 import com.ssafy.s13p21b204.global.util.S3Util;
-import com.ssafy.s13p21b204.jobPosting.dto.JobPostingRequestDto;
+import com.ssafy.s13p21b204.jobPosting.dto.JobPostingRegisterDto;
+import com.ssafy.s13p21b204.jobPosting.dto.JobPostingResponseDto;
 import com.ssafy.s13p21b204.jobPosting.entity.JobPosting;
 import com.ssafy.s13p21b204.jobPosting.repository.JobPostingRepository;
 import com.ssafy.s13p21b204.jobPosting.service.JobPostingService;
 import com.ssafy.s13p21b204.question.dto.QuestionRequestDto;
+import com.ssafy.s13p21b204.question.dto.QuestionResponseDto;
 import com.ssafy.s13p21b204.question.enttiy.Question;
 import com.ssafy.s13p21b204.question.repository.QuestionRepository;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -33,23 +36,23 @@ public class JobPostingServiceImpl implements JobPostingService {
 
   @Override
   @Transactional
-  public void createJobPosting(JobPostingRequestDto jobPostingRequestDto) {
+  public void createJobPosting(JobPostingRegisterDto jobPostingRegisterDto) {
     log.info("[JobPostingService] 채용 공고 등록 시도");
 
     // S3 업로드 티켓 검증 (PDF 파일이 있는 경우에만)
-    if (jobPostingRequestDto.s3PreferenceFileKey() != null && !jobPostingRequestDto.s3PreferenceFileKey().isBlank()) {
-      s3Util.validateAndConsumeS3Ticket(jobPostingRequestDto.s3PreferenceFileKey());
-      log.info("[JobPostingService] S3 업로드 티켓 검증 완료 - s3Key: {}", jobPostingRequestDto.s3PreferenceFileKey());
+    if (jobPostingRegisterDto.s3PreferenceFileKey() != null && !jobPostingRegisterDto.s3PreferenceFileKey().isBlank()) {
+      s3Util.validateAndConsumeS3Ticket(jobPostingRegisterDto.s3PreferenceFileKey());
+      log.info("[JobPostingService] S3 업로드 티켓 검증 완료 - s3Key: {}", jobPostingRegisterDto.s3PreferenceFileKey());
     }
 
-    Company company = companyRepository.findById(jobPostingRequestDto.companyId())
+    Company company = companyRepository.findById(jobPostingRegisterDto.companyId())
         .orElseThrow(() -> {
           log.warn("[JobPostingService] 채용 공고 등록 실패 - 지원하지 않는 기업");
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.COMPANY_NOT_FOUND);
         });
 
     List<JobPosting> jobPostings = jobPostingRepository.findByCompanyCompanyId(
-        jobPostingRequestDto.companyId());
+        jobPostingRegisterDto.companyId());
     for (JobPosting jP : jobPostings) {
       if (jP.getStatus().equals(Status.ACTIVE)) {
         log.warn("[JobPostingService] 채용 공고 등록 실패 - 채용 진행 중");
@@ -57,18 +60,18 @@ public class JobPostingServiceImpl implements JobPostingService {
       }
     }
 
-    if (jobPostingRequestDto.questions() == null || jobPostingRequestDto.questions().isEmpty()) {
+    if (jobPostingRegisterDto.questions() == null || jobPostingRegisterDto.questions().isEmpty()) {
       log.warn("[JobPostingService] 채용 공고 등록 실패 - 질문이 없음");
       throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.QUESTION_LIST_EMPTY);
     }
 
     JobPosting jobPosting = JobPosting.builder()
-        .createdAt(jobPostingRequestDto.createdAt())
+        .createdAt(jobPostingRegisterDto.createdAt())
         .status(Status.ACTIVE)
         .company(company)
-        .expiredAt(jobPostingRequestDto.expiredAt())
-        .part(jobPostingRequestDto.part())
-        .s3PreferenceFileKey(jobPostingRequestDto.s3PreferenceFileKey())
+        .expiredAt(jobPostingRegisterDto.expiredAt())
+        .part(jobPostingRegisterDto.part())
+        .s3PreferenceFileKey(jobPostingRegisterDto.s3PreferenceFileKey())
         .build();
 
     JobPosting savedJobPosting = jobPostingRepository.save(jobPosting);
@@ -76,10 +79,11 @@ public class JobPostingServiceImpl implements JobPostingService {
 
     List<Question> questions = new ArrayList<>();
 
-    for (QuestionRequestDto questionDto : jobPostingRequestDto.questions()) {
+    for (QuestionRequestDto questionDto : jobPostingRegisterDto.questions()) {
       Question question = Question.builder()
           .jobPosting(savedJobPosting)
           .content(questionDto.question())
+          .limitCnt(questionDto.limit())
           .build();
       questions.add(question);
     }
@@ -99,5 +103,31 @@ public class JobPostingServiceImpl implements JobPostingService {
 
     log.info("[JobPostingService] 업로드 URL 발급 완료 - s3Key: {}", uploadInfo.s3Key());
     return uploadInfo;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public List<JobPostingResponseDto> findAll() {
+    log.info("[JobPostingService] 진행 중인 채용 공고 조회 시도");
+    
+    List<JobPosting> jobPostings = jobPostingRepository.findActiveJobPostingsWithQuestions(LocalDateTime.now());
+    
+    log.info("[JobPostingService] 진행 중인 채용 공고 조회 결과 총 {}개", jobPostings.size());
+    
+    return jobPostings.stream()
+        .map(jobPosting -> {
+          List<QuestionResponseDto> questionResponseDtos = jobPosting.getQuestions()
+              .stream()
+              .map(QuestionResponseDto::of)
+              .toList();
+              
+          return new JobPostingResponseDto(
+              jobPosting.getJobPostingId(),
+              jobPosting.getCompany().getName(),
+              jobPosting.getPart(),
+              questionResponseDtos
+          );
+        })
+        .toList();
   }
 }

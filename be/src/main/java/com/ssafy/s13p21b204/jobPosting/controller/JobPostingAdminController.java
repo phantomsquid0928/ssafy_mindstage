@@ -2,7 +2,7 @@ package com.ssafy.s13p21b204.jobPosting.controller;
 
 import com.ssafy.s13p21b204.global.util.ApiResult;
 import com.ssafy.s13p21b204.global.util.S3Util.S3UploadInfo;
-import com.ssafy.s13p21b204.jobPosting.dto.JobPostingRequestDto;
+import com.ssafy.s13p21b204.jobPosting.dto.JobPostingRegisterDto;
 import com.ssafy.s13p21b204.jobPosting.service.JobPostingService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -12,7 +12,6 @@ import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -30,8 +29,8 @@ public class JobPostingAdminController {
   @Operation(summary = "채용 공고 등록", description = "서비스 중인 회사에 채용공고를 등록합니다.")
   @PostMapping("/register")
   public ResponseEntity<ApiResult<Void>> register(
-      @Valid @RequestBody JobPostingRequestDto jobPostingRequestDto) {
-    jobPostingService.createJobPosting(jobPostingRequestDto);
+      @Valid @RequestBody JobPostingRegisterDto jobPostingRegisterDto) {
+    jobPostingService.createJobPosting(jobPostingRegisterDto);
     return ResponseEntity.ok(ApiResult.create(null));
   }
 
