@@ -181,4 +181,7 @@ kobert_emotion_model/
 kobert_emotion_model/
 kobert_intent_multilabel_model/
 csv_collection/
-Code/
+/model_test/Code/
+/model_test/kobert_emotion_model/
+/model_test/kobert_intent_multilabel_model/
+/model_test/kobert_intent_model/
