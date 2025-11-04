@@ -13,14 +13,24 @@ from typing import Dict, Any, List
 import os
 from pathlib import Path
 from datetime import datetime
-from fpdf import FPDF
+try:
+    from fpdf import FPDF
+    _HAS_FPDF = True
+except Exception:
+    FPDF = None
+    _HAS_FPDF = False
 
 # Try importing LangChain (same pattern as question_model.py)
 _HAS_LANGCHAIN = True
 try:
     from langchain.prompts import PromptTemplate
-    from langchain.llms import OpenAI
     from langchain.chains import LLMChain
+    # LLM implementations moved to langchain-community. Prefer that import
+    # but fall back to langchain.llms for compatibility.
+    try:
+        from langchain_community.llms import OpenAI
+    except Exception:
+        from langchain.llms import OpenAI
 except Exception:
     _HAS_LANGCHAIN = False
 
@@ -94,10 +104,36 @@ def generate_interview_report(
             "3. Technical accuracy\n"
             "4. Areas for improvement\n"
             "Keep the analysis professional and constructive."
+            "use korean."
         )
 
-        # Get response analysis (either from LangChain or mock)
-        if _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
+        # Get response analysis (either from local HF model, LangChain or mock)
+        use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
+        if use_local:
+            try:
+                from transformers import pipeline
+                import torch
+
+                model_name = os.getenv("LOCAL_LLM_MODEL", "gpt2")
+                gen = pipeline(
+                    "text-generation",
+                    model=model_name,
+                    device="cpu",
+                    torch_dtype=torch.float32,  # Avoid dynamic features
+                    config={'use_cache': True}
+                )
+                prompt_text = analysis_prompt.format(
+                    question=qa["question"],
+                    answer=qa["answer"],
+                    audio_insights=_format_audio_insights(audio_analysis),
+                    jd=jd_text
+                )
+                out = gen(prompt_text, max_length=512, do_sample=True, temperature=0.7, num_return_sequences=1)
+                analysis = out[0]["generated_text"]
+            except Exception as e:
+                print(f"Local LLM analysis failed or transformers not available: {e}")
+                analysis = "Analysis currently unavailable"
+        elif _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
             try:
                 template = PromptTemplate(
                     input_variables=["question", "answer", "audio_insights", "jd"],
@@ -145,7 +181,27 @@ def generate_interview_report(
     )
 
     # Get overall evaluation
-    if _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
+    use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
+    if use_local:
+        try:
+            from transformers import pipeline
+            import torch
+
+            model_name = os.getenv("LOCAL_LLM_MODEL", "gpt2")
+            device = 0 if torch.cuda.is_available() else -1
+            gen = pipeline("text-generation", model=model_name, device=device)
+            prompt_text = overall_prompt.format(
+                jd=jd_text,
+                detailed_results="\n\n".join(
+                    f"Q{i+1}: {a['assessment']}" for i, a in enumerate(detailed_analysis)
+                )
+            )
+            out = gen(prompt_text, max_length=512, do_sample=True, temperature=0.7, num_return_sequences=1)
+            overall_evaluation = out[0]["generated_text"]
+        except Exception as e:
+            print(f"Local LLM overall evaluation failed or transformers not available: {e}")
+            overall_evaluation = "Overall evaluation currently unavailable"
+    elif _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
             template = PromptTemplate(
                 input_variables=["jd", "detailed_results"],
@@ -174,41 +230,56 @@ def generate_interview_report(
             "5. Recommendations: Ready for next stage with minor preparation\n"
         )
 
-    # Generate PDF report
-    pdf = FPDF()
-    pdf.add_page()
-    
-    # Add title
-    pdf.set_font("Arial", "B", 16)
-    pdf.cell(0, 10, "Interview Assessment Report", ln=True, align="C")
-    pdf.ln(10)
-    
-    # Add date
-    pdf.set_font("Arial", "", 12)
-    pdf.cell(0, 10, f"Date: {datetime.now().strftime('%Y-%m-%d')}", ln=True)
-    pdf.ln(10)
-    
-    # Add overall evaluation
-    pdf.set_font("Arial", "B", 14)
-    pdf.cell(0, 10, "Overall Evaluation", ln=True)
-    pdf.set_font("Arial", "", 12)
-    pdf.multi_cell(0, 10, overall_evaluation)
-    pdf.ln(10)
-    
-    # Add detailed analysis for each response
-    pdf.set_font("Arial", "B", 14)
-    pdf.cell(0, 10, "Detailed Response Analysis", ln=True)
-    
-    for i, analysis in enumerate(detailed_analysis):
-        pdf.set_font("Arial", "B", 12)
-        pdf.cell(0, 10, f"Question {i+1}", ln=True)
+    # Generate PDF report (or fallback to plain text if fpdf is unavailable)
+    if _HAS_FPDF:
+        pdf = FPDF()
+        pdf.add_page()
+        
+        # Add title
+        pdf.set_font("Arial", "B", 16)
+        pdf.cell(0, 10, "Interview Assessment Report", ln=True, align="C")
+        pdf.ln(10)
+        
+        # Add date
         pdf.set_font("Arial", "", 12)
-        pdf.multi_cell(0, 10, f"Q: {analysis['qa']['question']}")
-        pdf.multi_cell(0, 10, f"A: {analysis['qa']['answer']}")
-        pdf.multi_cell(0, 10, analysis['assessment'])
-        pdf.ln(5)
-    
-    # Save the PDF
-    pdf.output(output_path)
-    
-    return output_path
+        pdf.cell(0, 10, f"Date: {datetime.now().strftime('%Y-%m-%d')}", ln=True)
+        pdf.ln(10)
+        
+        # Add overall evaluation
+        pdf.set_font("Arial", "B", 14)
+        pdf.cell(0, 10, "Overall Evaluation", ln=True)
+        pdf.set_font("Arial", "", 12)
+        pdf.multi_cell(0, 10, overall_evaluation)
+        pdf.ln(10)
+        
+        # Add detailed analysis for each response
+        pdf.set_font("Arial", "B", 14)
+        pdf.cell(0, 10, "Detailed Response Analysis", ln=True)
+        
+        for i, analysis in enumerate(detailed_analysis):
+            pdf.set_font("Arial", "B", 12)
+            pdf.cell(0, 10, f"Question {i+1}", ln=True)
+            pdf.set_font("Arial", "", 12)
+            pdf.multi_cell(0, 10, f"Q: {analysis['qa']['question']}")
+            pdf.multi_cell(0, 10, f"A: {analysis['qa']['answer']}")
+            pdf.multi_cell(0, 10, analysis['assessment'])
+            pdf.ln(5)
+        
+        # Save the PDF
+        pdf.output(output_path)
+        return output_path
+    else:
+        # Fallback: write a plain-text report so callers still receive an artifact
+        txt_path = os.path.splitext(output_path)[0] + ".txt"
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.write("Interview Assessment Report\n")
+            f.write(f"Date: {datetime.now().strftime('%Y-%m-%d')}\n\n")
+            f.write("Overall Evaluation\n")
+            f.write(overall_evaluation + "\n\n")
+            f.write("Detailed Response Analysis\n")
+            for i, analysis in enumerate(detailed_analysis):
+                f.write(f"Question {i+1}\n")
+                f.write(f"Q: {analysis['qa']['question']}\n")
+                f.write(f"A: {analysis['qa']['answer']}\n")
+                f.write(analysis['assessment'] + "\n\n")
+        return txt_path

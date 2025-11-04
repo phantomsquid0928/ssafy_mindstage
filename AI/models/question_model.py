@@ -20,8 +20,13 @@ import re
 _HAS_LANGCHAIN = True
 try:
     from langchain.prompts import PromptTemplate
-    from langchain.llms import OpenAI
     from langchain.chains import LLMChain
+    # LLM implementations have moved to langchain-community. Try that first,
+    # fall back to the older langchain.llms for backwards compatibility.
+    try:
+        from langchain_community.llms import OpenAI
+    except Exception:
+        from langchain.llms import OpenAI
 except Exception:
     _HAS_LANGCHAIN = False
 
@@ -148,7 +153,52 @@ def _parse_numbered_list(text: str) -> List[str]:
     return items
 
 
-def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 3) -> List[str]:
+def determine_interviewer_type(question: str, jd: str, qna_history: List[Dict[str, Any]] = None) -> int:
+    """
+    Determine the interviewer type for a given question.
+    Returns: 0 for strict, 1 for friendly
+    """
+    if not _HAS_LANGCHAIN or not os.getenv("OPENAI_API_KEY"):
+        # Fallback logic without LangChain
+        question_lower = question.lower()
+        # Default to strict (0) for technical/performance questions
+        if any(word in question_lower for word in ['technical', 'explain', 'how did you', 'performance', 'challenging']):
+            return 0
+        # Default to friendly (1) for behavioral/motivation questions
+        return 1
+
+    prompt = (
+        "Given this interview question and context, determine if a strict (formal, professional) "
+        "or friendly (warm, encouraging) interviewer would be more appropriate.\n\n"
+        "Question: {question}\n"
+        "Job Description: {jd}\n"
+        "Previous responses: {history}\n\n"
+        "Consider:\n"
+        "1. Technical questions often need formality (strict)\n"
+        "2. Behavioral questions benefit from warmth (friendly)\n"
+        "3. Past nervous responses suggest need for friendly approach\n"
+        "4. Strong technical answers allow for more formal follow-up\n\n"
+        "Respond with only a single number:\n"
+        "0 - for strict/formal interviewer\n"
+        "1 - for friendly/warm interviewer"
+    )
+
+    history_text = ""
+    if qna_history:
+        last_qa = qna_history[-1] if qna_history else None
+        if last_qa:
+            history_text = f"Last answer: {last_qa.get('answer', '')}"
+
+    template = PromptTemplate(input_variables=["question", "jd", "history"], template=prompt)
+    llm = OpenAI(temperature=0.1)
+    chain = LLMChain(llm=llm, prompt=template)
+    try:
+        result = chain.run(question=question, jd=jd, history=history_text)
+        return int(result.strip())
+    except:
+        return 1  # Default to friendly on error
+
+def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 3) -> tuple[List[str], List[int]]:
     """
     Generate interview questions from the provided context.
 
@@ -156,7 +206,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     - context: dict with keys: 'jd' (str), 'resume' (list[dict]), 'qna' (list[dict])
     - n_questions: how many questions to generate
 
-    Returns: list of question strings.
+    Returns: tuple of (list of question strings, list of interviewer types)
 
     Notes: If LangChain + an LLM is available and configured, this will call
     the LLM. Otherwise the function returns a set of heuristic questions based
@@ -178,20 +228,47 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         "Resume snippets:\n{resume}\n\n"
         "Previous Q&A:\n{qna}\n\n"
         "Produce {n} questions."
+        "use korean."
     )
 
     rendered = prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text)
 
-    # Try to use LangChain + OpenAI (if available and API key set)
-    if _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
+    # If the environment requests a local LLM, try to use Hugging Face transformers
+    use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
+    if use_local:
+        try:
+            # transformers is optional; if not installed we'll fall back later
+            from transformers import pipeline
+            import torch
+
+            model_name = os.getenv("LOCAL_LLM_MODEL", "gpt2")
+            # device_map: use GPU if available else CPU
+            device = 0 if torch.cuda.is_available() else -1
+            gen = pipeline("text-generation", model=model_name, device=device)
+            # Keep generation reasonably short; this is for question generation only
+            out = gen(rendered, max_length=256, do_sample=True, temperature=0.7, num_return_sequences=1)
+            resp = out[0]["generated_text"]
+            questions = _parse_numbered_list(resp)
+            return questions[:n_questions]
+        except Exception as e:
+            # If transformers isn't available or model fails, log and fall back
+            print(f"Local LLM generation failed or transformers not available: {e}")
+
+    # Only use OpenAI/LangChain if not in local LLM mode
+    if not use_local and _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
             template = PromptTemplate(input_variables=["input"], template="{input}")
             llm = OpenAI(temperature=0.3)
             chain = LLMChain(llm=llm, prompt=template)
             resp = chain.run(rendered)
             questions = _parse_numbered_list(resp)
-            # ensure we have at most n_questions
-            return questions[:n_questions]
+            # Ensure we have at most n_questions and determine interviewer types
+            questions = questions[:n_questions]
+            interviewer_types = [
+                determine_interviewer_type(q, jd_text, qna) 
+                for q in questions
+            ]
+            return questions, interviewer_types
         except Exception as e:
             # fallback to deterministic generator on any failure
             print(f"LangChain/LLM generation failed: {e}")
@@ -204,29 +281,44 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         if tok in combined and tok not in keywords:
             keywords.append(tok)
 
+    # Generate questions and their corresponding types
     templates = []
+    types = []
+    
+    # Technical questions (strict interviewer - 0)
     if "python" in keywords:
         templates.append("Tell me about a challenging Python project you worked on and what you learned.")
+        types.append(0)
     if "sql" in keywords:
         templates.append("Describe a difficult query or database design problem you solved.")
-    if "team" in keywords or "lead" in keywords:
-        templates.append("Give an example of how you handled conflict or led a team to deliver on time.")
+        types.append(0)
     if "aws" in keywords:
         templates.append("What's your experience deploying services on AWS? Which services did you use and why?")
+        types.append(0)
     if "ml" in keywords:
         templates.append("Explain a machine learning project you completed and how you validated its performance.")
+        types.append(0)
     if "react" in keywords:
         templates.append("How do you structure a React application for maintainability and performance?")
+        types.append(0)
     if "docker" in keywords or "k8s" in keywords:
         templates.append("Describe your experience containerizing applications and running them in production.")
+        types.append(0)
 
-    # If not enough templates, add generic behavioral/role-fit questions
+    # Behavioral questions (friendly interviewer - 1)
+    if "team" in keywords or "lead" in keywords:
+        templates.append("Can you share an example of how you handled team challenges and helped deliver successfully?")
+        types.append(1)
+
+    # If not enough templates, add generic behavioral/role-fit questions (friendly - 1)
     while len(templates) < n_questions:
         templates.append(
             "Why are you interested in this role and how does your background make you a good fit?"
         )
+        types.append(1)
 
-    return templates[:n_questions]
+    # Return both questions and interviewer types
+    return templates[:n_questions], types[:n_questions]
 
 
 if __name__ == "__main__":
@@ -243,6 +335,8 @@ if __name__ == "__main__":
             {"question": "Tell me about your last project.", "answer": "I built a data pipeline."}
         ]
     }
-    out = generate_questions_from_context(example_context, n_questions=4)
-    print("Generated questions:\n", out)
+    questions, interviewer_types = generate_questions_from_context(example_context, n_questions=4)
+    print("Generated questions:")
+    for q, t in zip(questions, interviewer_types):
+        print(f"[{'Strict' if t == 0 else 'Friendly'}] {q}")
 

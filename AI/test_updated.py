@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime
 import json
 from pathlib import Path
+import logging
 import pytesseract
 from PIL import Image
 import io
@@ -20,6 +21,15 @@ from dotenv import load_dotenv
 
 # Load .env file
 load_dotenv()
+
+# If requested, redirect OpenAI-style calls to a local LLM server (token-free)
+if os.getenv("USE_LOCAL_LLM", "false").lower() == "true":
+    local_base = os.getenv("LOCAL_LLM_API_BASE")
+    if local_base:
+        os.environ["OPENAI_API_BASE"] = local_base
+    # Ensure an API key exists (some clients require a non-empty key)
+    if not os.getenv("OPENAI_API_KEY"):
+        os.environ["OPENAI_API_KEY"] = os.getenv("OPENAI_API_KEY", "local")
 
 # Import question generation model
 import sys
@@ -36,8 +46,12 @@ class TextResponse(BaseModel):
     text: str
 
 class ResumeQAItem(BaseModel):
-    num: str
-    content: str
+    num: Optional[str] = None
+    # New/preferred shape: explicit question/answer fields
+    question: str
+    answer: str
+    # Backwards-compatible: single 'content' field (treated as an answer)
+    content: Optional[str] = None
 
 class InterviewInput(BaseModel):
     jd: str
@@ -54,7 +68,9 @@ class EndInterviewInput(BaseModel):
 
 class InterviewResponse(BaseModel):
     status: str
-    converted_text: str
+    converted_text_with_stt: Optional[str] = None
+    text_from_tts: List[str]
+    talker: List[int]
 
 class EndInterviewResponse(BaseModel):
     status: str
@@ -64,6 +80,39 @@ from pathlib import Path
 
 # TTS test mode: when true, generate a small silent WAV instead of calling external service
 TTS_TEST_MODE = os.getenv("TTS_TEST_MODE", "true").lower() == "true"
+
+# configure basic logging
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+logger = logging.getLogger(__name__)
+
+def _normalize_resume_list(resume_list: List[ResumeQAItem]) -> List[Dict[str, str]]:
+    """Normalize incoming resume items into explicit question/answer dicts.
+
+    Supports three shapes:
+      - {'question':..., 'answer':...} (preferred)
+      - {'num':..., 'content':...} (back-compat)
+      - partial items: will be coerced to labelled entries
+    Emits a warning when the old 'content' shape is used.
+    """
+    normalized = []
+    for qa in resume_list:
+        # Prefer explicit question/answer if provided
+        if getattr(qa, 'question', None) and getattr(qa, 'answer', None):
+            normalized.append({"question": qa.question, "answer": qa.answer})
+            continue
+
+        # Backwards-compatible: if 'content' exists, treat it as an answer
+        if getattr(qa, 'content', None):
+            q_label = f"Resume item {qa.num}" if getattr(qa, 'num', None) else "Resume detail"
+            logger.warning("Deprecated resume shape used: 'content' field detected for %s; treat as answer.", q_label)
+            normalized.append({"question": q_label, "answer": qa.content})
+            continue
+
+        # Last-resort: use num as question label with empty answer
+        q_label = f"Resume item {qa.num}" if getattr(qa, 'num', None) else "Resume item"
+        normalized.append({"question": q_label, "answer": ""})
+
+    return normalized
 
 async def text_to_speech(text: str, lang: str = 'en') -> str:
     """
@@ -264,26 +313,26 @@ async def s1(input_data: InterviewInput):
                         os.remove(local_wav)
         
         # Format context for question generation
+        # Normalize resume items to explicit question/answer pairs.
+        normalized_resume = _normalize_resume_list(input_data.resume)
+
         context = {
             "jd": input_data.jd,
-            "resume": [{"question": qa.num, "answer": qa.content} 
-                      for qa in input_data.resume],
+            "resume": normalized_resume,
             "qna": input_data.qna_history
         }
         
-        # Determine if this is initial stage
-        is_initial = len(input_data.qna_history) == 0
-        n_questions = 5 if is_initial else 1
+        # Determine number of questions based on provided URLs
+        provided_urls = input_data.saved_tts_file_url or []
+        n_questions = len(provided_urls) if provided_urls else 1
         
         # Generate next question(s)
         questions = generate_questions_from_context(context, n_questions=n_questions)
         if not questions:
             raise HTTPException(status_code=500, detail="Failed to generate questions")
         
-        # Generate and upload TTS files. If multiple questions are generated (initial stage)
-        # the caller can provide multiple pre-signed upload URLs in saved_tts_file_url.
-        # We'll upload up to the number of provided URLs (in order).
-        provided_urls = input_data.saved_tts_file_url or []
+        # Generate and upload TTS files. If multiple questions are generated,
+        # we'll upload up to the number of provided URLs (in order).
         # For each question, if there's a corresponding upload URL, generate TTS and PUT it.
         for idx, question in enumerate(questions):
             if idx >= len(provided_urls):
@@ -292,6 +341,8 @@ async def s1(input_data: InterviewInput):
                 continue
 
             upload_url = provided_urls[idx]
+            print("uploading to:", upload_url)
+            print("question:", question)
             tts_file = None
             try:
                 tts_file = await text_to_speech(question)
@@ -306,9 +357,21 @@ async def s1(input_data: InterviewInput):
                 if tts_file and os.path.exists(tts_file):
                     os.remove(tts_file)
         
+        # Store generated questions
+        generated_questions = questions
+        # Generate talker types (0: strict, 1: friendly)
+        talker_types = []
+        for _ in generated_questions:
+            # You can implement more sophisticated logic here using LangChain
+            # For now using random selection
+            import random
+            talker_types.append(random.randint(0, 1))
+            
         return InterviewResponse(
             status="success",
-            converted_text=converted_text
+            converted_text_with_stt=converted_text if input_data.latest_wav_file_url else None,
+            text_from_tts=generated_questions,
+            talker=talker_types
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -342,8 +405,7 @@ async def s3(input_data: EndInterviewInput):
             # Format context for report generation
             context = {
                 "jd": input_data.jd,
-                "resume": [{"question": qa.num, "answer": qa.content} 
-                          for qa in input_data.resume],
+                "resume": _normalize_resume_list(input_data.resume),
                 "qna": input_data.qna_history,
             }
             

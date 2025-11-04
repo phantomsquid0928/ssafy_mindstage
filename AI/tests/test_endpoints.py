@@ -65,7 +65,7 @@ def test_interview_start_initial_uploads(client):
     # Call endpoint with three upload URLs
     payload = {
         "jd": "Test JD",
-        "resume": [{"num": "1", "content": "Test resume"}],
+        "resume": [{"num": "1", "question": "Experience summary", "answer": "Test resume"}],
         "qna_history": [],
         "saved_tts_file_url": [
             f"http://127.0.0.1:{PORT}/upload/questions/q1.wav",
@@ -91,7 +91,7 @@ def test_interview_answer_stt_and_tts_upload(client):
 
     payload = {
         "jd": "Test JD",
-        "resume": [{"num": "1", "content": "Test resume"}],
+        "resume": [{"num": "1", "question": "Experience summary", "answer": "Test resume"}],
         "qna_history": [{"question": "Q1", "answer": "A1"}],
         "latest_wav_file_url": f"http://127.0.0.1:{PORT}/files/questions/response1.wav",
         "saved_tts_file_url": [f"http://127.0.0.1:{PORT}/upload/questions/next_q.wav"]

@@ -53,7 +53,7 @@ def test_interview_start_with_real_urls(client, presigned_urls):
     """Test /interview/start with real pre-signed URLs"""
     payload = {
         "jd": "Test JD for S3 integration",
-        "resume": [{"num": "1", "content": "Test resume for S3 integration"}],
+        "resume": [{"num": "1", "question": "Experience summary", "answer": "Test resume for S3 integration"}],
         "qna_history": [],
         "saved_tts_file_url": presigned_urls[:3]
     }
@@ -117,7 +117,7 @@ def test_interview_answer_with_real_urls(client, presigned_urls):
     try:
         payload = {
             "jd": "Test JD for S3 integration: Looking for a Python developer with experience in web APIs",
-            "resume": [{"num": "1", "content": "Python, FastAPI, AWS"}],
+            "resume": [{"num": "1", "question": "Skills summary", "answer": "Python, FastAPI, AWS"}],
             "qna_history": [{"question": "Tell me about your experience", "answer": "I've worked on several Python projects"}],
             "latest_wav_file_url": presigned_urls[0],
             "saved_tts_file_url": [response_url]
