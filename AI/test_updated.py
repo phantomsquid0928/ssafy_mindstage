@@ -1,0 +1,393 @@
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+from typing import List, Dict, Any, Optional, Union
+import whisper
+import tempfile
+import os
+from gtts import gTTS
+import uuid
+from datetime import datetime
+import json
+from pathlib import Path
+import pytesseract
+from PIL import Image
+import io
+import requests
+
+# Load environment variables
+import os
+from dotenv import load_dotenv
+
+# Load .env file
+load_dotenv()
+
+# Import question generation model
+import sys
+sys.path.append(str(Path(__file__).parent))
+from models.question_model import generate_questions_from_context
+from models.report_model import generate_interview_report as generate_report
+
+# Request/Response Models
+class OCRInput(BaseModel):
+    pre_signed_url: str
+
+class TextResponse(BaseModel):
+    status: str
+    text: str
+
+class ResumeQAItem(BaseModel):
+    num: str
+    content: str
+
+class InterviewInput(BaseModel):
+    jd: str
+    resume: List[ResumeQAItem]
+    qna_history: List[Dict[str, str]] = []  # list of {question: str, answer: str}
+    latest_wav_file_url: Optional[str] = None  # Pre-signed URL for downloading user's WAV
+    saved_tts_file_url: List[str] = []  # Pre-signed URLs for uploading TTS results (one-per-question)
+
+class EndInterviewInput(BaseModel):
+    jd: str
+    resume: List[ResumeQAItem]
+    qna_history: List[Dict[str, str]]
+    preflight_urls: List[str]  # List of pre-signed URLs for downloading WAV files
+
+class InterviewResponse(BaseModel):
+    status: str
+    converted_text: str
+
+class EndInterviewResponse(BaseModel):
+    status: str
+    result: Dict[str, Any]  # Flexible structure for report results
+
+from pathlib import Path
+
+# TTS test mode: when true, generate a small silent WAV instead of calling external service
+TTS_TEST_MODE = os.getenv("TTS_TEST_MODE", "true").lower() == "true"
+
+async def text_to_speech(text: str, lang: str = 'en') -> str:
+    """
+    Convert text to speech. In test mode, generate a silent WAV stub.
+    Returns: path to temporary wav file
+    """
+    try:
+        # Create unique filename
+        temp_file = f"/tmp/tts_{uuid.uuid4()}.wav"
+        
+        if TTS_TEST_MODE:
+            # generate 0.5s of silence at 16000 Hz, 16-bit mono
+            import wave
+            import struct
+            framerate = 16000
+            duration_s = 0.5
+            nframes = int(framerate * duration_s)
+            with wave.open(temp_file, 'w') as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(framerate)
+                for _ in range(nframes):
+                    wf.writeframes(struct.pack('<h', 0))
+            return temp_file
+        
+        # Generate real TTS (gTTS)
+        tts = gTTS(text=text, lang=lang)
+        tts.save(temp_file)
+        
+        return temp_file
+    except Exception as e:
+        print(f"TTS generation failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to generate speech")
+# async def get_interview_context(interview_id: int) -> Dict[str, Any]:
+#     """Get complete interview context including JD, resume, and QnA history"""
+#     connection = get_db_connection()
+#     try:
+#         cursor = connection.cursor(dictionary=True)
+#         # Get resume and JD text
+#         query = f"""
+#         SELECT r.resume_text, j.jd_text, i.interview_id
+#         FROM {TABLES['interviews']} i
+#         JOIN {TABLES['resumes']} r ON i.resume_id = r.resume_id
+#         LEFT JOIN job_descriptions j ON i.job_id = j.job_id
+#         WHERE i.interview_id = %s
+#         """
+#         cursor.execute(query, (interview_id,))
+#         base_context = cursor.fetchone()
+
+#         # Get QnA history #FINISHED 
+#         query = f"""
+#         SELECT q.content as question, a.content as answer
+#         FROM {TABLES['interview_answers']} a
+#         JOIN {TABLES['interview_questions']} q USING (interview_question_id)
+#         WHERE interview_id = %s
+#         ORDER BY interview_question_id
+#         """
+#         cursor.execute(query, (interview_id,))
+#         qna_history = cursor.fetchall() #null or some list -> null : initial, some list : after first answer
+
+#         return {
+#             "resume_text": base_context["resume_text"],
+#             "jd_text": base_context["jd_text"],
+#             "qna_history": qna_history
+#         }
+#     except Error as e:
+#         print(f"Error getting interview context: {e}")
+#         raise HTTPException(status_code=500, detail="Failed to get interview context")
+#     finally:
+#         if connection.is_connected():
+#             cursor.close()
+#             connection.close()
+
+async def generate_questions(context: Dict[str, Any]) -> List[str]:
+    """
+    Generate interview questions based on context using language model
+    Returns list of questions
+    """
+    try:
+        # TODO: Replace with actual model call
+        # questions = your_language_model.generate_questions(context)
+        dummy_questions = [
+            "Tell me about your experience with Python development.",
+            "How do you handle challenging team dynamics?",
+            "What interests you about this position?"
+        ]
+        return dummy_questions
+    except Exception as e:
+        print(f"Error generating questions: {e}")
+        raise HTTPException(status_code=500, detail="Failed to generate questions")
+
+async def generate_next_question(context: Dict[str, Any]) -> str:
+    """
+    Generate next question based on conversation context
+    """
+    try:
+        # TODO: Replace with actual model call
+        # question = your_language_model.generate_next_question(context)
+        dummy_question = "What would you do differently in your last project?"
+        return dummy_question
+    except Exception as e:
+        print(f"Error generating next question: {e}")
+        raise HTTPException(status_code=500, detail="Failed to generate next question")
+
+
+
+# Note: S3 direct helpers removed. This app uses pre-signed URLs (HTTP GET/PUT) for uploads and downloads.
+
+
+app = FastAPI()
+# STT test mode: when true, do not load heavy Whisper model and use a deterministic stub
+STT_TEST_MODE = os.getenv("STT_TEST_MODE", "true").lower() == "true"
+whisper_model = None
+if not STT_TEST_MODE:
+    try:
+        whisper_model = whisper.load_model("small")
+    except Exception as e:
+        print(f"Warning: Failed to load Whisper model: {e}")
+        whisper_model = None
+
+def _stt_stub(wav_path: str) -> str:
+    """Simple deterministic STT stub for tests."""
+    # Optionally use filename to vary output
+    base = Path(wav_path).name
+    return f"[STT stub] transcribed from {base}"
+
+class OCRRequest(BaseModel):
+    s3_key: str
+    ocr_type: str = "tesseract"  # "tesseract" or "custom"
+
+@app.post("/api/v1/ocr", response_model=TextResponse)
+async def perform_ocr(input_data: OCRInput):
+    """
+    Process OCR on image from pre-signed URL and return extracted text
+    """
+    try:
+        # Download image from pre-signed URL
+        local_path = None
+        try:
+            # Download using requests
+            response = requests.get(input_data.pre_signed_url)
+            response.raise_for_status()
+            
+            # Save temporarily
+            local_path = f"/tmp/ocr_{uuid.uuid4()}.png"
+            with open(local_path, 'wb') as f:
+                f.write(response.content)
+            
+            # Process with Tesseract
+            image = Image.open(local_path)
+            text = pytesseract.image_to_string(image)
+            
+        finally:
+            # Cleanup downloaded file
+            if local_path and os.path.exists(local_path):
+                os.remove(local_path)
+        
+        return TextResponse(
+            status="success",
+            text=text
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/interview/start", response_model=InterviewResponse)
+async def s1(input_data: InterviewInput):
+    """
+    Generate interview questions based on JD and resume
+    Process speech-to-text if wav file provided
+    Upload TTS result to provided pre-signed URL
+    """
+    try:
+        converted_text = ""
+        
+        # Handle STT if wav file provided (non-initial stage)
+        if input_data.latest_wav_file_url:
+            if STT_TEST_MODE:
+                # In test mode, we don't need to download the file
+                converted_text = _stt_stub(input_data.latest_wav_file_url)
+            else:
+                # Download WAV file from pre-signed URL
+                local_wav = None
+                try:
+                    response = requests.get(input_data.latest_wav_file_url)
+                    response.raise_for_status()
+                    
+                    local_wav = f"/tmp/input_{uuid.uuid4()}.wav"
+                    with open(local_wav, 'wb') as f:
+                        f.write(response.content)
+                    
+                    # Process with Whisper
+                    if not whisper_model:
+                        raise HTTPException(status_code=500, detail="STT model not available")
+                    result = whisper_model.transcribe(local_wav)
+                    converted_text = result.get("text", "")
+                finally:
+                    if local_wav and os.path.exists(local_wav):
+                        os.remove(local_wav)
+        
+        # Format context for question generation
+        context = {
+            "jd": input_data.jd,
+            "resume": [{"question": qa.num, "answer": qa.content} 
+                      for qa in input_data.resume],
+            "qna": input_data.qna_history
+        }
+        
+        # Determine if this is initial stage
+        is_initial = len(input_data.qna_history) == 0
+        n_questions = 5 if is_initial else 1
+        
+        # Generate next question(s)
+        questions = generate_questions_from_context(context, n_questions=n_questions)
+        if not questions:
+            raise HTTPException(status_code=500, detail="Failed to generate questions")
+        
+        # Generate and upload TTS files. If multiple questions are generated (initial stage)
+        # the caller can provide multiple pre-signed upload URLs in saved_tts_file_url.
+        # We'll upload up to the number of provided URLs (in order).
+        provided_urls = input_data.saved_tts_file_url or []
+        # For each question, if there's a corresponding upload URL, generate TTS and PUT it.
+        for idx, question in enumerate(questions):
+            if idx >= len(provided_urls):
+                # no upload URL provided for this question — skip uploading but continue
+                print(f"No upload URL provided for question {idx+1}; skipping TTS upload")
+                continue
+
+            upload_url = provided_urls[idx]
+            tts_file = None
+            try:
+                tts_file = await text_to_speech(question)
+                with open(tts_file, 'rb') as f:
+                    resp = requests.put(upload_url, data=f.read())
+                    resp.raise_for_status()
+                print(f"Uploaded TTS for question {idx+1} to provided URL")
+            except Exception as e:
+                print(f"Failed to upload TTS for question {idx+1}: {e}")
+                # continue to attempt remaining questions
+            finally:
+                if tts_file and os.path.exists(tts_file):
+                    os.remove(tts_file)
+        
+        return InterviewResponse(
+            status="success",
+            converted_text=converted_text
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/interview/answer", response_model=InterviewResponse)
+async def s2(input_data: InterviewInput):
+    """
+    Alias for /interview/start - handles both STT and next question generation
+    """
+    return await s1(input_data)
+
+@app.post("/api/v1/interview/end", response_model=EndInterviewResponse)
+async def s3(input_data: EndInterviewInput):
+    """
+    Generate final interview report including audio analysis
+    Returns comprehensive interview assessment
+    """
+    try:
+        # Download all WAV files for analysis
+        local_wav_files = []
+        try:
+            for url in input_data.preflight_urls:
+                response = requests.get(url)
+                response.raise_for_status()
+                
+                local_path = f"/tmp/analysis_{uuid.uuid4()}.wav"
+                with open(local_path, 'wb') as f:
+                    f.write(response.content)
+                local_wav_files.append(local_path)
+            
+            # Format context for report generation
+            context = {
+                "jd": input_data.jd,
+                "resume": [{"question": qa.num, "answer": qa.content} 
+                          for qa in input_data.resume],
+                "qna": input_data.qna_history,
+            }
+            
+            # Generate report using report_model
+            report_path = f"/tmp/report_{uuid.uuid4()}.pdf"
+            final_report_path = generate_report(
+                context=context,
+                audio_files=local_wav_files,
+                output_path=report_path
+            )
+            
+            # Read the generated report for result
+            with open(final_report_path, 'r') as f:
+                report_content = f.read()
+            
+            # Return analysis results
+            return EndInterviewResponse(
+                status="success",
+                result={
+                    "report_content": report_content,
+                    "summary": "Interview analysis complete",
+                    "recommendations": "Ready for next stage"
+                }
+            )
+            
+        finally:
+            # Cleanup all temporary files
+            for path in local_wav_files:
+                try:
+                    if os.path.exists(path):
+                        os.remove(path)
+                except Exception as e:
+                    print(f"Warning: Failed to cleanup WAV file {path}: {e}")
+            
+            if os.path.exists(report_path):
+                try:
+                    os.remove(report_path)
+                except Exception as e:
+                    print(f"Warning: Failed to cleanup report file: {e}")
+                    
+    except Exception as e:
+        print(f"Error generating report: {str(e)}")
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Failed to generate interview report: {str(e)}"
+        )
+

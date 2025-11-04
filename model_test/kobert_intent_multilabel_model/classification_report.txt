@@ -1,0 +1,12 @@
+                       precision    recall  f1-score   support
+
+      0:Communication       0.84      0.86      0.85      1208
+          1:Integrity       0.71      0.80      0.75       277
+       2:Adaptability       0.59      0.58      0.58       137
+3:Teamwork_Leadership       0.53      0.69      0.60        96
+     4:Job_Competency       0.59      0.58      0.59       195
+
+            micro avg       0.76      0.80      0.78      1913
+            macro avg       0.65      0.70      0.67      1913
+         weighted avg       0.76      0.80      0.78      1913
+          samples avg       0.77      0.80      0.78      1913
