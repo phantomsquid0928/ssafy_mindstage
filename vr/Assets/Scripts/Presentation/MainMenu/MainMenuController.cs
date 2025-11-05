@@ -2,8 +2,10 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.UI;
+
 
 /// <summary>MainMenu: 카드 버튼으로 각 화면으로 이동하는 허브.</summary>
 
@@ -19,15 +21,19 @@ public class MainMenuController : MonoBehaviour
 
     bool _navigating;
 
+    bool _probed;
+
     private void Awake()
     {
         btnResumes.onClick.AddListener(OnClickResumes);
         btnInterview.onClick.AddListener(OnClickInterview);
         btnSettings.onClick.AddListener(OnClickSettings);
         btnReports.onClick.AddListener(OnClickReports);
-        btnQuit.onClick.AddListener(OnClickQuit);
+        //btnQuit.onClick.AddListener(OnClickQuit);
         btnLogout.onClick.AddListener(OnClickLogout);
     }
+
+    // void Start() => _ = ProbeSelfOnce();
 
     private async void OnClickResumes()
     {
@@ -169,5 +175,20 @@ public class MainMenuController : MonoBehaviour
             if (!navigated && this && btn) btn.interactable = true;
             _navigating = false;
         }
+    }
+
+    async Task ProbeSelfOnce()
+    {
+        if (_probed) return;
+        _probed = true;
+
+        var svc = App.Infra.Services.User;
+        if (svc == null) { Debug.LogWarning("[MainMenu] IUserService not registered"); return; }
+
+        var (ok, me, msg) = await svc.GetMeAsync();
+        if (ok)
+            Debug.Log($"[ME] id={me.userId}, name={me.name}, email={me.email}, role={me.role}");
+        else
+            Debug.LogWarning($"[ME] 실패: {msg}");
     }
 }

@@ -65,14 +65,14 @@ public class TitleController : MonoBehaviour
         }
 
         // UI 전환 버튼
-        if (view.btnToggleUi) view.btnToggleUi.onClick.AddListener(OnClickToggleUi);
-        if (switcher) switcher.ModeChanged += OnUiModeChanged;
+        // if (view.btnToggleUi) view.btnToggleUi.onClick.AddListener(OnClickToggleUi);
+        // if (switcher) switcher.ModeChanged += OnUiModeChanged;
 
         // 초기 패널은 타이틀
         Show(Panel.Title);
 
         // 시작 시에도 올바른 아이콘이 보이도록 즉시 갱신
-        UpdateToggleUiIcon();
+        // UpdateToggleUiIcon();
 
         _bound = true;
     }
@@ -98,8 +98,8 @@ public class TitleController : MonoBehaviour
             if (view.registerView.btnReset) view.registerView.btnReset.onClick.RemoveAllListeners();
         }
 
-        if (view.btnToggleUi) view.btnToggleUi.onClick.RemoveAllListeners();
-        if (switcher) switcher.ModeChanged -= OnUiModeChanged;
+        // if (view.btnToggleUi) view.btnToggleUi.onClick.RemoveAllListeners();
+        // if (switcher) switcher.ModeChanged -= OnUiModeChanged;
 
         _bound = false;
     }
@@ -122,6 +122,7 @@ public class TitleController : MonoBehaviour
         }
 
         // 전환 버튼(아이콘 포함) 상태
+        /*
         if (view.btnToggleUi)
         {
             bool showToggle = (p == Panel.Title);   // 타이틀에서만 보여주고
@@ -129,7 +130,7 @@ public class TitleController : MonoBehaviour
             view.btnToggleUi.interactable = showToggle;
             UpdateToggleUiIcon();                   // 표시 상태 바뀌어도 아이콘 최신화
         }
-
+        */
         // 포커스/메시지 초기화
         if (p == Panel.Login && view.loginView)
         {
