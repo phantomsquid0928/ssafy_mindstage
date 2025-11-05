@@ -30,3 +30,4 @@ openai
 accelerate
 librosa
 soundfile
+selenium
