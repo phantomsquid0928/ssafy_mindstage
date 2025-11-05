@@ -15,6 +15,18 @@ that produces reasonable starter questions.
 from typing import Dict, Any, List
 import os
 import re
+from threading import Lock
+import time
+import logging
+
+logger = logging.getLogger(__name__)
+
+def _korean_ratio(text: str) -> float:
+    """Approximate ratio of Korean Hangul characters in text."""
+    if not text:
+        return 0.0
+    hangul = sum(1 for ch in text if '\uac00' <= ch <= '\ud7a3')
+    return hangul / max(1, len(text))
 
 # Try importing LangChain; keep module usable even if it's not installed.
 _HAS_LANGCHAIN = True
@@ -29,6 +41,165 @@ try:
         from langchain.llms import OpenAI
 except Exception:
     _HAS_LANGCHAIN = False
+
+# --- Singleton caches ---
+_LLAMA_INSTANCE = None
+_LLAMA_LOCK = Lock()
+_OPENAI_LLM = None
+_OPENAI_LOCK = Lock()
+
+def _get_llama_instance():
+    """Lazily initialize and cache a llama-cpp Llama instance."""
+    global _LLAMA_INSTANCE
+    if _LLAMA_INSTANCE is not None:
+        return _LLAMA_INSTANCE
+    with _LLAMA_LOCK:
+        if _LLAMA_INSTANCE is not None:
+            return _LLAMA_INSTANCE
+        from pathlib import Path
+        from llama_cpp import Llama
+
+        # Resolve model path: prefer env; else try auto-detect Qwen/Yi/Llama/Mistral in common folders
+        model_path = os.getenv("LOCAL_LLM_MODEL", "mistral-7b-instruct-v0.1.Q4_K_M.gguf")
+        mp = Path(model_path)
+        repo_root = Path(__file__).resolve().parents[2]
+        if not mp.exists():
+            # Try common locations with the exact name
+            direct_candidates = [
+                repo_root / "models" / mp.name,
+                repo_root / "ai" / "model_test" / mp.name,
+                repo_root / mp.name,
+            ]
+            for c in direct_candidates:
+                if c.exists():
+                    mp = c
+                    break
+        if not mp.exists():
+            # Try to auto-discover a better Korean model (Qwen) or any instruct gguf
+            search_dirs = [repo_root / "ai" / "model_test", repo_root / "models", repo_root]
+            found = None
+            for d in search_dirs:
+                try:
+                    for f in d.glob("*.gguf"):
+                        name = f.name.lower()
+                        if "qwen" in name and "instruct" in name:
+                            found = f
+                            break
+                    if found:
+                        break
+                except Exception:
+                    pass
+            if found:
+                mp = found
+            else:
+                # Try on-demand download from Hugging Face (first-run only)
+                try:
+                    from huggingface_hub import hf_hub_download
+                    repo_id = os.getenv("HF_GGUF_REPO", "Qwen/Qwen2.5-7B-Instruct-GGUF")
+                    filename = os.getenv("HF_GGUF_FILE", "qwen2.5-7b-instruct.Q4_K_M.gguf")
+                    local_dir = repo_root / "ai" / "model_test"
+                    local_dir.mkdir(parents=True, exist_ok=True)
+                    logger.info(f"Downloading {filename} from {repo_id} to {local_dir} (first run may take a while)...")
+                    dl_path = hf_hub_download(
+                        repo_id=repo_id,
+                        filename=filename,
+                        local_dir=str(local_dir),
+                        local_dir_use_symlinks=False,
+                        resume_download=True,
+                    )
+                    mp = Path(dl_path)
+                    logger.info(f"Downloaded model to {mp}")
+                except Exception as dl_e:
+                    # As a last resort, raise with the original path
+                    raise FileNotFoundError(
+                        f"Model path does not exist: {model_path}. "
+                        "Tried common folders and auto-download failed. "
+                        f"Error: {dl_e}. Set LOCAL_LLM_MODEL to an existing .gguf"
+                    )
+
+        # Performance tunables via env
+        n_ctx = int(os.getenv("LLM_N_CTX", "4096"))
+        # Prefer GPU offload by default if available. If LLM_N_GPU_LAYERS is unset,
+        # try a large value ("as many as possible"). If GPU init fails, we will
+        # automatically retry with CPU only.
+        n_gpu_layers_env = os.getenv("LLM_N_GPU_LAYERS")
+        if n_gpu_layers_env is not None and n_gpu_layers_env.strip() != "":
+            n_gpu_layers = int(n_gpu_layers_env)
+        else:
+            prefer_gpu = os.getenv("LLM_PREFER_GPU", "true").lower() == "true"
+            n_gpu_layers = 999 if prefer_gpu else 0
+        n_batch = int(os.getenv("LLM_N_BATCH", "192"))
+        n_threads = int(os.getenv("LLM_N_THREADS", "0")) or (os.cpu_count() or 4)
+
+        # Chat format auto-detection with override
+        chat_format = os.getenv("LLM_CHAT_FORMAT")
+        if not chat_format:
+            name = mp.name.lower()
+            if "qwen" in name:
+                # llama.cpp chat handler expects 'qwen' (not 'qwen2')
+                chat_format = "qwen"
+            elif "llama-3" in name or "llama3" in name:
+                chat_format = "llama-3"
+            elif "mistral" in name:
+                chat_format = "mistral-instruct"
+            elif "yi" in name:
+                chat_format = "chatml"
+            else:
+                chat_format = "mistral-instruct"
+
+        t0 = time.perf_counter()
+        try:
+            _LLAMA_INSTANCE = Llama(
+                model_path=str(mp),
+                n_ctx=n_ctx,
+                n_gpu_layers=n_gpu_layers,
+                n_batch=n_batch,
+                n_threads=n_threads,
+                chat_format=chat_format,
+                verbose=False,
+            )
+            logger.info(
+                f"Loaded GGUF model {mp.name} (ctx={n_ctx}, batch={n_batch}, gpu_layers={n_gpu_layers}, threads={n_threads}, chat_format={chat_format}) in {time.perf_counter() - t0:.3f}s"
+            )
+        except Exception as gpu_e:
+            # If GPU offload failed (e.g., CPU-only build), retry with CPU and warn
+            if n_gpu_layers > 0:
+                logger.warning(
+                    "GPU offload requested (n_gpu_layers=%s) but initialization failed: %s. "
+                    "Retrying with CPU-only (n_gpu_layers=0). Consider installing the CUDA-enabled wheel: \n"
+                    "  pip install --upgrade --extra-index-url https://abetlen.github.io/llama-cpp-python/ llama-cpp-python-cu12x",
+                    n_gpu_layers, gpu_e,
+                )
+                _LLAMA_INSTANCE = Llama(
+                    model_path=str(mp),
+                    n_ctx=n_ctx,
+                    n_gpu_layers=0,
+                    n_batch=n_batch,
+                    n_threads=n_threads,
+                    chat_format=chat_format,
+                    verbose=False,
+                )
+                logger.info(
+                    f"Loaded GGUF model {mp.name} (ctx={n_ctx}, batch={n_batch}, gpu_layers=0, threads={n_threads}, chat_format={chat_format}) in {time.perf_counter() - t0:.3f}s (CPU fallback)"
+                )
+            else:
+                raise
+        return _LLAMA_INSTANCE
+
+def _get_openai_llm():
+    """Lazily initialize and cache a LangChain OpenAI LLM instance."""
+    global _OPENAI_LLM
+    if _OPENAI_LLM is not None:
+        return _OPENAI_LLM
+    with _OPENAI_LOCK:
+        if _OPENAI_LLM is not None:
+            return _OPENAI_LLM
+        if not _HAS_LANGCHAIN:
+            return None
+        t0 = time.perf_counter()
+        _OPENAI_LLM = OpenAI(temperature=0.3)
+        logger.info(f"Initialized OpenAI LangChain LLM in {time.perf_counter() - t0:.3f}s")
+        return _OPENAI_LLM
 
 
 def _flatten_resume(resume: List[Dict[str, Any]]) -> str:
@@ -198,7 +369,7 @@ def determine_interviewer_type(question: str, jd: str, qna_history: List[Dict[st
     except:
         return 1  # Default to friendly on error
 
-def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 3) -> tuple[List[str], List[int]]:
+def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 3) -> List[str]:
     """
     Generate interview questions from the provided context.
 
@@ -206,7 +377,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     - context: dict with keys: 'jd' (str), 'resume' (list[dict]), 'qna' (list[dict])
     - n_questions: how many questions to generate
 
-    Returns: tuple of (list of question strings, list of interviewer types)
+    Returns: list of question strings (always)
 
     Notes: If LangChain + an LLM is available and configured, this will call
     the LLM. Otherwise the function returns a set of heuristic questions based
@@ -219,6 +390,13 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     resume_text = resume if isinstance(resume, str) else _flatten_resume(resume)
     qna_text = qna if isinstance(qna, str) else _flatten_qna(qna)
 
+    # Limit prompt size to accelerate encoding
+    max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "8000"))
+    if max_input_chars > 0:
+        jd_text = jd_text[:max_input_chars]
+        resume_text = str(resume_text)[:max_input_chars]
+        qna_text = str(qna_text)[:max_input_chars]
+
     prompt = (
         "You are an experienced technical interviewer.\n"
         "Given the job description, candidate resume snippets, and prior Q&A,\n"
@@ -227,51 +405,93 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         "Job description:\n{jd}\n\n"
         "Resume snippets:\n{resume}\n\n"
         "Previous Q&A:\n{qna}\n\n"
-        "Produce {n} questions."
+        "Produce {n} questions.\n"
         "use korean."
     )
 
     rendered = prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text)
 
-    # If the environment requests a local LLM, try to use Hugging Face transformers
+    # If the environment requests a local LLM, use a local GGUF model via llama-cpp
     use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
     if use_local:
         try:
-            # transformers is optional; if not installed we'll fall back later
-            from transformers import pipeline
-            import torch
+            llm = _get_llama_instance()
 
-            model_name = os.getenv("LOCAL_LLM_MODEL", "gpt2")
-            # device_map: use GPU if available else CPU
-            device = 0 if torch.cuda.is_available() else -1
-            gen = pipeline("text-generation", model=model_name, device=device)
-            # Keep generation reasonably short; this is for question generation only
-            out = gen(rendered, max_length=256, do_sample=True, temperature=0.7, num_return_sequences=1)
-            resp = out[0]["generated_text"]
-            questions = _parse_numbered_list(resp)
+            # Build chat-style prompts for instruction-tuned models
+            system_prompt = (
+                "당신은 경험 많은 기술 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
+                "규칙:\n"
+                "- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
+                "- 한 줄에 한 개의 질문만 작성합니다.\n"
+                "- 서론/결론/설명/면책 조항/날짜 언급(예: 오늘 날짜, 특정 기준일)은 금지합니다.\n"
+                "- 각 질문은 문장 말미에 물음표를 포함합니다.\n"
+            )
+            user_prompt = (
+                f"Job description (JD):\n{jd_text}\n\n"
+                f"Resume snippets:\n{resume_text}\n\n"
+                f"Previous Q&A (recent first):\n{qna_text}\n\n"
+                f"Produce {n_questions} questions tailored to the JD and resume."
+            )
+
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ]
+
+            # Use llama-cpp chat completion for better adherence to instruction format
+            t_call = time.perf_counter()
+            # Scale output tokens by requested questions with upper bound
+            max_out = int(os.getenv("LLM_MAX_TOKENS_PER_QUESTION", "48")) * max(1, n_questions)
+            max_out = min(max(32, max_out), int(os.getenv("LLM_MAX_TOKENS_CAP", "256")))
+            result = llm.create_chat_completion(
+                messages=messages,
+                temperature=0.7,
+                max_tokens=max_out,
+                top_p=0.95,
+                stop=["</s>"]
+            )
+            logger.info(f"llama-cpp chat completion took {time.perf_counter() - t_call:.3f}s")
+            text = result["choices"][0]["message"]["content"] if isinstance(result, dict) else ""
+            # If the model did not produce enough Korean, retry once with stricter instructions
+            if _korean_ratio(text) < 0.3:
+                strict_messages = [
+                    {"role": "system", "content": system_prompt + "\n(주의: 반드시 한국어로만 작성)"},
+                    {"role": "user", "content": user_prompt + "\n출력은 한국어만 사용하세요."},
+                ]
+                t_call2 = time.perf_counter()
+                result2 = llm.create_chat_completion(
+                    messages=strict_messages,
+                    temperature=0.3,
+                    max_tokens=max_out,
+                    top_p=0.9,
+                    stop=["</s>"]
+                )
+                logger.info(f"llama-cpp retry took {time.perf_counter() - t_call2:.3f}s")
+                text2 = result2["choices"][0]["message"]["content"] if isinstance(result2, dict) else ""
+                if _korean_ratio(text2) >= _korean_ratio(text):
+                    text = text2
+            questions = _parse_numbered_list(text)
             return questions[:n_questions]
         except Exception as e:
             # If transformers isn't available or model fails, log and fall back
-            print(f"Local LLM generation failed or transformers not available: {e}")
+            logger.warning(f"Local LLM generation failed: {e}")
 
     # Only use OpenAI/LangChain if not in local LLM mode
     if not use_local and _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
             template = PromptTemplate(input_variables=["input"], template="{input}")
-            llm = OpenAI(temperature=0.3)
+            llm = _get_openai_llm()
             chain = LLMChain(llm=llm, prompt=template)
+            t_openai = time.perf_counter()
             resp = chain.run(rendered)
+            logger.info(f"OpenAI generation took {time.perf_counter() - t_openai:.3f}s")
             questions = _parse_numbered_list(resp)
-            # Ensure we have at most n_questions and determine interviewer types
+            # Ensure we have at most n_questions
             questions = questions[:n_questions]
-            interviewer_types = [
-                determine_interviewer_type(q, jd_text, qna) 
-                for q in questions
-            ]
-            return questions, interviewer_types
+            return questions
         except Exception as e:
             # fallback to deterministic generator on any failure
-            print(f"LangChain/LLM generation failed: {e}")
+            logger.warning(f"LangChain/LLM generation failed: {e}")
 
     # Fallback deterministic generator: pick keywords and produce templates
     # simple keyword extraction from jd and resume
@@ -281,44 +501,43 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         if tok in combined and tok not in keywords:
             keywords.append(tok)
 
-    # Generate questions and their corresponding types
+    # Generate questions
     templates = []
-    types = []
     
     # Technical questions (strict interviewer - 0)
     if "python" in keywords:
         templates.append("Tell me about a challenging Python project you worked on and what you learned.")
-        types.append(0)
+        
     if "sql" in keywords:
         templates.append("Describe a difficult query or database design problem you solved.")
-        types.append(0)
+        
     if "aws" in keywords:
         templates.append("What's your experience deploying services on AWS? Which services did you use and why?")
-        types.append(0)
+        
     if "ml" in keywords:
         templates.append("Explain a machine learning project you completed and how you validated its performance.")
-        types.append(0)
+        
     if "react" in keywords:
         templates.append("How do you structure a React application for maintainability and performance?")
-        types.append(0)
+        
     if "docker" in keywords or "k8s" in keywords:
         templates.append("Describe your experience containerizing applications and running them in production.")
-        types.append(0)
+        
 
     # Behavioral questions (friendly interviewer - 1)
     if "team" in keywords or "lead" in keywords:
         templates.append("Can you share an example of how you handled team challenges and helped deliver successfully?")
-        types.append(1)
+        
 
     # If not enough templates, add generic behavioral/role-fit questions (friendly - 1)
     while len(templates) < n_questions:
         templates.append(
             "Why are you interested in this role and how does your background make you a good fit?"
         )
-        types.append(1)
+        
 
-    # Return both questions and interviewer types
-    return templates[:n_questions], types[:n_questions]
+    # Return questions only (consistent return type)
+    return templates[:n_questions]
 
 
 if __name__ == "__main__":
@@ -335,8 +554,8 @@ if __name__ == "__main__":
             {"question": "Tell me about your last project.", "answer": "I built a data pipeline."}
         ]
     }
-    questions, interviewer_types = generate_questions_from_context(example_context, n_questions=4)
+    questions = generate_questions_from_context(example_context, n_questions=4)
     print("Generated questions:")
-    for q, t in zip(questions, interviewer_types):
-        print(f"[{'Strict' if t == 0 else 'Friendly'}] {q}")
+    for q in questions:
+        print(q)
 

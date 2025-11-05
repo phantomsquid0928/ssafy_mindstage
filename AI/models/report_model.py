@@ -13,6 +13,10 @@ from typing import Dict, Any, List
 import os
 from pathlib import Path
 from datetime import datetime
+import time
+import logging
+
+logger = logging.getLogger(__name__)
 try:
     from fpdf import FPDF
     _HAS_FPDF = True
@@ -68,8 +72,8 @@ def _format_audio_insights(audio_analysis: Dict[str, Any]) -> str:
 def generate_interview_report(
     context: Dict[str, Any],
     audio_files: List[str],
-    output_path: str
-) -> str:
+    output_path: str | None
+) -> str | Dict[str, Any]:
     """
     Generate comprehensive interview report combining text and audio analysis.
     
@@ -89,7 +93,9 @@ def generate_interview_report(
     detailed_analysis = []
     for i, (qa, audio_file) in enumerate(zip(qna_history, audio_files)):
         # Get mock audio analysis (replace with real model later)
+        t_audio = time.perf_counter()
         audio_analysis = _mock_audio_analysis(audio_file)
+        logger.info(f"Audio analysis (mock) for item {i+1} took {time.perf_counter() - t_audio:.3f}s")
         
         # Prepare analysis prompt
         analysis_prompt = (
@@ -128,10 +134,12 @@ def generate_interview_report(
                     audio_insights=_format_audio_insights(audio_analysis),
                     jd=jd_text
                 )
+                t_llm = time.perf_counter()
                 out = gen(prompt_text, max_length=512, do_sample=True, temperature=0.7, num_return_sequences=1)
                 analysis = out[0]["generated_text"]
+                logger.info(f"Local transformers analysis took {time.perf_counter() - t_llm:.3f}s")
             except Exception as e:
-                print(f"Local LLM analysis failed or transformers not available: {e}")
+                logger.warning(f"Local LLM analysis failed or transformers not available: {e}")
                 analysis = "Analysis currently unavailable"
         elif _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
             try:
@@ -141,14 +149,16 @@ def generate_interview_report(
                 )
                 llm = OpenAI(temperature=0.3)
                 chain = LLMChain(llm=llm, prompt=template)
+                t_openai = time.perf_counter()
                 analysis = chain.run({
                     "question": qa["question"],
                     "answer": qa["answer"],
                     "audio_insights": _format_audio_insights(audio_analysis),
                     "jd": jd_text
                 })
+                logger.info(f"OpenAI analysis took {time.perf_counter() - t_openai:.3f}s")
             except Exception as e:
-                print(f"LLM analysis failed: {e}")
+                logger.warning(f"LLM analysis failed: {e}")
                 analysis = "Analysis currently unavailable"
         else:
             # Mock analysis for testing
@@ -196,10 +206,12 @@ def generate_interview_report(
                     f"Q{i+1}: {a['assessment']}" for i, a in enumerate(detailed_analysis)
                 )
             )
+            t_llm2 = time.perf_counter()
             out = gen(prompt_text, max_length=512, do_sample=True, temperature=0.7, num_return_sequences=1)
             overall_evaluation = out[0]["generated_text"]
+            logger.info(f"Local transformers overall evaluation took {time.perf_counter() - t_llm2:.3f}s")
         except Exception as e:
-            print(f"Local LLM overall evaluation failed or transformers not available: {e}")
+            logger.warning(f"Local LLM overall evaluation failed or transformers not available: {e}")
             overall_evaluation = "Overall evaluation currently unavailable"
     elif _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
@@ -209,6 +221,7 @@ def generate_interview_report(
             )
             llm = OpenAI(temperature=0.3)
             chain = LLMChain(llm=llm, prompt=template)
+            t_openai2 = time.perf_counter()
             overall_evaluation = chain.run({
                 "jd": jd_text,
                 "detailed_results": "\n\n".join(
@@ -216,8 +229,9 @@ def generate_interview_report(
                     for i, a in enumerate(detailed_analysis)
                 )
             })
+            logger.info(f"OpenAI overall evaluation took {time.perf_counter() - t_openai2:.3f}s")
         except Exception as e:
-            print(f"LLM evaluation failed: {e}")
+            logger.warning(f"LLM evaluation failed: {e}")
             overall_evaluation = "Overall evaluation currently unavailable"
     else:
         # Mock overall evaluation
@@ -229,6 +243,14 @@ def generate_interview_report(
             "4. Role Fit: Good match for technical requirements\n"
             "5. Recommendations: Ready for next stage with minor preparation\n"
         )
+
+    # If no output_path is provided, return a structured JSON result instead of writing files
+    if output_path is None:
+        return {
+            "generated_at": datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+            "overall_evaluation": overall_evaluation,
+            "details": detailed_analysis,
+        }
 
     # Generate PDF report (or fallback to plain text if fpdf is unavailable)
     if _HAS_FPDF:
@@ -266,11 +288,14 @@ def generate_interview_report(
             pdf.ln(5)
         
         # Save the PDF
+        t_pdf = time.perf_counter()
         pdf.output(output_path)
+        logger.info(f"PDF report written to {output_path} in {time.perf_counter() - t_pdf:.3f}s")
         return output_path
     else:
         # Fallback: write a plain-text report so callers still receive an artifact
         txt_path = os.path.splitext(output_path)[0] + ".txt"
+        t_txt = time.perf_counter()
         with open(txt_path, "w", encoding="utf-8") as f:
             f.write("Interview Assessment Report\n")
             f.write(f"Date: {datetime.now().strftime('%Y-%m-%d')}\n\n")
@@ -282,4 +307,5 @@ def generate_interview_report(
                 f.write(f"Q: {analysis['qa']['question']}\n")
                 f.write(f"A: {analysis['qa']['answer']}\n")
                 f.write(analysis['assessment'] + "\n\n")
+        logger.info(f"Text report written to {txt_path} in {time.perf_counter() - t_txt:.3f}s")
         return txt_path

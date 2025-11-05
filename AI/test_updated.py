@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from pydantic import BaseModel
 from typing import List, Dict, Any, Optional, Union
 import whisper
@@ -10,10 +11,12 @@ from datetime import datetime
 import json
 from pathlib import Path
 import logging
+import time
 import pytesseract
 from PIL import Image
 import io
 import requests
+import shutil
 
 # Load environment variables
 import os
@@ -69,6 +72,8 @@ class EndInterviewInput(BaseModel):
 class InterviewResponse(BaseModel):
     status: str
     converted_text_with_stt: Optional[str] = None
+    # Back-compat for tests expecting this key
+    converted_text: Optional[str] = None
     text_from_tts: List[str]
     talker: List[int]
 
@@ -80,10 +85,34 @@ from pathlib import Path
 
 # TTS test mode: when true, generate a small silent WAV instead of calling external service
 TTS_TEST_MODE = os.getenv("TTS_TEST_MODE", "true").lower() == "true"
+# When enabled, keep only the latest request's generated TTS files in a debug folder
+TTS_DEBUG_KEEP_LATEST = os.getenv("TTS_DEBUG_KEEP_LATEST", "false").lower() == "true"
+TTS_DEBUG_DIR = Path(os.getenv("TTS_DEBUG_DIR", "/tmp/tts_latest"))
 
 # configure basic logging
-logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s"
+)
 logger = logging.getLogger(__name__)
+
+def _clear_tts_debug_dir():
+    """Clear the TTS debug directory contents."""
+    try:
+        if TTS_DEBUG_DIR.exists():
+            logger.info(f"TTS debug: clearing existing directory {TTS_DEBUG_DIR}")
+            for p in TTS_DEBUG_DIR.glob("*"):
+                try:
+                    p.unlink()
+                    logger.info(f"TTS debug: removed old file {p.name}")
+                except Exception as e:
+                    logger.warning(f"Failed to remove debug TTS file {p}: {e}")
+        else:
+            logger.info(f"TTS debug: creating directory {TTS_DEBUG_DIR}")
+            TTS_DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+            logger.info(f"TTS debug: directory created successfully")
+    except Exception as e:
+        logger.error(f"Failed to prepare TTS debug dir {TTS_DEBUG_DIR}: {e}", exc_info=True)
 
 def _normalize_resume_list(resume_list: List[ResumeQAItem]) -> List[Dict[str, str]]:
     """Normalize incoming resume items into explicit question/answer dicts.
@@ -139,12 +168,16 @@ async def text_to_speech(text: str, lang: str = 'en') -> str:
             return temp_file
         
         # Generate real TTS (gTTS)
+        if isinstance(text, list):
+            text = " ".join(text)  # Join list items if text is a list
+        start_tts = time.perf_counter()
         tts = gTTS(text=text, lang=lang)
         tts.save(temp_file)
+        logger.info(f"TTS generated in {time.perf_counter() - start_tts:.3f}s -> {temp_file}")
         
         return temp_file
     except Exception as e:
-        print(f"TTS generation failed: {e}")
+        logger.exception(f"TTS generation failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to generate speech")
 # async def get_interview_context(interview_id: int) -> Dict[str, Any]:
 #     """Get complete interview context including JD, resume, and QnA history"""
@@ -253,8 +286,10 @@ async def perform_ocr(input_data: OCRInput):
         local_path = None
         try:
             # Download using requests
-            response = requests.get(input_data.pre_signed_url)
+            t0 = time.perf_counter()
+            response = requests.get(input_data.pre_signed_url, timeout=(5, 15))
             response.raise_for_status()
+            logger.info(f"OCR: downloaded image in {time.perf_counter() - t0:.3f}s ({len(response.content)} bytes)")
             
             # Save temporarily
             local_path = f"/tmp/ocr_{uuid.uuid4()}.png"
@@ -262,8 +297,10 @@ async def perform_ocr(input_data: OCRInput):
                 f.write(response.content)
             
             # Process with Tesseract
+            start_ocr = time.perf_counter()
             image = Image.open(local_path)
             text = pytesseract.image_to_string(image)
+            logger.info(f"OCR: tesseract processed in {time.perf_counter() - start_ocr:.3f}s")
             
         finally:
             # Cleanup downloaded file
@@ -286,18 +323,27 @@ async def s1(input_data: InterviewInput):
     """
     try:
         converted_text = ""
+
+        # Prepare TTS debug folder: keep only the latest request's files
+        if TTS_DEBUG_KEEP_LATEST:
+            logger.info(f"TTS debug mode enabled: TTS_DEBUG_KEEP_LATEST={TTS_DEBUG_KEEP_LATEST}, TTS_DEBUG_DIR={TTS_DEBUG_DIR}")
+            _clear_tts_debug_dir()
         
         # Handle STT if wav file provided (non-initial stage)
         if input_data.latest_wav_file_url:
             if STT_TEST_MODE:
                 # In test mode, we don't need to download the file
+                start_stub = time.perf_counter()
                 converted_text = _stt_stub(input_data.latest_wav_file_url)
+                logger.info(f"STT stub executed in {time.perf_counter() - start_stub:.3f}s")
             else:
                 # Download WAV file from pre-signed URL
                 local_wav = None
                 try:
-                    response = requests.get(input_data.latest_wav_file_url)
+                    t0 = time.perf_counter()
+                    response = requests.get(input_data.latest_wav_file_url, timeout=(5, 15))
                     response.raise_for_status()
+                    logger.info(f"STT: downloaded WAV in {time.perf_counter() - t0:.3f}s ({len(response.content)} bytes)")
                     
                     local_wav = f"/tmp/input_{uuid.uuid4()}.wav"
                     with open(local_wav, 'wb') as f:
@@ -306,7 +352,9 @@ async def s1(input_data: InterviewInput):
                     # Process with Whisper
                     if not whisper_model:
                         raise HTTPException(status_code=500, detail="STT model not available")
+                    start_whisper = time.perf_counter()
                     result = whisper_model.transcribe(local_wav)
+                    logger.info(f"STT: whisper transcribed in {time.perf_counter() - start_whisper:.3f}s")
                     converted_text = result.get("text", "")
                 finally:
                     if local_wav and os.path.exists(local_wav):
@@ -327,7 +375,11 @@ async def s1(input_data: InterviewInput):
         n_questions = len(provided_urls) if provided_urls else 1
         
         # Generate next question(s)
+        start_llm = time.perf_counter()
         questions = generate_questions_from_context(context, n_questions=n_questions)
+        logger.info(f"LLM: generated {len(questions)} question(s) in {time.perf_counter() - start_llm:.3f}s")
+        for q in questions:
+            logger.info(f"Generated question: {q}")
         if not questions:
             raise HTTPException(status_code=500, detail="Failed to generate questions")
         
@@ -341,20 +393,35 @@ async def s1(input_data: InterviewInput):
                 continue
 
             upload_url = provided_urls[idx]
-            print("uploading to:", upload_url)
-            print("question:", question)
+            logger.info(f"Uploading TTS for Q{idx+1} to: {upload_url}")
             tts_file = None
             try:
-                tts_file = await text_to_speech(question)
+                # Generate Korean TTS to match Korean questions
+                tts_file = await text_to_speech(question, lang='ko')
+                logger.info(f"TTS: generated file at {tts_file}, exists={os.path.exists(tts_file) if tts_file else False}")
+                
+                # If debug mode, copy generated file to the debug folder (persist across requests until next one)
+                if TTS_DEBUG_KEEP_LATEST and tts_file and os.path.exists(tts_file):
+                    try:
+                        dest = TTS_DEBUG_DIR / f"q{idx+1}.wav"
+                        logger.info(f"TTS debug: attempting to copy {tts_file} -> {dest}")
+                        shutil.copy(tts_file, dest)
+                        logger.info(f"TTS debug: saved latest TTS to {dest}, size={dest.stat().st_size} bytes")
+                    except Exception as e:
+                        logger.error(f"TTS debug: failed to save copy: {e}", exc_info=True)
                 with open(tts_file, 'rb') as f:
-                    resp = requests.put(upload_url, data=f.read())
+                    headers = {"Content-Type": "audio/wav"}
+                    # Stream file handle to avoid loading entire file into memory
+                    up0 = time.perf_counter()
+                    resp = requests.put(upload_url, data=f, headers=headers, timeout=(5, 30))
                     resp.raise_for_status()
-                print(f"Uploaded TTS for question {idx+1} to provided URL")
+                logger.info(f"Uploaded TTS for question {idx+1} in {time.perf_counter() - up0:.3f}s")
             except Exception as e:
-                print(f"Failed to upload TTS for question {idx+1}: {e}")
+                logger.exception(f"Failed to upload TTS for question {idx+1}: {e}")
                 # continue to attempt remaining questions
             finally:
-                if tts_file and os.path.exists(tts_file):
+                # Only remove temp file if not in debug mode (debug mode keeps files in TTS_DEBUG_DIR)
+                if not TTS_DEBUG_KEEP_LATEST and tts_file and os.path.exists(tts_file):
                     os.remove(tts_file)
         
         # Store generated questions
@@ -370,6 +437,7 @@ async def s1(input_data: InterviewInput):
         return InterviewResponse(
             status="success",
             converted_text_with_stt=converted_text if input_data.latest_wav_file_url else None,
+            converted_text=converted_text if input_data.latest_wav_file_url else None,
             text_from_tts=generated_questions,
             talker=talker_types
         )
@@ -394,8 +462,10 @@ async def s3(input_data: EndInterviewInput):
         local_wav_files = []
         try:
             for url in input_data.preflight_urls:
-                response = requests.get(url)
+                d0 = time.perf_counter()
+                response = requests.get(url, timeout=(5, 30))
                 response.raise_for_status()
+                logger.info(f"Report: downloaded WAV from presigned URL in {time.perf_counter() - d0:.3f}s ({len(response.content)} bytes)")
                 
                 local_path = f"/tmp/analysis_{uuid.uuid4()}.wav"
                 with open(local_path, 'wb') as f:
@@ -409,23 +479,20 @@ async def s3(input_data: EndInterviewInput):
                 "qna": input_data.qna_history,
             }
             
-            # Generate report using report_model
-            report_path = f"/tmp/report_{uuid.uuid4()}.pdf"
-            final_report_path = generate_report(
+            # Generate report using report_model (JSON output, no PDF)
+            start_report = time.perf_counter()
+            report_json = generate_report(
                 context=context,
                 audio_files=local_wav_files,
-                output_path=report_path
+                output_path=None
             )
-            
-            # Read the generated report for result
-            with open(final_report_path, 'r') as f:
-                report_content = f.read()
-            
-            # Return analysis results
+            logger.info(f"Report: generated in {time.perf_counter() - start_report:.3f}s")
+
+            # Return analysis results directly
             return EndInterviewResponse(
                 status="success",
                 result={
-                    "report_content": report_content,
+                    "report": report_json,
                     "summary": "Interview analysis complete",
                     "recommendations": "Ready for next stage"
                 }
@@ -438,18 +505,97 @@ async def s3(input_data: EndInterviewInput):
                     if os.path.exists(path):
                         os.remove(path)
                 except Exception as e:
-                    print(f"Warning: Failed to cleanup WAV file {path}: {e}")
-            
-            if os.path.exists(report_path):
-                try:
-                    os.remove(report_path)
-                except Exception as e:
-                    print(f"Warning: Failed to cleanup report file: {e}")
+                    logger.warning(f"Warning: Failed to cleanup WAV file {path}: {e}")
                     
     except Exception as e:
-        print(f"Error generating report: {str(e)}")
+        logger.exception(f"Error generating report: {str(e)}")
         raise HTTPException(
             status_code=500, 
             detail=f"Failed to generate interview report: {str(e)}"
         )
+
+# Basic request timing middleware
+@app.middleware("http")
+async def log_request_time(request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    duration = time.perf_counter() - start
+    logger.info(f"HTTP {request.method} {request.url.path} -> {response.status_code} in {duration:.3f}s")
+    return response
+
+# --- Debug endpoints to inspect latest generated TTS files ---
+@app.get("/debug/tts")
+async def list_latest_tts():
+    if not TTS_DEBUG_KEEP_LATEST:
+        return JSONResponse(status_code=404, content={"detail": "TTS debug is disabled"})
+    try:
+        files = sorted([p.name for p in TTS_DEBUG_DIR.glob("*.wav")]) if TTS_DEBUG_DIR.exists() else []
+        
+        # Return HTML player page for browser viewing
+        html = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>TTS Debug Player</title>
+            <style>
+                body { font-family: Arial, sans-serif; padding: 20px; background: #f5f5f5; }
+                .container { max-width: 800px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+                h1 { color: #333; border-bottom: 2px solid #4CAF50; padding-bottom: 10px; }
+                .file-item { margin: 15px 0; padding: 15px; background: #f9f9f9; border-radius: 4px; border-left: 4px solid #4CAF50; }
+                .file-name { font-weight: bold; color: #333; margin-bottom: 8px; }
+                audio { width: 100%; margin-top: 8px; }
+                .info { color: #666; font-size: 0.9em; margin-top: 10px; padding: 10px; background: #e3f2fd; border-radius: 4px; }
+                .download-btn { display: inline-block; margin-top: 8px; padding: 6px 12px; background: #2196F3; color: white; text-decoration: none; border-radius: 4px; font-size: 0.9em; }
+                .download-btn:hover { background: #1976D2; }
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <h1>🎵 Latest Generated TTS Files</h1>
+                <div class="info">
+                    📁 Directory: """ + str(TTS_DEBUG_DIR) + """<br>
+                    📊 Files found: """ + str(len(files)) + """
+                </div>
+        """
+        
+        if files:
+            for fname in files:
+                html += f"""
+                <div class="file-item">
+                    <div class="file-name">🔊 {fname}</div>
+                    <audio controls preload="metadata">
+                        <source src="/debug/tts/{fname}" type="audio/wav">
+                        Your browser does not support the audio element.
+                    </audio>
+                    <a href="/debug/tts/{fname}" class="download-btn" download>⬇️ Download</a>
+                </div>
+                """
+        else:
+            html += """
+                <div class="file-item">
+                    <div class="file-name">No TTS files found</div>
+                    <p>Make a request to /api/v1/interview/start with TTS_DEBUG_KEEP_LATEST=true to generate files.</p>
+                </div>
+            """
+        
+        html += """
+            </div>
+        </body>
+        </html>
+        """
+        
+        return HTMLResponse(content=html)
+        
+    except Exception as e:
+        logger.exception(f"Failed to list debug TTS files: {e}")
+        raise HTTPException(status_code=500, detail="Failed to list debug TTS files")
+
+@app.get("/debug/tts/{filename}")
+async def get_latest_tts_file(filename: str):
+    if not TTS_DEBUG_KEEP_LATEST:
+        return JSONResponse(status_code=404, content={"detail": "TTS debug is disabled"})
+    path = TTS_DEBUG_DIR / filename
+    if not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(str(path), media_type="audio/wav")
 

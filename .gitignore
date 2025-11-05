@@ -185,3 +185,6 @@ csv_collection/
 /model_test/kobert_intent_multilabel_model/
 /model_test/kobert_intent_model/
 Code/
+ai/model_test/mistral-7b-instruct-v0.1.Q4_K_M.gguf
+ai/model_test/qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf
+ai/model_test/qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf
