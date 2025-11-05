@@ -32,3 +32,12 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+
+  # Mongo DB 설정
+    mongodb:
+       host: ${MONGODB_HOST:localhost}
+       port: ${MONGODB_PORT:27017}
+       database: ${MONGODB_DATABASE:mindstage}
+       authentication-database: admin
+#       username: ${MONGODB_USERNAME:}
+#       password: ${MONGODB_PASSWORD:}
