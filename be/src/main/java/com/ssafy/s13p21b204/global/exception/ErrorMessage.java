@@ -2,7 +2,7 @@ package com.ssafy.s13p21b204.global.exception;
 
 public class ErrorMessage {
 
-  // 400 Bad Request 
+  // 400 Bad Request
   public static final String BAD_REQUEST = "요청 파라미터가 올바르지 않습니다.";
   public static final String OAUTH2_NO_PASSWORD = "소셜 계정은 비밀번호를 변경할 수 없습니다.";
   public static final String OAUTH2_NOT_SUPPORT = "지원하지 않는 소셜 로그인입니다.";
@@ -12,7 +12,7 @@ public class ErrorMessage {
   public static final String ANSWER_TOO_SHORT = "답변은 최소 10자 이상 작성해주세요.";
   public static final String ANSWER_TOO_LONG = "답변이 글자수 제한을 초과했습니다.";
 
-  // 401 Unauthorized 
+  // 401 Unauthorized
   public static final String UNAUTHORIZED = "인증이 필요합니다.";
   public static final String REFRESH_TOKEN_NOT_FOUND = "해당 리프래시 토큰을 찾을 수 없습니다.";
   public static final String INVALID_TOKEN = "유효하지 않은 에세스 토큰입니다. 다시 로그인해주세요.";
@@ -22,7 +22,7 @@ public class ErrorMessage {
   public static final String INVALID_PASSWORD = "기존 비밀번호가 일치하지 않습니다.";
   public static final String S3_UPLOAD_TICKET_INVALID = "유효하지 않거나 만료된 파일 업로드 티켓입니다.";
 
-  // 403 Forbidden 
+  // 403 Forbidden
   public static final String FORBIDDEN = "권한이 없습니다.";
   public static final String ACCESS_DENIED = "접근 권한이 없습니다.";
   public static final String UNKNOWN_DEVICE = "미등록된 기기입니다.";
@@ -33,6 +33,9 @@ public class ErrorMessage {
   public static final String USER_NOT_FOUND = "해당 유저를 찾을 수 없습니다.";
   public static final String JOB_POSTING_NOT_FOUND = "채용 공고를 찾을 수 없습니다.";
   public static final String QUESTION_NOT_FOUND = "해당 질문을 찾을 수 없습니다.";
+  public static final String RESUME_NOT_FOUND = "자소서가 없습니다.";
+  public static final String INTERVIEW_NOT_FOUND = "면접이 없습니다.";
+  public static final String INTERVIEW_NOT_READY = "면접을 시작할 수 없는 상태입니다.";
 
   // 409 Conflict
   public static final String EMAIL_ALREADY_EXISTS = "존재하는 이메일입니다.";
@@ -43,7 +46,7 @@ public class ErrorMessage {
   // 422 Unprocessable Entity
   public static final String SAME_PASSWORD = "기존 비밀번호로 변경할 수 없습니다.";
 
-  // 500 Internal Server Error 
+  // 500 Internal Server Error
   public static final String INTERNAL_SERVER_ERROR = "알 수 없는 서버 오류가 발생했습니다.";
 
 }
