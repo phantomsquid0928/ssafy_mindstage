@@ -115,5 +115,11 @@ namespace App.Infra
             get => TryResolve<IReportService>();
             set => Register<IReportService>(value, overwrite: true);
         }
+
+        public static IUserService User
+        {
+            get => TryResolve<IUserService>();
+            set => Register<IUserService>(value, overwrite: true);
+        }
     }
 }

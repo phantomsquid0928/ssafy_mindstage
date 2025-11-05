@@ -36,6 +36,7 @@ public class Bootstrap : MonoBehaviour
         {
             // 실 서비스 등록 (현재는 Auth만 실호출, 나머지는 추후 교체)
             Services.Register<IAuthService>(new AuthHttpService(HttpClientBase.BaseUrl));
+            Services.Register<IUserService>(new UserHttpService(HttpClientBase.BaseUrl));
 
             // 나머지는 당분간 더미 유지 (추가 연동 시 실 구현으로 교체 예정)
             Services.Register<ILookupService>(new DummyLookupService());
