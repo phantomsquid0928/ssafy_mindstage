@@ -41,3 +41,7 @@ spring:
        authentication-database: admin
 #       username: ${MONGODB_USERNAME:}
 #       password: ${MONGODB_PASSWORD:}
+
+ai:
+  fastapi:
+    base-url: ${AI_FASTAPI_BASE_URL:http://localhost:8000}
