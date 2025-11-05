@@ -123,9 +123,14 @@ public class InterviewController {
         return ResponseEntity.ok(ApiResult.success(aiClient.endInterview(input)));
     }
 
+    /**
+     * @deprecated FastAPI가 동기로 즉시 응답하므로 콜백이 불필요합니다. 워크플로우에서 자동으로 상태를 업데이트합니다.
+     */
+    @Deprecated(since = "1.0", forRemoval = true)
+    @io.swagger.v3.oas.annotations.Hidden
     @Operation(
-        summary = "AI 완료 콜백(질문 생성 완료)",
-        description = "AI 서버에서 질문 생성이 완료되면 호출하여 면접을 대기 상태로 전환합니다."
+        summary = "AI 완료 콜백(질문 생성 완료) - DEPRECATED",
+        description = " 더 이상 사용되지 않습니다. FastAPI가 동기로 즉시 응답하므로 워크플로우에서 자동으로 상태를 업데이트합니다."
     )
     @ApiResponses({
         @ApiResponse(responseCode = "200", description = "상태 전환 성공"),

@@ -4,6 +4,7 @@ import com.ssafy.s13p21b204.answer.service.AnswerService;
 import com.ssafy.s13p21b204.global.entity.Status;
 import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
+import com.ssafy.s13p21b204.interview.service.InterviewService;
 import com.ssafy.s13p21b204.jobPosting.entity.JobPosting;
 import com.ssafy.s13p21b204.interview.entity.Interview;
 import com.ssafy.s13p21b204.interview.entity.Interview.ProgressStatus;
@@ -29,7 +30,7 @@ public class ResumeServiceImpl implements ResumeService {
     private final ResumeRepository resumeRepository;
     private final AnswerService answerService;
     private final JobPostingRepository jobPostingRepository;
-    private final InterviewRepository interviewRepository;
+    private final InterviewService interviewService;
 
     @Override
     @Transactional
@@ -56,13 +57,7 @@ public class ResumeServiceImpl implements ResumeService {
                 .build()
         );
 
-        // 인터뷰 초기 생성 (CREATING)
-        interviewRepository.save(
-            Interview.builder()
-                .resume(savedResume)
-                .progressStatus(ProgressStatus.CREATING)
-                .build()
-        );
+        interviewService.createInterview(savedResume);
 
         // 답변 등록
         log.info("[ResumeService] 답변 등록 호출");
