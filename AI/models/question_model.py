@@ -15,15 +15,295 @@ that produces reasonable starter questions.
 from typing import Dict, Any, List
 import os
 import re
+from threading import Lock
+import time
+import logging
+import requests
+
+logger = logging.getLogger(__name__)
+
+# Normalize credentials and base URL for GMS API gateway
+if os.getenv("GMS_KEY") and not os.getenv("OPENAI_API_KEY"):
+    os.environ["OPENAI_API_KEY"] = os.environ["GMS_KEY"]
+if not os.getenv("OPENAI_API_BASE"):
+    os.environ["OPENAI_API_BASE"] = "https://gms.ssafy.io/gmsapi/api.openai.com/v1"
+
+def _korean_ratio(text: str) -> float:
+    """Approximate ratio of Korean Hangul characters in text."""
+    if not text:
+        return 0.0
+    hangul = sum(1 for ch in text if '\uac00' <= ch <= '\ud7a3')
+    return hangul / max(1, len(text))
 
 # Try importing LangChain; keep module usable even if it's not installed.
 _HAS_LANGCHAIN = True
+_HAS_CHAT = True
 try:
     from langchain.prompts import PromptTemplate
-    from langchain.llms import OpenAI
     from langchain.chains import LLMChain
+    # Prefer chat models via LangChain for GMS compatibility
+    try:
+        # Newer unified initializer
+        from langchain.chat_models import init_chat_model, ChatOpenAI  # type: ignore
+    except Exception:
+        # Provider package fallback (for newer LangChain setups)
+        try:
+            from langchain_openai import ChatOpenAI  # type: ignore
+            init_chat_model = None  # type: ignore
+        except Exception:
+            # Legacy fallback (some versions exposed ChatOpenAI here)
+            try:
+                from langchain.chat_models import ChatOpenAI  # type: ignore
+                init_chat_model = None  # type: ignore
+            except Exception:
+                _HAS_CHAT = False
+    # Keep legacy LLM import available as a last resort (not preferred for GMS)
+    try:
+        from langchain_community.llms import OpenAI  # type: ignore
+    except Exception:
+        try:
+            from langchain.llms import OpenAI  # type: ignore
+        except Exception:
+            OpenAI = None  # type: ignore
 except Exception:
     _HAS_LANGCHAIN = False
+    _HAS_CHAT = False
+
+# --- Singleton caches ---
+_LLAMA_INSTANCE = None
+_LLAMA_LOCK = Lock()
+_OPENAI_LLM = None
+_OPENAI_LOCK = Lock()
+_OPENAI_CHAT = None
+_OPENAI_CHAT_LOCK = Lock()
+
+def _get_llama_instance():
+    """Lazily initialize and cache a llama-cpp Llama instance."""
+    global _LLAMA_INSTANCE
+    if _LLAMA_INSTANCE is not None:
+        return _LLAMA_INSTANCE
+    with _LLAMA_LOCK:
+        if _LLAMA_INSTANCE is not None:
+            return _LLAMA_INSTANCE
+        from pathlib import Path
+        from llama_cpp import Llama
+
+        # Resolve model path: prefer env; else try auto-detect Qwen/Yi/Llama/Mistral in common folders
+        model_path = os.getenv("LOCAL_LLM_MODEL", "mistral-7b-instruct-v0.1.Q4_K_M.gguf")
+        mp = Path(model_path)
+        repo_root = Path(__file__).resolve().parents[2]
+        if not mp.exists():
+            # Try common locations with the exact name
+            direct_candidates = [
+                repo_root / "models" / mp.name,
+                repo_root / "ai" / "model_test" / mp.name,
+                repo_root / mp.name,
+            ]
+            for c in direct_candidates:
+                if c.exists():
+                    mp = c
+                    break
+        if not mp.exists():
+            # Try to auto-discover a better Korean model (Qwen) or any instruct gguf
+            search_dirs = [repo_root / "ai" / "model_test", repo_root / "models", repo_root]
+            found = None
+            for d in search_dirs:
+                try:
+                    for f in d.glob("*.gguf"):
+                        name = f.name.lower()
+                        if "qwen" in name and "instruct" in name:
+                            found = f
+                            break
+                    if found:
+                        break
+                except Exception:
+                    pass
+            if found:
+                mp = found
+            else:
+                # Try on-demand download from Hugging Face (first-run only)
+                try:
+                    from huggingface_hub import hf_hub_download
+                    repo_id = os.getenv("HF_GGUF_REPO", "Qwen/Qwen2.5-7B-Instruct-GGUF")
+                    filename = os.getenv("HF_GGUF_FILE", "qwen2.5-7b-instruct.Q4_K_M.gguf")
+                    local_dir = repo_root / "ai" / "model_test"
+                    local_dir.mkdir(parents=True, exist_ok=True)
+                    logger.info(f"Downloading {filename} from {repo_id} to {local_dir} (first run may take a while)...")
+                    dl_path = hf_hub_download(
+                        repo_id=repo_id,
+                        filename=filename,
+                        local_dir=str(local_dir),
+                        local_dir_use_symlinks=False,
+                        resume_download=True,
+                    )
+                    mp = Path(dl_path)
+                    logger.info(f"Downloaded model to {mp}")
+                except Exception as dl_e:
+                    # As a last resort, raise with the original path
+                    raise FileNotFoundError(
+                        f"Model path does not exist: {model_path}. "
+                        "Tried common folders and auto-download failed. "
+                        f"Error: {dl_e}. Set LOCAL_LLM_MODEL to an existing .gguf"
+                    )
+
+        # Performance tunables via env
+        n_ctx = int(os.getenv("LLM_N_CTX", "4096"))
+        # Prefer GPU offload by default if available. If LLM_N_GPU_LAYERS is unset,
+        # try a large value ("as many as possible"). If GPU init fails, we will
+        # automatically retry with CPU only.
+        n_gpu_layers_env = os.getenv("LLM_N_GPU_LAYERS")
+        if n_gpu_layers_env is not None and n_gpu_layers_env.strip() != "":
+            n_gpu_layers = int(n_gpu_layers_env)
+        else:
+            prefer_gpu = os.getenv("LLM_PREFER_GPU", "true").lower() == "true"
+            n_gpu_layers = 999 if prefer_gpu else 0
+        n_batch = int(os.getenv("LLM_N_BATCH", "192"))
+        n_threads = int(os.getenv("LLM_N_THREADS", "0")) or (os.cpu_count() or 4)
+
+        # Chat format auto-detection with override
+        chat_format = os.getenv("LLM_CHAT_FORMAT")
+        if not chat_format:
+            name = mp.name.lower()
+            if "qwen" in name:
+                # llama.cpp chat handler expects 'qwen' (not 'qwen2')
+                chat_format = "qwen"
+            elif "llama-3" in name or "llama3" in name:
+                chat_format = "llama-3"
+            elif "mistral" in name:
+                chat_format = "mistral-instruct"
+            elif "yi" in name:
+                chat_format = "chatml"
+            else:
+                chat_format = "mistral-instruct"
+
+        t0 = time.perf_counter()
+        try:
+            _LLAMA_INSTANCE = Llama(
+                model_path=str(mp),
+                n_ctx=n_ctx,
+                n_gpu_layers=n_gpu_layers,
+                n_batch=n_batch,
+                n_threads=n_threads,
+                chat_format=chat_format,
+                verbose=False,
+            )
+            logger.info(
+                f"Loaded GGUF model {mp.name} (ctx={n_ctx}, batch={n_batch}, gpu_layers={n_gpu_layers}, threads={n_threads}, chat_format={chat_format}) in {time.perf_counter() - t0:.3f}s"
+            )
+        except Exception as gpu_e:
+            # If GPU offload failed (e.g., CPU-only build), retry with CPU and warn
+            if n_gpu_layers > 0:
+                logger.warning(
+                    "GPU offload requested (n_gpu_layers=%s) but initialization failed: %s. "
+                    "Retrying with CPU-only (n_gpu_layers=0). Consider installing the CUDA-enabled wheel: \n"
+                    "  pip install --upgrade --extra-index-url https://abetlen.github.io/llama-cpp-python/ llama-cpp-python-cu12x",
+                    n_gpu_layers, gpu_e,
+                )
+                _LLAMA_INSTANCE = Llama(
+                    model_path=str(mp),
+                    n_ctx=n_ctx,
+                    n_gpu_layers=0,
+                    n_batch=n_batch,
+                    n_threads=n_threads,
+                    chat_format=chat_format,
+                    verbose=False,
+                )
+                logger.info(
+                    f"Loaded GGUF model {mp.name} (ctx={n_ctx}, batch={n_batch}, gpu_layers=0, threads={n_threads}, chat_format={chat_format}) in {time.perf_counter() - t0:.3f}s (CPU fallback)"
+                )
+            else:
+                raise
+        return _LLAMA_INSTANCE
+
+def _get_openai_llm():
+    """Lazily initialize and cache a LangChain OpenAI LLM instance."""
+    global _OPENAI_LLM
+    if _OPENAI_LLM is not None:
+        return _OPENAI_LLM
+    with _OPENAI_LOCK:
+        if _OPENAI_LLM is not None:
+            return _OPENAI_LLM
+        if not _HAS_LANGCHAIN:
+            return None
+        t0 = time.perf_counter()
+        # Use GMS API gateway for OpenAI calls (legacy LLM path - not preferred)
+        if OpenAI is None:
+            logger.warning("Legacy OpenAI LLM class unavailable; prefer chat model path")
+            return None
+        openai_api_base = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
+        _OPENAI_LLM = OpenAI(temperature=0.3, openai_api_base=openai_api_base)
+        logger.info(f"Initialized legacy OpenAI LLM with base URL {openai_api_base} in {time.perf_counter() - t0:.3f}s")
+        return _OPENAI_LLM
+
+def _get_openai_chat():
+    """Lazily initialize and cache a LangChain Chat model configured for GMS.
+
+    Uses init_chat_model('gpt-4o-mini', model_provider='openai') when available,
+    otherwise falls back to ChatOpenAI with openai_api_base configured.
+    """
+    global _OPENAI_CHAT
+    if _OPENAI_CHAT is not None:
+        return _OPENAI_CHAT
+    if not _HAS_LANGCHAIN or not _HAS_CHAT:
+        return None
+    with _OPENAI_CHAT_LOCK:
+        if _OPENAI_CHAT is not None:
+            return _OPENAI_CHAT
+        model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        base_url = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
+        t0 = time.perf_counter()
+        try:
+            # Prefer ChatOpenAI path unless explicitly opting into init_chat_model
+            use_init = os.getenv("USE_INIT_CHAT_MODEL", "false").lower() == "true"
+            if use_init and 'init_chat_model' in globals() and callable(init_chat_model):  # type: ignore
+                try:
+                    _OPENAI_CHAT = init_chat_model(model_name, model_provider="openai")  # type: ignore
+                    logger.info(f"Initialized chat model via init_chat_model: {model_name}")
+                    return _OPENAI_CHAT
+                except Exception as e:
+                    logger.warning(f"init_chat_model failed, falling back to ChatOpenAI: {e}")
+            # Fall back to ChatOpenAI; prefer provider signature (base_url, api_key)
+            api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
+            try:
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, base_url=base_url, api_key=api_key)  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}")
+            except Exception:
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, openai_api_base=base_url)  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}")
+        except Exception as e:
+            logger.warning(f"Failed to initialize chat model: {e}")
+            _OPENAI_CHAT = None
+        finally:
+            logger.info(f"Chat model init took {time.perf_counter() - t0:.3f}s")
+        return _OPENAI_CHAT
+
+def _chat_completion_via_gms(messages: List[Dict[str, str]], temperature: float = 0.3) -> str:
+    """Directly call GMS chat completions endpoint as a fallback when LangChain chat isn't available."""
+    api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
+    if not api_key:
+        raise RuntimeError("GMS/OpenAI API key not configured")
+    base_url = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
+    model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    url = f"{base_url}/chat/completions"
+    t0 = time.perf_counter()
+    resp = requests.post(
+        url,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": model_name,
+            "messages": messages,
+            "temperature": temperature,
+        },
+        timeout=(5, 45),
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+    logger.info(f"GMS chat completion took {time.perf_counter() - t0:.3f}s")
+    return content
 
 
 def _flatten_resume(resume: List[Dict[str, Any]]) -> str:
@@ -148,6 +428,64 @@ def _parse_numbered_list(text: str) -> List[str]:
     return items
 
 
+def determine_interviewer_type(question: str, jd: str, qna_history: List[Dict[str, Any]] = None) -> int:
+    """
+    Determine the interviewer type for a given question.
+    Returns: 0 for strict, 1 for friendly
+    """
+    if not _HAS_LANGCHAIN or not os.getenv("OPENAI_API_KEY"):
+        # Fallback logic without LangChain
+        question_lower = question.lower()
+        # Default to strict (0) for technical/performance questions
+        if any(word in question_lower for word in ['technical', 'explain', 'how did you', 'performance', 'challenging']):
+            return 0
+        # Default to friendly (1) for behavioral/motivation questions
+        return 1
+
+    prompt = (
+        "Given this interview question and context, determine if a strict (formal, professional) "
+        "or friendly (warm, encouraging) interviewer would be more appropriate.\n\n"
+        "Question: {question}\n"
+        "Job Description: {jd}\n"
+        "Previous responses: {history}\n\n"
+        "Consider:\n"
+        "1. Technical questions often need formality (strict)\n"
+        "2. Behavioral questions benefit from warmth (friendly)\n"
+        "3. Past nervous responses suggest need for friendly approach\n"
+        "4. Strong technical answers allow for more formal follow-up\n\n"
+        "Respond with only a single number:\n"
+        "0 - for strict/formal interviewer\n"
+        "1 - for friendly/warm interviewer"
+    )
+
+    history_text = ""
+    if qna_history:
+        last_qa = qna_history[-1] if qna_history else None
+        if last_qa:
+            history_text = f"Last answer: {last_qa.get('answer', '')}"
+
+    template = PromptTemplate(input_variables=["question", "jd", "history"], template=prompt)
+    llm = _get_openai_chat()
+    if llm is not None:
+        chain = LLMChain(llm=llm, prompt=template)
+        try:
+            result = chain.run(question=question, jd=jd, history=history_text)
+            return int(result.strip())
+        except Exception:
+            pass
+    # Fallback: direct GMS chat
+    try:
+        system = "You are to output only a single digit (0 or 1) based on the instruction."
+        user = template.template.format(question=question, jd=jd, history=history_text)  # type: ignore
+        out = _chat_completion_via_gms([
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ], temperature=0.1)
+        return int(out.strip())
+    except Exception as e:
+        logger.warning(f"Interviewer type via GMS fallback failed: {e}")
+        return 1  # Default to friendly on error
+
 def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 3) -> List[str]:
     """
     Generate interview questions from the provided context.
@@ -156,7 +494,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     - context: dict with keys: 'jd' (str), 'resume' (list[dict]), 'qna' (list[dict])
     - n_questions: how many questions to generate
 
-    Returns: list of question strings.
+    Returns: list of question strings (always)
 
     Notes: If LangChain + an LLM is available and configured, this will call
     the LLM. Otherwise the function returns a set of heuristic questions based
@@ -169,6 +507,13 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     resume_text = resume if isinstance(resume, str) else _flatten_resume(resume)
     qna_text = qna if isinstance(qna, str) else _flatten_qna(qna)
 
+    # Limit prompt size to accelerate encoding
+    max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "8000"))
+    if max_input_chars > 0:
+        jd_text = jd_text[:max_input_chars]
+        resume_text = str(resume_text)[:max_input_chars]
+        qna_text = str(qna_text)[:max_input_chars]
+
     prompt = (
         "You are an experienced technical interviewer.\n"
         "Given the job description, candidate resume snippets, and prior Q&A,\n"
@@ -177,24 +522,105 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         "Job description:\n{jd}\n\n"
         "Resume snippets:\n{resume}\n\n"
         "Previous Q&A:\n{qna}\n\n"
-        "Produce {n} questions."
+        "Produce {n} questions.\n"
+        "use korean."
     )
 
     rendered = prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text)
 
-    # Try to use LangChain + OpenAI (if available and API key set)
-    if _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
+    # If the environment requests a local LLM, use a local GGUF model via llama-cpp
+    use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
+    if use_local:
+        try:
+            llm = _get_llama_instance()
+
+            # Build chat-style prompts for instruction-tuned models
+            system_prompt = (
+                "당신은 경험 많은 기술 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
+                "규칙:\n"
+                "- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
+                "- 한 줄에 한 개의 질문만 작성합니다.\n"
+                "- 서론/결론/설명/면책 조항/날짜 언급(예: 오늘 날짜, 특정 기준일)은 금지합니다.\n"
+                "- 각 질문은 문장 말미에 물음표를 포함합니다.\n"
+            )
+            user_prompt = (
+                f"Job description (JD):\n{jd_text}\n\n"
+                f"Resume snippets:\n{resume_text}\n\n"
+                f"Previous Q&A (recent first):\n{qna_text}\n\n"
+                f"Produce {n_questions} questions tailored to the JD and resume."
+            )
+
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ]
+
+            # Use llama-cpp chat completion for better adherence to instruction format
+            t_call = time.perf_counter()
+            # Scale output tokens by requested questions with upper bound
+            max_out = int(os.getenv("LLM_MAX_TOKENS_PER_QUESTION", "48")) * max(1, n_questions)
+            max_out = min(max(32, max_out), int(os.getenv("LLM_MAX_TOKENS_CAP", "256")))
+            result = llm.create_chat_completion(
+                messages=messages,
+                temperature=0.7,
+                max_tokens=max_out,
+                top_p=0.95,
+                stop=["</s>"]
+            )
+            logger.info(f"llama-cpp chat completion took {time.perf_counter() - t_call:.3f}s")
+            text = result["choices"][0]["message"]["content"] if isinstance(result, dict) else ""
+            # If the model did not produce enough Korean, retry once with stricter instructions
+            if _korean_ratio(text) < 0.3:
+                strict_messages = [
+                    {"role": "system", "content": system_prompt + "\n(주의: 반드시 한국어로만 작성)"},
+                    {"role": "user", "content": user_prompt + "\n출력은 한국어만 사용하세요."},
+                ]
+                t_call2 = time.perf_counter()
+                result2 = llm.create_chat_completion(
+                    messages=strict_messages,
+                    temperature=0.3,
+                    max_tokens=max_out,
+                    top_p=0.9,
+                    stop=["</s>"]
+                )
+                logger.info(f"llama-cpp retry took {time.perf_counter() - t_call2:.3f}s")
+                text2 = result2["choices"][0]["message"]["content"] if isinstance(result2, dict) else ""
+                if _korean_ratio(text2) >= _korean_ratio(text):
+                    text = text2
+            questions = _parse_numbered_list(text)
+            return questions[:n_questions]
+        except Exception as e:
+            # If transformers isn't available or model fails, log and fall back
+            logger.warning(f"Local LLM generation failed: {e}")
+
+    # Only use OpenAI/LangChain if not in local LLM mode
+    if not use_local and _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
             template = PromptTemplate(input_variables=["input"], template="{input}")
-            llm = OpenAI(temperature=0.3)
-            chain = LLMChain(llm=llm, prompt=template)
-            resp = chain.run(rendered)
-            questions = _parse_numbered_list(resp)
-            # ensure we have at most n_questions
+            llm = _get_openai_chat()
+            if llm is not None:
+                chain = LLMChain(llm=llm, prompt=template)
+                t_openai = time.perf_counter()
+                resp = chain.run(rendered)
+                logger.info(f"OpenAI chat generation took {time.perf_counter() - t_openai:.3f}s")
+                questions = _parse_numbered_list(resp)
+                return questions[:n_questions]
+            # Direct GMS fallback
+            system_prompt = (
+                "당신은 경험 많은 기술 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
+                "규칙:\n- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
+                "- 한 줄에 한 개의 질문만 작성합니다.\n- 서론/결론/설명/면책 조항/날짜 언급은 금지합니다.\n- 각 질문은 물음표로 끝냅니다."
+            )
+            user_prompt = rendered
+            resp_text = _chat_completion_via_gms([
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ], temperature=0.7)
+            questions = _parse_numbered_list(resp_text)
             return questions[:n_questions]
         except Exception as e:
             # fallback to deterministic generator on any failure
-            print(f"LangChain/LLM generation failed: {e}")
+            logger.warning(f"LangChain/LLM generation failed: {e}")
 
     # Fallback deterministic generator: pick keywords and produce templates
     # simple keyword extraction from jd and resume
@@ -204,28 +630,42 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         if tok in combined and tok not in keywords:
             keywords.append(tok)
 
+    # Generate questions
     templates = []
+    
+    # Technical questions (strict interviewer - 0)
     if "python" in keywords:
         templates.append("Tell me about a challenging Python project you worked on and what you learned.")
+        
     if "sql" in keywords:
         templates.append("Describe a difficult query or database design problem you solved.")
-    if "team" in keywords or "lead" in keywords:
-        templates.append("Give an example of how you handled conflict or led a team to deliver on time.")
+        
     if "aws" in keywords:
         templates.append("What's your experience deploying services on AWS? Which services did you use and why?")
+        
     if "ml" in keywords:
         templates.append("Explain a machine learning project you completed and how you validated its performance.")
+        
     if "react" in keywords:
         templates.append("How do you structure a React application for maintainability and performance?")
+        
     if "docker" in keywords or "k8s" in keywords:
         templates.append("Describe your experience containerizing applications and running them in production.")
+        
 
-    # If not enough templates, add generic behavioral/role-fit questions
+    # Behavioral questions (friendly interviewer - 1)
+    if "team" in keywords or "lead" in keywords:
+        templates.append("Can you share an example of how you handled team challenges and helped deliver successfully?")
+        
+
+    # If not enough templates, add generic behavioral/role-fit questions (friendly - 1)
     while len(templates) < n_questions:
         templates.append(
             "Why are you interested in this role and how does your background make you a good fit?"
         )
+        
 
+    # Return questions only (consistent return type)
     return templates[:n_questions]
 
 
@@ -243,6 +683,8 @@ if __name__ == "__main__":
             {"question": "Tell me about your last project.", "answer": "I built a data pipeline."}
         ]
     }
-    out = generate_questions_from_context(example_context, n_questions=4)
-    print("Generated questions:\n", out)
+    questions = generate_questions_from_context(example_context, n_questions=4)
+    print("Generated questions:")
+    for q in questions:
+        print(q)
 

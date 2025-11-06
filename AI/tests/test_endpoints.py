@@ -7,6 +7,7 @@ from pathlib import Path
 import requests
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw, ImageFont
 
 # Ensure tests import the app
 import sys
@@ -15,6 +16,28 @@ from test_updated import app
 
 MOCK_DIR = Path("/tmp/mock_presigned")
 PORT = 9000
+
+def create_mock_jd_image():
+    """Create a simple test JD image with text for OCR"""
+    jd_path = MOCK_DIR / "jd" / "test_jd.png"
+    jd_path.parent.mkdir(parents=True, exist_ok=True)
+    
+    # Create a simple image with text
+    img = Image.new('RGB', (800, 600), color='white')
+    draw = ImageDraw.Draw(img)
+    
+    # Add text (use default font)
+    text = """Job Description
+    
+Position: Python Developer
+Requirements:
+- 3+ years Python experience
+- FastAPI knowledge
+- AWS experience preferred
+"""
+    draw.text((50, 50), text, fill='black')
+    img.save(jd_path)
+    return jd_path
 
 class MockHandler(http.server.SimpleHTTPRequestHandler):
     def do_PUT(self):
@@ -52,20 +75,26 @@ def client():
     server_thread = threading.Thread(target=run_mock_server, daemon=True)
     server_thread.start()
     time.sleep(0.5)  # wait for server to start
+    
+    # Create mock JD image
+    create_mock_jd_image()
+    
     with TestClient(app) as c:
         yield c
 
 
 def test_interview_start_initial_uploads(client):
-    # Ensure mock directory empty
-    if MOCK_DIR.exists():
-        for p in MOCK_DIR.rglob('*'):
+    # Ensure mock directory empty for uploads
+    upload_dir = MOCK_DIR / "upload"
+    if upload_dir.exists():
+        for p in upload_dir.rglob('*'):
             if p.is_file():
                 p.unlink()
-    # Call endpoint with three upload URLs
+    
+    # Call endpoint with JD pre-signed URL and three upload URLs
     payload = {
-        "jd": "Test JD",
-        "resume": [{"num": "1", "content": "Test resume"}],
+        "jd_presigned_url": f"http://127.0.0.1:{PORT}/jd/test_jd.png",
+        "resume": [{"num": "1", "question": "Experience summary", "answer": "Test resume"}],
         "qna_history": [],
         "saved_tts_file_url": [
             f"http://127.0.0.1:{PORT}/upload/questions/q1.wav",
@@ -89,9 +118,9 @@ def test_interview_answer_stt_and_tts_upload(client):
     src_path.parent.mkdir(parents=True, exist_ok=True)
     src_path.write_bytes(b"RIFF....dummywav")
 
+    # s2 does NOT use JD (to avoid overhead), so jd_presigned_url can be omitted
     payload = {
-        "jd": "Test JD",
-        "resume": [{"num": "1", "content": "Test resume"}],
+        "resume": [{"num": "1", "question": "Experience summary", "answer": "Test resume"}],
         "qna_history": [{"question": "Q1", "answer": "A1"}],
         "latest_wav_file_url": f"http://127.0.0.1:{PORT}/files/questions/response1.wav",
         "saved_tts_file_url": [f"http://127.0.0.1:{PORT}/upload/questions/next_q.wav"]
@@ -105,3 +134,24 @@ def test_interview_answer_stt_and_tts_upload(client):
     # Check TTS uploaded
     uploaded = MOCK_DIR / "upload/questions/next_q.wav"
     assert uploaded.exists()
+
+
+def test_interview_end_with_jd_ocr(client):
+    # Prepare WAV files for analysis
+    wav_path = MOCK_DIR / "analysis/response1.wav"
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
+    wav_path.write_bytes(b"RIFF....dummywav")
+    
+    payload = {
+        "jd_presigned_url": f"http://127.0.0.1:{PORT}/jd/test_jd.png",
+        "resume": [{"num": "1", "question": "Experience summary", "answer": "Test resume"}],
+        "qna_history": [
+            {"question": "Tell me about your experience", "answer": "I worked on Python projects"}
+        ],
+        "preflight_urls": [f"http://127.0.0.1:{PORT}/analysis/response1.wav"]
+    }
+    r = client.post("/api/v1/interview/end", json=payload)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["status"] == "success"
+    assert "report" in data["result"]
