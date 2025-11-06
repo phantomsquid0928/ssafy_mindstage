@@ -25,6 +25,15 @@ spring:
       port: ${REDIS_PORT}
       password: ${REDIS_PASSWORD}
 
+    mongodb:
+      host: ${MONGODB_HOST}
+      port: ${MONGODB_PORT}
+      database: ${MONGODB_DATABASE}
+      authentication-database: admin
+      username: ${MONGODB_USERNAME:}
+      password: ${MONGODB_PASSWORD:}
+
+
 logging:
   level:
     org.hibernate.SQL: debug
