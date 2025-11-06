@@ -1,3 +1,9 @@
+#test_updated.py
+"""TODO : if needed then change gtts to gms call
+
+
+"""
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from pydantic import BaseModel
@@ -272,36 +278,36 @@ async def text_to_speech(text: str, lang: str = 'en') -> str:
         raise HTTPException(status_code=500, detail="Failed to generate speech")
 
 
-async def generate_questions(context: Dict[str, Any]) -> List[str]:
-    """
-    Generate interview questions based on context using language model
-    Returns list of questions
-    """
-    try:
-        # TODO: Replace with actual model call
-        # questions = your_language_model.generate_questions(context)
-        dummy_questions = [
-            "Tell me about your experience with Python development.",
-            "How do you handle challenging team dynamics?",
-            "What interests you about this position?"
-        ]
-        return dummy_questions
-    except Exception as e:
-        print(f"Error generating questions: {e}")
-        raise HTTPException(status_code=500, detail="Failed to generate questions")
+# async def generate_questions(context: Dict[str, Any]) -> List[str]:
+#     """
+#     Generate interview questions based on context using language model
+#     Returns list of questions
+#     """
+#     try:
+#         #  Replace with actual model call
+#         # questions = your_language_model.generate_questions(context)
+#         dummy_questions = [
+#             "Tell me about your experience with Python development.",
+#             "How do you handle challenging team dynamics?",
+#             "What interests you about this position?"
+#         ]
+#         return dummy_questions
+#     except Exception as e:
+#         print(f"Error generating questions: {e}")
+#         raise HTTPException(status_code=500, detail="Failed to generate questions")
 
-async def generate_next_question(context: Dict[str, Any]) -> str:
-    """
-    Generate next question based on conversation context
-    """
-    try:
-        # TODO: Replace with actual model call
-        # question = your_language_model.generate_next_question(context)
-        dummy_question = "What would you do differently in your last project?"
-        return dummy_question
-    except Exception as e:
-        print(f"Error generating next question: {e}")
-        raise HTTPException(status_code=500, detail="Failed to generate next question")
+# async def generate_next_question(context: Dict[str, Any]) -> str:
+#     """
+#     Generate next question based on conversation context
+#     """
+#     try:
+#         # : Replace with actual model call
+#         # question = your_language_model.generate_next_question(context)
+#         dummy_question = "What would you do differently in your last project?"
+#         return dummy_question
+#     except Exception as e:
+#         print(f"Error generating next question: {e}")
+#         raise HTTPException(status_code=500, detail="Failed to generate next question")
 
 
 
