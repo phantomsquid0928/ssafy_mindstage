@@ -1,0 +1,10 @@
+package com.ssafy.s13p21b204.resume.service;
+
+import com.ssafy.s13p21b204.resume.dto.ResumeRequestDto;
+import com.ssafy.s13p21b204.resume.dto.ResumeResponseDto;
+import java.util.List;
+
+public interface ResumeService {
+  void registerResume(Long userId, ResumeRequestDto resumeRequestDto);
+  List<ResumeResponseDto> getResumes(Long userId);
+}
