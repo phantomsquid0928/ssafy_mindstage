@@ -7,11 +7,13 @@ import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewResponse;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewResponse;
 import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
+import com.ssafy.s13p21b204.interview.dto.InterviewReplyRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewResponseDto;
-import com.ssafy.s13p21b204.interview.dto.VrInterviewRequestDto;
+import com.ssafy.s13p21b204.interview.dto.RelatedQuestionResponseDto;
 import com.ssafy.s13p21b204.interview.service.InterviewService;
 import com.ssafy.s13p21b204.security.UserPrincipal;
+import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
@@ -39,6 +41,11 @@ public class InterviewController {
   private final InterviewService interviewService;
   private final AiClient aiClient;
 
+  /**
+   * @deprecated 현재 사용하지 않는 엔드포인트입니다.
+   */
+  @Deprecated(since = "1.0", forRemoval = true)
+  @Hidden
   @Operation(
       summary = "면접 시작",
       description = "자소서 기반으로 면접을 시작합니다."
@@ -63,6 +70,11 @@ public class InterviewController {
     return ResponseEntity.ok(ApiResult.success(interviewService.start(requestDto)));
   }
 
+  /**
+   * @deprecated 현재 사용하지 않는 엔드포인트입니다.
+   */
+  @Deprecated(since = "1.0", forRemoval = true)
+  @Hidden
   @Operation(
       summary = "면접 종료",
       description = "진행 중인 면접을 종료합니다."
@@ -87,6 +99,12 @@ public class InterviewController {
     return ResponseEntity.ok(ApiResult.success(interviewService.end(interviewId)));
   }
 
+
+  /**
+   * @deprecated 현재 사용하지 않는 엔드포인트입니다.
+   */
+  @Deprecated(since = "1.0", forRemoval = true)
+  @Hidden
   @Operation(
       summary = "AI 면접 시작(중계)",
       description = "AI 서버에 면접 시작을 전달하고 응답을 중계합니다."
@@ -101,6 +119,11 @@ public class InterviewController {
     return ResponseEntity.ok(ApiResult.success(aiClient.startInterview(input)));
   }
 
+  /**
+   * @deprecated 현재 사용하지 않는 엔드포인트입니다.
+   */
+  @Deprecated(since = "1.0", forRemoval = true)
+  @Hidden
   @Operation(
       summary = "AI 면접 진행 턴(중계)",
       description = "사용자 오디오/히스토리를 AI 서버로 전달하고 응답을 중계합니다."
@@ -115,6 +138,11 @@ public class InterviewController {
     return ResponseEntity.ok(ApiResult.success(aiClient.answerInterview(input)));
   }
 
+  /**
+   * @deprecated 현재 사용하지 않는 엔드포인트입니다.
+   */
+  @Deprecated(since = "1.0", forRemoval = true)
+  @Hidden
   @Operation(
       summary = "AI 면접 종료(중계)",
       description = "면접 종료 정보를 AI 서버로 전달하고 결과를 중계합니다."
@@ -133,7 +161,7 @@ public class InterviewController {
    * @deprecated FastAPI가 동기로 즉시 응답하므로 콜백이 불필요합니다. 워크플로우에서 자동으로 상태를 업데이트합니다.
    */
   @Deprecated(since = "1.0", forRemoval = true)
-  @io.swagger.v3.oas.annotations.Hidden
+  @Hidden
   @Operation(
       summary = "AI 완료 콜백(질문 생성 완료) - DEPRECATED",
       description = " 더 이상 사용되지 않습니다. FastAPI가 동기로 즉시 응답하므로 워크플로우에서 자동으로 상태를 업데이트합니다."
@@ -201,8 +229,29 @@ public class InterviewController {
       @PathVariable Long interviewId
   ) {
     return ResponseEntity.ok(
-        ApiResult.success(interviewService.getQuestionPresignedUrls(interviewId, userPrincipal.getUserId()))
+        ApiResult.success(
+            interviewService.getQuestionPresignedUrls(interviewId, userPrincipal.getUserId()))
     );
+  }
+
+//  @Operation(summary = "인터뷰 답변 등록(꼬리 질문 on)", description = "질문에 대한 유저의 답변(음성파일)을 등록하고, 꼬리질문을 반환합니다.")
+//  @PostMapping("/related")
+//  public ResponseEntity<ApiResult<RelatedQuestionResponseDto>> replyQuestion(
+//      @AuthenticationPrincipal UserPrincipal userPrincipal,
+//      @RequestBody InterviewReplyRequestDto interviewReplyRequestDto
+//      ) {
+//    interviewService.registerReply(userPrincipal.getUserId(), interviewReplyRequestDto);
+//
+//    return ResponseEntity.ok(ApiResult.success());
+//  }
+
+  @Operation(summary = "인터뷰 답변 등록(꼬리 질문 off)", description = "질문에 대한 유저의 답변(음성파일)을 등록합니다.")
+  @PostMapping("/{questionId}")
+  public ResponseEntity<ApiResult<Void>> replyRegister(
+      @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @RequestBody InterviewReplyRequestDto interviewReplyRequestDto) {
+//    interviewService.registerReply(userPrincipal.getUserId(), interviewReplyRequestDto);
+    return ResponseEntity.ok(ApiResult.success(null));
   }
 
 }

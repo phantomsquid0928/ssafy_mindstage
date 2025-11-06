@@ -1,8 +1,10 @@
 package com.ssafy.s13p21b204.interview.service;
 
 import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
+import com.ssafy.s13p21b204.interview.dto.InterviewReplyRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewResponseDto;
+import com.ssafy.s13p21b204.interview.dto.RelatedQuestionResponseDto;
 import com.ssafy.s13p21b204.resume.entity.Resume;
 import java.util.List;
 
@@ -40,4 +42,13 @@ public interface InterviewService {
      */
     List<InterviewQuestionResponseDto> getQuestionPresignedUrls(Long interviewId, Long userId);
 
+    /**
+     * 질문에 대한 유저의 답변을 등록 (꼬리질문 없음)
+     */
+    void registerReply(Long userId, Long questionId, InterviewReplyRequestDto interviewReplyRequestDto);
+
+    /**
+     * 질문에 대한 유저의 답변을 등록하고 꼬리질문 생성 및 반환
+     */
+    RelatedQuestionResponseDto registerReplyWithRelatedQuestion(Long userId, InterviewReplyRequestDto interviewReplyRequestDto);
 }

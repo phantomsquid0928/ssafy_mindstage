@@ -4,8 +4,10 @@ import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
 import com.ssafy.s13p21b204.global.util.S3Util;
 import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
+import com.ssafy.s13p21b204.interview.dto.InterviewReplyRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewResponseDto;
+import com.ssafy.s13p21b204.interview.dto.RelatedQuestionResponseDto;
 import com.ssafy.s13p21b204.interview.entity.Interview;
 import com.ssafy.s13p21b204.interview.entity.Interview.ProgressStatus;
 import com.ssafy.s13p21b204.interview.repository.InterviewRepository;
@@ -167,6 +169,18 @@ public class InterviewServiceImpl implements InterviewService {
         interviewId, responseDtoList.size());
 
     return responseDtoList;
+  }
+
+  @Override
+  public void registerReply(Long userId, Long questionId,
+      InterviewReplyRequestDto interviewReplyRequestDto) {
+    
+  }
+
+  @Override
+  public RelatedQuestionResponseDto registerReplyWithRelatedQuestion(Long userId,
+      InterviewReplyRequestDto interviewReplyRequestDto) {
+    return null;
   }
 }
 
