@@ -36,6 +36,7 @@ public class ErrorMessage {
   public static final String RESUME_NOT_FOUND = "자소서가 없습니다.";
   public static final String INTERVIEW_NOT_FOUND = "면접이 없습니다.";
   public static final String INTERVIEW_NOT_READY = "면접을 시작할 수 없는 상태입니다.";
+  public static final String INTERVIEW_QUESTIONS_NOT_FOUND = "면접 질문이 없습니다.";
 
   // 409 Conflict
   public static final String EMAIL_ALREADY_EXISTS = "존재하는 이메일입니다.";

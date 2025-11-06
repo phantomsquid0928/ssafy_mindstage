@@ -1,23 +1,21 @@
 package com.ssafy.s13p21b204.resume.service.impl;
 
-import com.ssafy.s13p21b204.answer.service.AnswerService;
 import com.ssafy.s13p21b204.global.entity.Status;
 import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
 import com.ssafy.s13p21b204.interview.service.InterviewService;
 import com.ssafy.s13p21b204.jobPosting.entity.JobPosting;
-import com.ssafy.s13p21b204.interview.entity.Interview;
-import com.ssafy.s13p21b204.interview.entity.Interview.ProgressStatus;
-import com.ssafy.s13p21b204.interview.repository.InterviewRepository;
 import com.ssafy.s13p21b204.jobPosting.repository.JobPostingRepository;
 import com.ssafy.s13p21b204.resume.dto.ResumeRequestDto;
 import com.ssafy.s13p21b204.resume.dto.ResumeResponseDto;
 import com.ssafy.s13p21b204.resume.entity.Resume;
+import com.ssafy.s13p21b204.resume.event.ResumeCreatedEvent;
 import com.ssafy.s13p21b204.resume.repository.ResumeRepository;
 import com.ssafy.s13p21b204.resume.service.ResumeService;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,9 +26,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class ResumeServiceImpl implements ResumeService {
 
     private final ResumeRepository resumeRepository;
-    private final AnswerService answerService;
     private final JobPostingRepository jobPostingRepository;
-    private final InterviewService interviewService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional
@@ -57,12 +54,17 @@ public class ResumeServiceImpl implements ResumeService {
                 .build()
         );
 
-        interviewService.createInterview(savedResume);
+        eventPublisher.publishEvent(
+            new ResumeCreatedEvent(
+                savedResume.getResumeId(),
+                userId,
+                resumeRequestDto.jobPostingId(),
+                resumeRequestDto.answerRequestDtos()
+            )
+        );
 
-        // 답변 등록
-        log.info("[ResumeService] 답변 등록 호출");
-        answerService.registerAll(savedResume.getResumeId(), resumeRequestDto.answerRequestDtos());
-        log.info("[ResumeService] 자소서 등록 완료");
+        log.info("[ResumeService] 자소서 등록 완료 - resumeId={}, 백그라운드 처리 시작", 
+            savedResume.getResumeId());
     }
 
     @Override

@@ -7,135 +7,186 @@ import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewResponse;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiOCRInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiTextResponse;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.web.client.RestTemplateBuilder;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
-import org.springframework.stereotype.Component;
-import org.springframework.web.client.HttpStatusCodeException;
-import org.springframework.web.client.RestTemplate;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.converter.HttpMessageConversionException;
-import java.net.ConnectException;
-import java.net.SocketTimeoutException;
-import java.net.UnknownHostException;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
+import reactor.core.publisher.Mono;
+import reactor.util.retry.Retry;
+
+import java.time.Duration;
+import java.util.Collections;
 
 @Component
+@RequiredArgsConstructor
 @Slf4j
 public class AiClient {
 
-    private final RestTemplate restTemplate;
+    private final WebClient fastApiWebClient;
 
-    @Value("${ai.fastapi.base-url:http://localhost:8000}")
-    private String baseUrl;
-
-    public AiClient(RestTemplateBuilder restTemplateBuilder,
-                    @Value("${ai.fastapi.base-url:http://localhost:8000}") String baseUrl) {
-        this.baseUrl = baseUrl;
-        this.restTemplate = restTemplateBuilder
-            .connectTimeout(java.time.Duration.ofSeconds(5))
-            .readTimeout(java.time.Duration.ofSeconds(60))
-            .build();
-    }
-
+    /**
+     * OCR API 호출 (우대사항 파일 텍스트 추출)
+     */
     public AiTextResponse performOcr(String preSignedUrl) {
-        try {
-            String url = baseUrl + "/api/v1/ocr";
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.setAccept(java.util.List.of(MediaType.APPLICATION_JSON));
-            AiOCRInput body = AiOCRInput.builder().preSignedUrl(preSignedUrl).build();
-            HttpEntity<AiOCRInput> entity = new HttpEntity<>(body, headers);
-            log.info("[AiClient] 외부 API POST 요청: {}", url);
-            ResponseEntity<AiTextResponse> resp = restTemplate.exchange(
-                url, HttpMethod.POST, entity, AiTextResponse.class);
-            AiTextResponse responseBody = resp.getBody();
-            if (responseBody == null) {
-                log.error("[AiClient] OCR API 응답 바디 없음: status={}", resp.getStatusCode());
-                throw ApiException.of(HttpStatus.BAD_GATEWAY, "OCR API에서 빈 응답이 반환되었습니다.");
-            }
-            log.info("[AiClient] OCR 요청 성공: status={}", responseBody.getStatus());
-            return responseBody;
-        } catch (HttpStatusCodeException e) {
-            log.warn("[AiClient] OCR API 오류: status={}, body={}", e.getStatusCode().value(),
-                safeMessage(e));
-            throw ApiException.of(HttpStatus.valueOf(e.getStatusCode().value()), safeMessage(e));
-        } catch (Exception e) {
-            log.error("[AiClient] OCR 호출 실패: {}", e.getMessage(), e);
-            throw mapToApiException("/api/v1/ocr", e);
-        }
+        AiOCRInput body = AiOCRInput.builder()
+            .preSignedUrl(preSignedUrl)
+            .build();
+
+        return postJson("/api/v1/ocr", body, AiTextResponse.class)
+            .block();  // 동기 처리
     }
 
+    /**
+     * 면접 시작 API 호출
+     */
     public AiInterviewResponse startInterview(AiInterviewInput input) {
-        return postJson("/api/v1/interview/start", input, AiInterviewResponse.class);
+        return postJson("/api/v1/interview/start", input, AiInterviewResponse.class)
+            .block();  // 동기 처리
     }
 
+    /**
+     * 면접 답변 API 호출
+     */
     public AiInterviewResponse answerInterview(AiInterviewInput input) {
-        // FastAPI에서 /answer는 /start의 alias
-        return postJson("/api/v1/interview/answer", input, AiInterviewResponse.class);
+        return postJson("/api/v1/interview/answer", input, AiInterviewResponse.class)
+            .block();  // 동기 처리
     }
 
+    /**
+     * 면접 종료 API 호출
+     */
     public AiEndInterviewResponse endInterview(AiEndInterviewInput input) {
-        return postJson("/api/v1/interview/end", input, AiEndInterviewResponse.class);
+        return postJson("/api/v1/interview/end", input, AiEndInterviewResponse.class)
+            .block();  // 동기 처리
     }
 
-    private <T> T postJson(String path, Object body, Class<T> responseType) {
-        try {
-            String url = baseUrl + path;
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.setAccept(java.util.List.of(MediaType.APPLICATION_JSON));
-            HttpEntity<Object> entity = new HttpEntity<>(body, headers);
-            log.info("[AiClient] 외부 API POST 요청: {}", url);
-            ResponseEntity<T> resp = restTemplate.exchange(url, HttpMethod.POST, entity,
-                responseType);
-            T responseBody = resp.getBody();
-            if (responseBody == null) {
-                log.error("[AiClient] {} 응답 바디 없음: status={}", path, resp.getStatusCode());
-                throw ApiException.of(HttpStatus.BAD_GATEWAY, "AI API에서 빈 응답이 반환되었습니다.");
-            }
-            log.info("[AiClient] {} 요청 성공", path);
-            return responseBody;
-        } catch (HttpStatusCodeException e) {
-            log.warn("[AiClient] {} API 오류: status={}, body={}", path, e.getStatusCode().value(),
-                safeMessage(e));
-            throw ApiException.of(HttpStatus.valueOf(e.getStatusCode().value()), safeMessage(e));
-        } catch (Exception e) {
-            log.error("[AiClient] {} 호출 실패: {}", path, e.getMessage(), e);
-            throw mapToApiException(path, e);
-        }
+    /**
+     * WebClient 기반 POST 요청 (비동기 - 동기 변환)
+     * - 재시도 정책: 최대 3번, 500 에러 및 타임아웃 시
+     * - 폴백 정책: 재시도 실패 시 에러 처리 또는 기본값 반환
+     */
+    private <T> Mono<T> postJson(String path, Object body, Class<T> responseType) {
+        return fastApiWebClient.post()
+            .uri(path)
+            .contentType(MediaType.APPLICATION_JSON)
+            .accept(MediaType.APPLICATION_JSON)
+            .bodyValue(body)
+            .retrieve()
+            .onStatus(
+                HttpStatusCode::is4xxClientError,
+                clientResponse -> clientResponse.bodyToMono(String.class)
+                    .flatMap(errorBody -> {
+                        log.warn("[AiClient] {} 4xx 에러: status={}, body={}", 
+                            path, clientResponse.statusCode(), errorBody);
+                        return Mono.error(ApiException.of(
+                            HttpStatus.valueOf(clientResponse.statusCode().value()),
+                            errorBody.isBlank() ? "클라이언트 요청 오류" : errorBody
+                        ));
+                    })
+            )
+            .onStatus(
+                HttpStatusCode::is5xxServerError,
+                clientResponse -> clientResponse.bodyToMono(String.class)
+                    .flatMap(errorBody -> {
+                        log.warn("[AiClient] {} 5xx 에러: status={}, body={}", 
+                            path, clientResponse.statusCode(), errorBody);
+                        return Mono.error(new WebClientResponseException(
+                            clientResponse.statusCode().value(),
+                            "AI 서버 에러",
+                            clientResponse.headers().asHttpHeaders(),
+                            errorBody.getBytes(),
+                            null
+                        ));
+                    })
+            )
+            .bodyToMono(responseType)
+            // 재시도 정책: 최대 3번 재시도, 지수 백오프
+            .retryWhen(Retry.backoff(3, Duration.ofSeconds(1))
+                .filter(throwable -> {
+                    // 5xx 에러 또는 타임아웃 시 재시도
+                    if (throwable instanceof WebClientResponseException wcre) {
+                        int statusCode = wcre.getStatusCode().value();
+                        boolean shouldRetry = statusCode >= 500 && statusCode < 600;
+                        if (shouldRetry) {
+                            log.warn("[AiClient] {} 재시도 예정 - status={}", path, statusCode);
+                        }
+                        return shouldRetry;
+                    }
+                    // 타임아웃, 커넥션 에러 시 재시도
+                    boolean isNetworkError = throwable instanceof java.net.ConnectException
+                        || throwable instanceof java.util.concurrent.TimeoutException
+                        || throwable.getCause() instanceof java.net.SocketTimeoutException;
+                    
+                    if (isNetworkError) {
+                        log.warn("[AiClient] {} 네트워크 에러 - 재시도 예정: {}", path, throwable.getMessage());
+                    }
+                    return isNetworkError;
+                })
+                .doBeforeRetry(retrySignal -> 
+                    log.info("[AiClient] {} 재시도 {}/3", path, retrySignal.totalRetries() + 1)
+                )
+            )
+            // 폴백 정책: 재시도 실패 시 처리
+            .onErrorResume(WebClientResponseException.class, e -> {
+                log.error("[AiClient] {} 최종 실패 (WebClient 에러): status={}, body={}", 
+                    path, e.getStatusCode(), e.getResponseBodyAsString());
+                
+                // 폴백: 특정 API는 기본값 반환 가능
+                if (path.contains("/interview/start") && responseType == AiInterviewResponse.class) {
+                    log.warn("[AiClient] {} 폴백: 기본 응답 반환", path);
+                    return Mono.just(createDefaultInterviewResponse())
+                        .cast(responseType);
+                }
+                
+                return Mono.error(ApiException.of(
+                    HttpStatus.valueOf(e.getStatusCode().value()),
+                    e.getResponseBodyAsString()
+                ));
+            })
+            .onErrorResume(ApiException.class, Mono::error)  // ApiException은 그대로 전파
+            .onErrorResume(throwable -> {
+                log.error("[AiClient] {} 최종 실패 (기타 에러): {}", path, throwable.getMessage(), throwable);
+                
+                // 타임아웃 에러
+                if (throwable instanceof java.util.concurrent.TimeoutException
+                    || throwable.getCause() instanceof java.net.SocketTimeoutException) {
+                    return Mono.error(ApiException.of(
+                        HttpStatus.GATEWAY_TIMEOUT,
+                        String.format("AI API 타임아웃: %s", path)
+                    ));
+                }
+                
+                // 연결 에러
+                if (throwable instanceof java.net.ConnectException
+                    || throwable.getCause() instanceof java.net.UnknownHostException) {
+                    return Mono.error(ApiException.of(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        String.format("AI 서비스 연결 불가: %s", path)
+                    ));
+                }
+                
+                // 기타 에러
+                return Mono.error(ApiException.of(
+                    HttpStatus.INTERNAL_SERVER_ERROR,
+                    "내부 오류가 발생했습니다."
+                ));
+            })
+            .doOnSuccess(response -> 
+                log.info("[AiClient] {} 요청 성공", path)
+            );
     }
 
-    private String safeMessage(HttpStatusCodeException e) {
-        try {
-            String body = e.getResponseBodyAsString();
-            return body != null && !body.isBlank() ? body : e.getMessage();
-        } catch (Exception ex) {
-            return e.getMessage();
-        }
-    }
 
-    private ApiException mapToApiException(String path, Exception e) {
-        if (e instanceof ResourceAccessException rae) {
-            Throwable cause = rae.getCause();
-            if (cause instanceof SocketTimeoutException) {
-                return ApiException.of(HttpStatus.GATEWAY_TIMEOUT, String.format("AI API 타임아웃: %s", path));
-            }
-            if (cause instanceof UnknownHostException || cause instanceof ConnectException) {
-                return ApiException.of(HttpStatus.SERVICE_UNAVAILABLE, String.format("AI 서비스 연결 불가: %s", path));
-            }
-            return ApiException.of(HttpStatus.SERVICE_UNAVAILABLE, String.format("AI 서비스 접근 실패: %s", path));
-        }
-
-        if (e instanceof HttpMessageConversionException) {
-            return ApiException.of(HttpStatus.BAD_GATEWAY, String.format("AI 응답 파싱 실패: %s", path));
-        }
-
-        return ApiException.of(HttpStatus.INTERNAL_SERVER_ERROR, "내부 오류가 발생했습니다.");
+    private AiInterviewResponse createDefaultInterviewResponse() {
+        return new AiInterviewResponse(
+            "fallback",
+            null,
+            Collections.singletonList("면접 시스템이 일시적으로 사용 불가합니다. 잠시 후 다시 시도해주세요."),
+            Collections.singletonList(0)
+        );
     }
 }
