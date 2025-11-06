@@ -3,11 +3,11 @@ package com.ssafy.s13p21b204.resume.service.impl;
 import com.ssafy.s13p21b204.global.entity.Status;
 import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
-import com.ssafy.s13p21b204.interview.service.InterviewService;
 import com.ssafy.s13p21b204.jobPosting.entity.JobPosting;
 import com.ssafy.s13p21b204.jobPosting.repository.JobPostingRepository;
 import com.ssafy.s13p21b204.resume.dto.ResumeRequestDto;
 import com.ssafy.s13p21b204.resume.dto.ResumeResponseDto;
+import com.ssafy.s13p21b204.resume.dto.ResumeWithInterviewIdProjection;
 import com.ssafy.s13p21b204.resume.entity.Resume;
 import com.ssafy.s13p21b204.resume.event.ResumeCreatedEvent;
 import com.ssafy.s13p21b204.resume.repository.ResumeRepository;
@@ -71,10 +71,38 @@ public class ResumeServiceImpl implements ResumeService {
     @Transactional(readOnly = true)
     public List<ResumeResponseDto> getResumes(Long userId) {
         log.info("[ResumeService] 유저 전체 자소서 목록 호출 시도");
-        List<Resume> resumes = resumeRepository.findByUserId(userId);
-        log.info("[ResumeService] 유저 전체 자소서 목록 호출 총: {}개", resumes.size());
-        return resumes.stream()
-            .map(ResumeResponseDto::from)
+        
+        // DTO Projection을 사용하여 타입 안전하게 조회
+        List<ResumeWithInterviewIdProjection> results = 
+            resumeRepository.findByUserIdWithInterviewId(userId);
+        
+        log.info("[ResumeService] 유저 전체 자소서 목록 호출 총: {}개", results.size());
+        
+        return results.stream()
+            .map(projection -> {
+                Resume resume = projection.getResume();
+                Long interviewId = projection.getInterviewId();
+                
+                // 서비스 레이어에서 데이터 무결성 검증
+                if (resume.getJobPosting() == null) {
+                    log.error("[ResumeService] 자소서 데이터 무결성 오류 - resumeId={}, jobPosting이 null", 
+                        resume.getResumeId());
+                    throw ApiException.of(
+                        org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR,
+                        "자소서 데이터가 올바르지 않습니다."
+                    );
+                }
+                if (resume.getJobPosting().getCompany() == null) {
+                    log.error("[ResumeService] 자소서 데이터 무결성 오류 - resumeId={}, company가 null", 
+                        resume.getResumeId());
+                    throw ApiException.of(
+                        org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR,
+                        "채용공고 데이터가 올바르지 않습니다."
+                    );
+                }
+                
+                return ResumeResponseDto.from(resume, interviewId);
+            })
             .toList();
     }
 }
