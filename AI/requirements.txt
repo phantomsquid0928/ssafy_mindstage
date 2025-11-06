@@ -12,11 +12,6 @@ httpx==0.28.1
 langchain
 langchain-community
 openai
-llama-cpp-python
-compressed-tensors
-accelerate
-bitsandbytes>=0.39.0
-optimum
 
 # AI/ML - NLP & Audio
 torch
