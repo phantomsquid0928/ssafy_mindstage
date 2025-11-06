@@ -1,5 +1,6 @@
 package com.ssafy.s13p21b204.resume.repository;
 
+import com.ssafy.s13p21b204.resume.dto.ResumeWithInterviewIdProjection;
 import com.ssafy.s13p21b204.resume.entity.Resume;
 import java.util.List;
 import java.util.Optional;
@@ -23,5 +24,20 @@ public interface ResumeRepository extends JpaRepository<Resume, Long> {
    */
   @Query("select r from Resume r join fetch r.jobPosting jp join fetch jp.company where r.resumeId = :resumeId")
   Optional<Resume> findByIdWithJobPostingAndCompany(@Param("resumeId") Long resumeId);
+
+  /**
+   * 본인의 자소서 목록을 Interview ID와 함께 조회 (fetch join 사용)
+   * DTO Projection을 사용하여 타입 안전성 보장
+   * Interview가 없는 경우 null 반환
+   */
+  @Query("""
+      SELECT r as resume, i.interviewId as interviewId
+      FROM Resume r 
+      LEFT JOIN FETCH r.jobPosting jp 
+      LEFT JOIN FETCH jp.company 
+      LEFT JOIN Interview i ON i.resume.resumeId = r.resumeId
+      WHERE r.userId = :userId
+      """)
+  List<ResumeWithInterviewIdProjection> findByUserIdWithInterviewId(@Param("userId") Long userId);
 
 }

@@ -36,11 +36,12 @@ public class WebClientConfig {
             .build();
 
         // HTTP 클라이언트 설정 (타임아웃, 커넥션 풀)
+        // FastAPI 응답 대기 시간 연장: 연결 타임아웃 10초, 응답 타임아웃 120초
         HttpClient httpClient = HttpClient.create(connectionProvider)
-            .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 5000)  // 연결 타임아웃: 5초
-            .responseTimeout(Duration.ofSeconds(60))              // 응답 타임아웃: 60초
+            .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 10000)  // 연결 타임아웃: 10초 (5초 -> 10초로 증가)
+            .responseTimeout(Duration.ofSeconds(120))              // 응답 타임아웃: 120초 (60초 -> 120초로 증가)
             .doOnConnected(conn -> conn
-                .addHandlerLast(new ReadTimeoutHandler(60, TimeUnit.SECONDS))   // 읽기 타임아웃: 60초
+                .addHandlerLast(new ReadTimeoutHandler(120, TimeUnit.SECONDS))   // 읽기 타임아웃: 120초 (60초 -> 120초로 증가)
                 .addHandlerLast(new WriteTimeoutHandler(10, TimeUnit.SECONDS))  // 쓰기 타임아웃: 10초
             );
 
@@ -53,7 +54,6 @@ public class WebClientConfig {
     }
 
     // 요청 로깅 필터
-     
     private ExchangeFilterFunction logRequest() {
         return ExchangeFilterFunction.ofRequestProcessor(clientRequest -> {
             log.info("[WebClient] 요청: {} {}", clientRequest.method(), clientRequest.url());
@@ -62,7 +62,6 @@ public class WebClientConfig {
     }
 
     // 응답 로깅 필터
-     
     private ExchangeFilterFunction logResponse() {
         return ExchangeFilterFunction.ofResponseProcessor(clientResponse -> {
             log.info("[WebClient] 응답: {} {}", clientResponse.statusCode(), clientResponse.headers().asHttpHeaders());
