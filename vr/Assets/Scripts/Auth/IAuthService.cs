@@ -17,7 +17,7 @@ namespace App.Auth
         Task<(bool ok, bool available, string message)> CheckEmailAvailableAsync(string email);
         Task<(bool ok, string message)> LogoutAsync();
         Task<(bool ok, string accessToken, string message)> RefreshAsync();
-
+        Task<(bool ok, string message)> ChangePasswordAsync(string oldPassword, string newPassword);
 
         bool HasAccessToken();             // PlayerPrefs 등에 저장된 토큰 존재하는지 여부
         void ClearToken();

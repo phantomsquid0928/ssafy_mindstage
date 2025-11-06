@@ -118,7 +118,7 @@ namespace App.Presentation.Prepare
                 case WearLinkState.Linked:
                     linkBadgeText.text = "연결됨";
                     linkDetailText.text = "연결된 워치 정보를 확인하세요.";
-                    SetIdSerial(st.installationId, st.serial);
+                    //SetIdSerial(st.installationId, st.serial);
                     btnLink.gameObject.SetActive(false);
                     btnUnlink.gameObject.SetActive(true);
                     break;
@@ -141,12 +141,12 @@ namespace App.Presentation.Prepare
                 SetIdSerial(instId, serial);
 
                 // 백엔드 더미/실서버 등록
-                await _wear.RegisterAsync(new WearLinkRegisterRequest
+                /*await _wear.RegisterAsync(new WearLinkRegisterRequest
                 {
                     serial = serial,
                     installationId = instId
                 });
-
+                */
                 await RefreshWatchBoxUI();
             });
         }

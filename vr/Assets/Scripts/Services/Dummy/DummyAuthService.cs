@@ -77,6 +77,29 @@ namespace App.Auth
             );
         }
 
+        public Task<(bool ok, string message)> ChangePasswordAsync(string oldPw, string newPw)
+        {
+            // 마지막 로그인 이메일을 저장하지 않는 구조라면,
+            // 테스트용으로 pwHash만 비교/교체
+            var oldHash = PlayerPrefs.GetString("auth.pwHash", "");
+            bool ok = oldHash == HashPw(oldPw);
+            if (ok)
+            {
+                PlayerPrefs.SetString("auth.pwHash", HashPw(newPw));
+                PlayerPrefs.Save();
+                return Task.FromResult((true, "비밀번호 변경 완료(더미)"));
+            }
+            return Task.FromResult((false, "현재 비밀번호가 일치하지 않습니다(더미)"));
+        }
+        static string HashPw(string s)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var b = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(s ?? ""));
+            var sb = new System.Text.StringBuilder();
+            foreach (var x in b) sb.Append(x.ToString("x2"));
+            return sb.ToString();
+        }
+
         public bool HasAccessToken() => PlayerPrefs.HasKey(KEY_ACCESS);
         public void ClearToken()
         {
