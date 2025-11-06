@@ -174,7 +174,7 @@ public class InterviewServiceImpl implements InterviewService {
   @Override
   public void registerReply(Long userId, Long questionId,
       InterviewReplyRequestDto interviewReplyRequestDto) {
-    
+
   }
 
   @Override
