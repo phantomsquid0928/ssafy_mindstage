@@ -51,6 +51,10 @@ dependencies {
 	// MongoDB - 나중에 HeartBeat 기능 구현 시 사용
 	implementation 'org.springframework.boot:spring-boot-starter-data-mongodb'
 
+	// WebClient
+	implementation 'org.springframework.boot:spring-boot-starter-webflux'
+	implementation 'io.projectreactor.netty:reactor-netty'
+
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springframework.boot:spring-boot-starter-web'
 

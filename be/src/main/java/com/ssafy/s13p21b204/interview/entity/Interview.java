@@ -57,6 +57,7 @@ public class Interview {
         IN_PROGRESS, // 면접 진행 중
         COMPLETED, // 면접 종료 레포트 생성 중
         REPORTED, // 레포트 생성 완료
+        FAILED // 면접 질문 생성 실패
     }
 
     public void start() {
@@ -73,6 +74,10 @@ public class Interview {
 
     public void markReady() {
         this.progressStatus = ProgressStatus.NOT_STARTED;
+    }
+
+    public void markAsFailed() {
+        this.progressStatus = ProgressStatus.FAILED;
     }
 
 }

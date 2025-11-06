@@ -1,8 +1,10 @@
 package com.ssafy.s13p21b204.interview.service;
 
+import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewResponseDto;
 import com.ssafy.s13p21b204.resume.entity.Resume;
+import java.util.List;
 
 public interface InterviewService {
 
@@ -27,4 +29,11 @@ public interface InterviewService {
      * 인터뷰 생성 로직
      */
     void createInterview(Resume resume);
+
+    /**
+     * VR 면접 질문 Presigned URL 조회
+     * 면접 상태를 NOT_STARTED에서 IN_PROGRESS로 변경합니다.
+     */
+    List<InterviewQuestionResponseDto> getQuestionPresignedUrls(Long interviewId);
+
 }

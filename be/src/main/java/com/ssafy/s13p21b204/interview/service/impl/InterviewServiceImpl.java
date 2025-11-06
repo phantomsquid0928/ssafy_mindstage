@@ -2,15 +2,20 @@ package com.ssafy.s13p21b204.interview.service.impl;
 
 import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
+import com.ssafy.s13p21b204.global.util.S3Util;
+import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewResponseDto;
 import com.ssafy.s13p21b204.interview.entity.Interview;
 import com.ssafy.s13p21b204.interview.entity.Interview.ProgressStatus;
 import com.ssafy.s13p21b204.interview.repository.InterviewRepository;
 import com.ssafy.s13p21b204.interview.service.InterviewService;
-import com.ssafy.s13p21b204.interview.service.InterviewWorkflowService;
+import com.ssafy.s13p21b204.interviewQuestion.entity.InterviewQuestion;
+import com.ssafy.s13p21b204.interviewQuestion.repository.InterviewQuestionRepository;
 import com.ssafy.s13p21b204.resume.entity.Resume;
 import com.ssafy.s13p21b204.resume.repository.ResumeRepository;
+import java.util.List;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -24,7 +29,8 @@ public class InterviewServiceImpl implements InterviewService {
 
   private final InterviewRepository interviewRepository;
   private final ResumeRepository resumeRepository;
-  private final InterviewWorkflowService interviewWorkflowService;
+  private final InterviewQuestionRepository interviewQuestionRepository;
+  private final S3Util s3Util;
 
   @Override
   @Transactional
@@ -93,20 +99,38 @@ public class InterviewServiceImpl implements InterviewService {
   }
 
   @Override
+  @Transactional
   public void createInterview(Resume resume) {
-    log.info("[InterviewService] 인터뷰 생성 시도");
-    Interview savedInterview = null;
-    try {
-      savedInterview = Interview.builder()
-          .resume(resume)
-          .progressStatus(ProgressStatus.CREATING)
-          .relatedQuestion(false)
-          .build();
-      interviewRepository.save(savedInterview);
-      log.info("[InterviewService] 인터뷰 생성 완료");
-    } catch (Exception e) {
-        log.warn("[InterviewService] 인터뷰 생성 실패 - {}",e.getMessage());
-        throw ApiException.of(HttpStatus.BAD_REQUEST, e.getMessage());
+    log.info("[InterviewService] 인터뷰 생성 시도 - resumeId={}", resume.getResumeId());
+    
+    Interview savedInterview = Interview.builder()
+        .resume(resume)
+        .progressStatus(ProgressStatus.CREATING)
+        .relatedQuestion(false)
+        .build();
+    
+    interviewRepository.save(savedInterview);
+    log.info("[InterviewService] 인터뷰 생성 완료 - interviewId={}", savedInterview.getInterviewId());
+
+  }
+
+  @Override
+  @Transactional
+  public List<InterviewQuestionResponseDto> getQuestionPresignedUrls(Long interviewId) {
+    log.info("[InterviewService] 질문 Presigned URL 조회 시도");
+
+    // 면접 존재 확인
+    Interview interview = interviewRepository.findById(interviewId)
+        .orElseThrow(() -> {
+          log.warn("[InterviewService] 질문 조회 실패 - 면접 없음", interviewId);
+          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
+        });
+
+    // 상태 확인: NOT_STARTED 상태일 때만 동작
+    if (interview.getProgressStatus() != ProgressStatus.NOT_STARTED) {
+      log.warn("[InterviewService] 질문 조회 실패 - 시작 불가 상태: {} (interviewId: {})", 
+          interview.getProgressStatus(), interviewId);
+      throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.INTERVIEW_NOT_READY);
     }
       try {
           interviewWorkflowService.startInterviewCreationWorkflow(savedInterview, resume);
@@ -116,6 +140,33 @@ public class InterviewServiceImpl implements InterviewService {
               savedInterview.getInterviewId(), e);
       }
 
+    // InterviewQuestion 조회
+    List<InterviewQuestion> questions = interviewQuestionRepository.findByInterviewId(interviewId);
+
+    if (questions.isEmpty()) {
+      log.warn("[InterviewService] 질문 조회 실패 - 질문 없음 (interviewId: {})", interviewId);
+      throw ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_QUESTIONS_NOT_FOUND);
+    }
+
+    // Presigned URL 생성 및 DTO 변환
+    List<InterviewQuestionResponseDto> responseDtoList = questions.stream()
+        .map(question -> {
+          String presignedUrl = s3Util.generateDownloadPresignedUrl(question.getS3Key());
+          return new InterviewQuestionResponseDto(
+              question.getInterviewQuestionId(),
+              presignedUrl
+          );
+        })
+        .collect(Collectors.toList());
+
+    // 면접 상태를 IN_PROGRESS로 변경
+    interview.start();
+    interviewRepository.save(interview);
+
+    log.info("[InterviewService] 질문 Presigned URL 조회 완료 및 면접 상태 변경 - interviewId={}, 질문 수={}", 
+        interviewId, responseDtoList.size());
+
+    return responseDtoList;
   }
 }
 
