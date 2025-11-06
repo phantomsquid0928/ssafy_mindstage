@@ -167,8 +167,8 @@ public class ResumeEventHandler {
         log.info("[ResumeEventHandler] Step 3: FastAPI 호출 시작 - interviewId={}", interviewId);
 
         try {
-            // Resume 및 관련 데이터 조회
-            Resume resume = resumeRepository.findById(event.resumeId())
+            // Resume 및 관련 데이터 조회 (JobPosting, Company까지 함께 로딩)
+            Resume resume = resumeRepository.findByIdWithJobPostingAndCompany(event.resumeId())
                 .orElseThrow(() -> {
                     log.warn("[ResumeEventHandler] Step 3: Resume 조회 실패 - resumeId={}", event.resumeId());
                     return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.RESUME_NOT_FOUND);
@@ -185,7 +185,8 @@ public class ResumeEventHandler {
             List<String> presignedUrls = new ArrayList<>();
             
             for (int i = 1; i <= expectedQuestionCount; i++) {
-                String fileName = String.format("interview_%d_question_%d.mp3", interviewId, i);
+                // FastAPI에서 요구하는 오디오 포맷(.wav)에 맞춰 파일 확장자 지정
+                String fileName = String.format("interview_%d_question_%d.wav", interviewId, i);
                 S3Util.S3UploadInfo uploadInfo = s3Util.generateUploadPresignedUrl(
                     "interviews/questions", 
                     fileName
@@ -402,10 +403,10 @@ public class ResumeEventHandler {
         List<Answer> answers,
         List<String> presignedUrls
     ) {
-        // JD (직무 설명) - JobPosting의 part 사용 (향후 상세 설명 필드 추가 가능)
-        String jd = String.format("%s %s 직무", 
-            jobPosting.getCompany().getName(), 
-            jobPosting.getPart());
+        // JD (직무 설명) - FastAPI 요구사항: JD 파일의 프리사인드 다운로드 URL 전달
+        String jdPresignedUrl = s3Util.generateDownloadPresignedUrl(
+            jobPosting.getS3PreferenceFileKey()
+        );
 
         // Resume Q&A
         List<AiResumeQAItem> resumeQA = answers.stream()
@@ -416,12 +417,11 @@ public class ResumeEventHandler {
             .collect(Collectors.toList());
 
         return new AiInterviewInput(
-            jd,
+            jdPresignedUrl,
             resumeQA,
             null,  // qnaHistory
             null,  // latestWavFileUrl
-            null,  // savedTtsFileUrl
-            presignedUrls  // ttsUploadPresignedUrls
+            presignedUrls  // savedTtsFileUrl (업로드용 Presigned URL 리스트 전달)
         );
     }
 }
