@@ -10,7 +10,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
@@ -29,6 +32,7 @@ import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignReques
 public class S3Util {
 
   private final S3Presigner s3Presigner;
+  private final S3Client s3Client;
   private final RedisDao redisDao;
 
   @Value("${cloud.aws.s3.bucket}")
@@ -165,6 +169,29 @@ public class S3Util {
   public void validateAndConsumeS3Ticket(String s3Key) {
     validateS3Ticket(s3Key);
     consumeTicket(s3Key);
+  }
+
+  /**
+   * S3 파일 존재 여부 확인 (HeadObject 사용)
+   * 
+   * @param s3Key 확인할 S3 Key
+   * @return 파일이 존재하면 true, 없으면 false
+   */
+  public boolean doesObjectExist(String s3Key) {
+    try {
+      s3Client.headObject(HeadObjectRequest.builder()
+          .bucket(bucketName)
+          .key(s3Key)
+          .build());
+      log.debug("[S3Util] S3 파일 존재 확인 - s3Key: {}", s3Key);
+      return true;
+    } catch (NoSuchKeyException e) {
+      log.warn("[S3Util] S3 파일 없음 - s3Key: {}", s3Key);
+      return false;
+    } catch (Exception e) {
+      log.error("[S3Util] S3 파일 존재 확인 실패 - s3Key: {}", s3Key, e);
+      return false; // 에러 발생 시 안전하게 false 반환
+    }
   }
 
   /**

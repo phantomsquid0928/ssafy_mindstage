@@ -33,7 +33,11 @@ public interface InterviewService {
     /**
      * VR 면접 질문 Presigned URL 조회
      * 면접 상태를 NOT_STARTED에서 IN_PROGRESS로 변경합니다.
+     * 
+     * @param interviewId 면접 ID
+     * @param userId 사용자 ID (권한 검증용)
+     * @return 질문 Presigned URL 리스트
      */
-    List<InterviewQuestionResponseDto> getQuestionPresignedUrls(Long interviewId);
+    List<InterviewQuestionResponseDto> getQuestionPresignedUrls(Long interviewId, Long userId);
 
 }

@@ -116,15 +116,22 @@ public class InterviewServiceImpl implements InterviewService {
 
   @Override
   @Transactional
-  public List<InterviewQuestionResponseDto> getQuestionPresignedUrls(Long interviewId) {
-    log.info("[InterviewService] 질문 Presigned URL 조회 시도");
+  public List<InterviewQuestionResponseDto> getQuestionPresignedUrls(Long interviewId, Long userId) {
+    log.info("[InterviewService] 질문 Presigned URL 조회 시도 - interviewId={}, userId={}", interviewId, userId);
 
     // 면접 존재 확인
     Interview interview = interviewRepository.findById(interviewId)
         .orElseThrow(() -> {
-          log.warn("[InterviewService] 질문 조회 실패 - 면접 없음", interviewId);
+          log.warn("[InterviewService] 질문 조회 실패 - 면접 없음 ");
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
         });
+
+    // 권한 확인: 본인의 면접인지 검증
+    Resume resume = interview.getResume();
+    if (resume == null || !resume.getUserId().equals(userId)) {
+      log.warn("[InterviewService] 질문 조회 실패 - 접근 권한 없음 ");
+      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    }
 
     // 상태 확인: NOT_STARTED 상태일 때만 동작
     if (interview.getProgressStatus() != ProgressStatus.NOT_STARTED) {
@@ -132,13 +139,6 @@ public class InterviewServiceImpl implements InterviewService {
           interview.getProgressStatus(), interviewId);
       throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.INTERVIEW_NOT_READY);
     }
-      try {
-          interviewWorkflowService.startInterviewCreationWorkflow(savedInterview, resume);
-          log.info("[InterviewService] 비동기 워크플로우 시작됨");
-      } catch (Exception e) {
-          log.error("[InterviewService] 비동기 워크플로우 시작 실패 - interviewId: {}",
-              savedInterview.getInterviewId(), e);
-      }
 
     // InterviewQuestion 조회
     List<InterviewQuestion> questions = interviewQuestionRepository.findByInterviewId(interviewId);
