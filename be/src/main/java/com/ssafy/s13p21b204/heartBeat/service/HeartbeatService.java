@@ -10,7 +10,7 @@ public interface HeartbeatService {
   /**
    * 면접 종료 후 전체 심박수 데이터 배치 저장 (15-20분치)
    */
-  void saveHeartbeatBatch(HeartbeatBatchRequestDto request, Long userId);
+  void saveHeartbeatBatch(HeartbeatBatchRequestDto request);
 
   /**
    * 특정 면접의 모든 심박수 데이터 조회
