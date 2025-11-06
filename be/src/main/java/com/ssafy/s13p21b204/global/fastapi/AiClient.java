@@ -10,6 +10,7 @@ import com.ssafy.s13p21b204.global.fastapi.dto.AiOCRInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiTextResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -27,6 +28,7 @@ import java.time.Duration;
 public class AiClient {
 
     private final WebClient fastApiWebClient;
+    private final ObjectMapper objectMapper;
 
     /**
      * OCR API 호출 (우대사항 파일 텍스트 추출)
@@ -44,6 +46,13 @@ public class AiClient {
      * 면접 시작 API 호출
      */
     public AiInterviewResponse startInterview(AiInterviewInput input) {
+        // 요청 바디 로깅 (JSON)
+        try {
+            String requestJson = objectMapper.writeValueAsString(input);
+            log.info("[AiClient] /api/v1/interview/start 요청 바디: {}", requestJson);
+        } catch (Exception e) {
+            log.warn("[AiClient] /api/v1/interview/start 요청 바디 직렬화 실패: {}", e.getMessage());
+        }
         return postJson("/api/v1/interview/start", input, AiInterviewResponse.class)
             .block();  // 동기 처리
     }

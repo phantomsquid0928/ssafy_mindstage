@@ -7,7 +7,8 @@ import java.util.Map;
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AiInterviewInput(
-    String jd,
+    @JsonProperty("jd_presigned_url")
+    String jdPresignedUrl,
     List<AiResumeQAItem> resume,
 
     @JsonProperty("qna_history")
@@ -17,8 +18,5 @@ public record AiInterviewInput(
     String latestWavFileUrl,
 
     @JsonProperty("saved_tts_file_url")
-    List<String> savedTtsFileUrl,
-
-    @JsonProperty("tts_upload_presigned_urls")
-    List<String> ttsUploadPresignedUrls
+    List<String> savedTtsFileUrl
 ) {}
