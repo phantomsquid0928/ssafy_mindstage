@@ -57,14 +57,14 @@ class ResumeQAItem(BaseModel):
     content: Optional[str] = None
 
 class InterviewInput(BaseModel):
-    jd: str
+    jd_presigned_url: Optional[str] = None  # Pre-signed URL for JD PDF/image (only used in s1)
     resume: List[ResumeQAItem]
     qna_history: List[Dict[str, str]] = []  # list of {question: str, answer: str}
     latest_wav_file_url: Optional[str] = None  # Pre-signed URL for downloading user's WAV
     saved_tts_file_url: List[str] = []  # Pre-signed URLs for uploading TTS results (one-per-question)
 
 class EndInterviewInput(BaseModel):
-    jd: str
+    jd_presigned_url: str  # Pre-signed URL for JD PDF/image
     resume: List[ResumeQAItem]
     qna_history: List[Dict[str, str]]
     preflight_urls: List[str]  # List of pre-signed URLs for downloading WAV files
@@ -142,6 +142,76 @@ def _normalize_resume_list(resume_list: List[ResumeQAItem]) -> List[Dict[str, st
         normalized.append({"question": q_label, "answer": ""})
 
     return normalized
+
+async def _extract_jd_text_from_presigned_url(presigned_url: str) -> str:
+    """
+    Download JD from pre-signed URL and extract text using Tesseract OCR.
+    Supports PDF and image formats.
+    Returns extracted text.
+    """
+    local_path = None
+    try:
+        # Download file from pre-signed URL
+        t0 = time.perf_counter()
+        response = requests.get(presigned_url, timeout=(5, 30))
+        response.raise_for_status()
+        logger.info(f"JD OCR: downloaded file in {time.perf_counter() - t0:.3f}s ({len(response.content)} bytes)")
+        
+        # Detect file type from content or URL
+        content_type = response.headers.get('Content-Type', '').lower()
+        is_pdf = 'pdf' in content_type or presigned_url.lower().endswith('.pdf')
+        
+        if is_pdf:
+            # Handle PDF: convert to images and OCR each page
+            try:
+                from pdf2image import convert_from_bytes
+                local_path = f"/tmp/jd_{uuid.uuid4()}.pdf"
+                with open(local_path, 'wb') as f:
+                    f.write(response.content)
+                
+                start_ocr = time.perf_counter()
+                # Convert PDF to images
+                images = convert_from_bytes(response.content, dpi=200)
+                logger.info(f"JD OCR: converted PDF to {len(images)} page(s)")
+                
+                # OCR each page
+                text_parts = []
+                for idx, img in enumerate(images):
+                    page_text = pytesseract.image_to_string(img, lang='kor+eng')
+                    text_parts.append(f"[Page {idx+1}]\n{page_text}")
+                    logger.info(f"JD OCR: processed page {idx+1}/{len(images)}")
+                
+                full_text = "\n\n".join(text_parts)
+                logger.info(f"JD OCR: tesseract processed PDF in {time.perf_counter() - start_ocr:.3f}s")
+                return full_text
+            except ImportError:
+                logger.warning("pdf2image not installed, falling back to image-only OCR")
+                raise HTTPException(
+                    status_code=500,
+                    detail="PDF processing requires pdf2image library. Install with: pip install pdf2image"
+                )
+        else:
+            # Handle image file
+            local_path = f"/tmp/jd_{uuid.uuid4()}.png"
+            with open(local_path, 'wb') as f:
+                f.write(response.content)
+            
+            start_ocr = time.perf_counter()
+            image = Image.open(local_path)
+            text = pytesseract.image_to_string(image, lang='kor+eng')
+            logger.info(f"JD OCR: tesseract processed image in {time.perf_counter() - start_ocr:.3f}s")
+            return text
+            
+    except Exception as e:
+        logger.exception(f"JD OCR extraction failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to extract JD text: {str(e)}")
+    finally:
+        # Cleanup downloaded file
+        if local_path and os.path.exists(local_path):
+            try:
+                os.remove(local_path)
+            except Exception as e:
+                logger.warning(f"Failed to cleanup JD file {local_path}: {e}")
 
 async def text_to_speech(text: str, lang: str = 'en') -> str:
     """
@@ -276,50 +346,13 @@ class OCRRequest(BaseModel):
     s3_key: str
     ocr_type: str = "tesseract"  # "tesseract" or "custom"
 
-@app.post("/api/v1/ocr", response_model=TextResponse)
-async def perform_ocr(input_data: OCRInput):
-    """
-    Process OCR on image from pre-signed URL and return extracted text
-    """
-    try:
-        # Download image from pre-signed URL
-        local_path = None
-        try:
-            # Download using requests
-            t0 = time.perf_counter()
-            response = requests.get(input_data.pre_signed_url, timeout=(5, 15))
-            response.raise_for_status()
-            logger.info(f"OCR: downloaded image in {time.perf_counter() - t0:.3f}s ({len(response.content)} bytes)")
-            
-            # Save temporarily
-            local_path = f"/tmp/ocr_{uuid.uuid4()}.png"
-            with open(local_path, 'wb') as f:
-                f.write(response.content)
-            
-            # Process with Tesseract
-            start_ocr = time.perf_counter()
-            image = Image.open(local_path)
-            text = pytesseract.image_to_string(image)
-            logger.info(f"OCR: tesseract processed in {time.perf_counter() - start_ocr:.3f}s")
-            
-        finally:
-            # Cleanup downloaded file
-            if local_path and os.path.exists(local_path):
-                os.remove(local_path)
-        
-        return TextResponse(
-            status="success",
-            text=text
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
 @app.post("/api/v1/interview/start", response_model=InterviewResponse)
 async def s1(input_data: InterviewInput):
     """
-    Generate interview questions based on JD and resume
-    Process speech-to-text if wav file provided
-    Upload TTS result to provided pre-signed URL
+    Generate initial interview questions based on JD and resume.
+    JD is provided as a pre-signed URL and will be OCR'd.
+    Process speech-to-text if wav file provided.
+    Upload TTS result to provided pre-signed URL.
     """
     try:
         converted_text = ""
@@ -328,6 +361,15 @@ async def s1(input_data: InterviewInput):
         if TTS_DEBUG_KEEP_LATEST:
             logger.info(f"TTS debug mode enabled: TTS_DEBUG_KEEP_LATEST={TTS_DEBUG_KEEP_LATEST}, TTS_DEBUG_DIR={TTS_DEBUG_DIR}")
             _clear_tts_debug_dir()
+        
+        # Extract JD text from pre-signed URL (OCR)
+        jd_text = ""
+        if input_data.jd_presigned_url:
+            logger.info("S1: Extracting JD text from pre-signed URL")
+            jd_text = await _extract_jd_text_from_presigned_url(input_data.jd_presigned_url)
+            logger.info(f"S1: Extracted JD text ({len(jd_text)} chars)")
+        else:
+            logger.warning("S1: No JD pre-signed URL provided, proceeding without JD context")
         
         # Handle STT if wav file provided (non-initial stage)
         if input_data.latest_wav_file_url:
@@ -365,7 +407,7 @@ async def s1(input_data: InterviewInput):
         normalized_resume = _normalize_resume_list(input_data.resume)
 
         context = {
-            "jd": input_data.jd,
+            "jd": jd_text,
             "resume": normalized_resume,
             "qna": input_data.qna_history
         }
@@ -447,17 +489,133 @@ async def s1(input_data: InterviewInput):
 @app.post("/api/v1/interview/answer", response_model=InterviewResponse)
 async def s2(input_data: InterviewInput):
     """
-    Alias for /interview/start - handles both STT and next question generation
+    Generate next interview question based on resume and QnA history only.
+    Does NOT use JD to avoid overhead (JD was already processed in s1).
+    Process speech-to-text if wav file provided.
+    Upload TTS result to provided pre-signed URL.
     """
-    return await s1(input_data)
+    try:
+        converted_text = ""
+
+        # Prepare TTS debug folder: keep only the latest request's files
+        if TTS_DEBUG_KEEP_LATEST:
+            logger.info(f"TTS debug mode enabled: TTS_DEBUG_KEEP_LATEST={TTS_DEBUG_KEEP_LATEST}, TTS_DEBUG_DIR={TTS_DEBUG_DIR}")
+            _clear_tts_debug_dir()
+        
+        # Handle STT if wav file provided
+        if input_data.latest_wav_file_url:
+            if STT_TEST_MODE:
+                start_stub = time.perf_counter()
+                converted_text = _stt_stub(input_data.latest_wav_file_url)
+                logger.info(f"STT stub executed in {time.perf_counter() - start_stub:.3f}s")
+            else:
+                local_wav = None
+                try:
+                    t0 = time.perf_counter()
+                    response = requests.get(input_data.latest_wav_file_url, timeout=(5, 15))
+                    response.raise_for_status()
+                    logger.info(f"STT: downloaded WAV in {time.perf_counter() - t0:.3f}s ({len(response.content)} bytes)")
+                    
+                    local_wav = f"/tmp/input_{uuid.uuid4()}.wav"
+                    with open(local_wav, 'wb') as f:
+                        f.write(response.content)
+                    
+                    if not whisper_model:
+                        raise HTTPException(status_code=500, detail="STT model not available")
+                    start_whisper = time.perf_counter()
+                    result = whisper_model.transcribe(local_wav)
+                    logger.info(f"STT: whisper transcribed in {time.perf_counter() - start_whisper:.3f}s")
+                    converted_text = result.get("text", "")
+                finally:
+                    if local_wav and os.path.exists(local_wav):
+                        os.remove(local_wav)
+        
+        # Format context WITHOUT JD (to avoid overhead)
+        normalized_resume = _normalize_resume_list(input_data.resume)
+
+        context = {
+            "jd": "",  # Empty JD for s2 to reduce latency
+            "resume": normalized_resume,
+            "qna": input_data.qna_history
+        }
+        
+        # Determine number of questions based on provided URLs
+        provided_urls = input_data.saved_tts_file_url or []
+        n_questions = len(provided_urls) if provided_urls else 1
+        
+        # Generate next question(s)
+        start_llm = time.perf_counter()
+        questions = generate_questions_from_context(context, n_questions=n_questions)
+        logger.info(f"LLM: generated {len(questions)} question(s) in {time.perf_counter() - start_llm:.3f}s")
+        for q in questions:
+            logger.info(f"Generated question: {q}")
+        if not questions:
+            raise HTTPException(status_code=500, detail="Failed to generate questions")
+        
+        # Generate and upload TTS files
+        for idx, question in enumerate(questions):
+            if idx >= len(provided_urls):
+                print(f"No upload URL provided for question {idx+1}; skipping TTS upload")
+                continue
+
+            upload_url = provided_urls[idx]
+            logger.info(f"Uploading TTS for Q{idx+1} to: {upload_url}")
+            tts_file = None
+            try:
+                tts_file = await text_to_speech(question, lang='ko')
+                logger.info(f"TTS: generated file at {tts_file}, exists={os.path.exists(tts_file) if tts_file else False}")
+                
+                if TTS_DEBUG_KEEP_LATEST and tts_file and os.path.exists(tts_file):
+                    try:
+                        dest = TTS_DEBUG_DIR / f"q{idx+1}.wav"
+                        logger.info(f"TTS debug: attempting to copy {tts_file} -> {dest}")
+                        shutil.copy(tts_file, dest)
+                        logger.info(f"TTS debug: saved latest TTS to {dest}, size={dest.stat().st_size} bytes")
+                    except Exception as e:
+                        logger.error(f"TTS debug: failed to save copy: {e}", exc_info=True)
+                with open(tts_file, 'rb') as f:
+                    headers = {"Content-Type": "audio/wav"}
+                    up0 = time.perf_counter()
+                    resp = requests.put(upload_url, data=f, headers=headers, timeout=(5, 30))
+                    resp.raise_for_status()
+                logger.info(f"Uploaded TTS for question {idx+1} in {time.perf_counter() - up0:.3f}s")
+            except Exception as e:
+                logger.exception(f"Failed to upload TTS for question {idx+1}: {e}")
+            finally:
+                if not TTS_DEBUG_KEEP_LATEST and tts_file and os.path.exists(tts_file):
+                    os.remove(tts_file)
+        
+        # Store generated questions
+        generated_questions = questions
+        # Generate talker types (0: strict, 1: friendly)
+        talker_types = []
+        for _ in generated_questions:
+            import random
+            talker_types.append(random.randint(0, 1))
+            
+        return InterviewResponse(
+            status="success",
+            converted_text_with_stt=converted_text if input_data.latest_wav_file_url else None,
+            converted_text=converted_text if input_data.latest_wav_file_url else None,
+            text_from_tts=generated_questions,
+            talker=talker_types
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/interview/end", response_model=EndInterviewResponse)
 async def s3(input_data: EndInterviewInput):
     """
-    Generate final interview report including audio analysis
-    Returns comprehensive interview assessment
+    Generate final interview report including audio analysis.
+    JD is provided as a pre-signed URL and will be OCR'd.
+    Returns comprehensive interview assessment.
     """
     try:
+        # Extract JD text from pre-signed URL (OCR)
+        logger.info("S3: Extracting JD text from pre-signed URL")
+        jd_text = await _extract_jd_text_from_presigned_url(input_data.jd_presigned_url)
+        logger.info(f"S3: Extracted JD text ({len(jd_text)} chars)")
+        
         # Download all WAV files for analysis
         local_wav_files = []
         try:
@@ -474,7 +632,7 @@ async def s3(input_data: EndInterviewInput):
             
             # Format context for report generation
             context = {
-                "jd": input_data.jd,
+                "jd": jd_text,
                 "resume": _normalize_resume_list(input_data.resume),
                 "qna": input_data.qna_history,
             }
