@@ -34,7 +34,7 @@ public class HeartbeatServiceimpl implements HeartbeatService {
     log.info("[HeartbeatService] 심박수 데이터 배치 저장 시도");
     
     // 면접 세션 검증
-    Interview interview = interviewRepository.findById(request.interviewId())
+    Interview interview = interviewRepository.findByIdWithResume(request.interviewId())
         .orElseThrow(() -> {
           log.warn("[HeartbeatService] 심박수 데이터 배치 저장 실패 - 존재하지 않는 면접");
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
