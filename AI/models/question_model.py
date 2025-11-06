@@ -18,8 +18,15 @@ import re
 from threading import Lock
 import time
 import logging
+import requests
 
 logger = logging.getLogger(__name__)
+
+# Normalize credentials and base URL for GMS API gateway
+if os.getenv("GMS_KEY") and not os.getenv("OPENAI_API_KEY"):
+    os.environ["OPENAI_API_KEY"] = os.environ["GMS_KEY"]
+if not os.getenv("OPENAI_API_BASE"):
+    os.environ["OPENAI_API_BASE"] = "https://gms.ssafy.io/gmsapi/api.openai.com/v1"
 
 def _korean_ratio(text: str) -> float:
     """Approximate ratio of Korean Hangul characters in text."""
@@ -30,23 +37,45 @@ def _korean_ratio(text: str) -> float:
 
 # Try importing LangChain; keep module usable even if it's not installed.
 _HAS_LANGCHAIN = True
+_HAS_CHAT = True
 try:
     from langchain.prompts import PromptTemplate
     from langchain.chains import LLMChain
-    # LLM implementations have moved to langchain-community. Try that first,
-    # fall back to the older langchain.llms for backwards compatibility.
+    # Prefer chat models via LangChain for GMS compatibility
     try:
-        from langchain_community.llms import OpenAI
+        # Newer unified initializer
+        from langchain.chat_models import init_chat_model, ChatOpenAI  # type: ignore
     except Exception:
-        from langchain.llms import OpenAI
+        # Provider package fallback (for newer LangChain setups)
+        try:
+            from langchain_openai import ChatOpenAI  # type: ignore
+            init_chat_model = None  # type: ignore
+        except Exception:
+            # Legacy fallback (some versions exposed ChatOpenAI here)
+            try:
+                from langchain.chat_models import ChatOpenAI  # type: ignore
+                init_chat_model = None  # type: ignore
+            except Exception:
+                _HAS_CHAT = False
+    # Keep legacy LLM import available as a last resort (not preferred for GMS)
+    try:
+        from langchain_community.llms import OpenAI  # type: ignore
+    except Exception:
+        try:
+            from langchain.llms import OpenAI  # type: ignore
+        except Exception:
+            OpenAI = None  # type: ignore
 except Exception:
     _HAS_LANGCHAIN = False
+    _HAS_CHAT = False
 
 # --- Singleton caches ---
 _LLAMA_INSTANCE = None
 _LLAMA_LOCK = Lock()
 _OPENAI_LLM = None
 _OPENAI_LOCK = Lock()
+_OPENAI_CHAT = None
+_OPENAI_CHAT_LOCK = Lock()
 
 def _get_llama_instance():
     """Lazily initialize and cache a llama-cpp Llama instance."""
@@ -197,9 +226,84 @@ def _get_openai_llm():
         if not _HAS_LANGCHAIN:
             return None
         t0 = time.perf_counter()
-        _OPENAI_LLM = OpenAI(temperature=0.3)
-        logger.info(f"Initialized OpenAI LangChain LLM in {time.perf_counter() - t0:.3f}s")
+        # Use GMS API gateway for OpenAI calls (legacy LLM path - not preferred)
+        if OpenAI is None:
+            logger.warning("Legacy OpenAI LLM class unavailable; prefer chat model path")
+            return None
+        openai_api_base = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
+        _OPENAI_LLM = OpenAI(temperature=0.3, openai_api_base=openai_api_base)
+        logger.info(f"Initialized legacy OpenAI LLM with base URL {openai_api_base} in {time.perf_counter() - t0:.3f}s")
         return _OPENAI_LLM
+
+def _get_openai_chat():
+    """Lazily initialize and cache a LangChain Chat model configured for GMS.
+
+    Uses init_chat_model('gpt-4o-mini', model_provider='openai') when available,
+    otherwise falls back to ChatOpenAI with openai_api_base configured.
+    """
+    global _OPENAI_CHAT
+    if _OPENAI_CHAT is not None:
+        return _OPENAI_CHAT
+    if not _HAS_LANGCHAIN or not _HAS_CHAT:
+        return None
+    with _OPENAI_CHAT_LOCK:
+        if _OPENAI_CHAT is not None:
+            return _OPENAI_CHAT
+        model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        base_url = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
+        t0 = time.perf_counter()
+        try:
+            # Prefer ChatOpenAI path unless explicitly opting into init_chat_model
+            use_init = os.getenv("USE_INIT_CHAT_MODEL", "false").lower() == "true"
+            if use_init and 'init_chat_model' in globals() and callable(init_chat_model):  # type: ignore
+                try:
+                    _OPENAI_CHAT = init_chat_model(model_name, model_provider="openai")  # type: ignore
+                    logger.info(f"Initialized chat model via init_chat_model: {model_name}")
+                    return _OPENAI_CHAT
+                except Exception as e:
+                    logger.warning(f"init_chat_model failed, falling back to ChatOpenAI: {e}")
+            # Fall back to ChatOpenAI; prefer provider signature (base_url, api_key)
+            api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
+            try:
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, base_url=base_url, api_key=api_key)  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}")
+            except Exception:
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, openai_api_base=base_url)  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}")
+        except Exception as e:
+            logger.warning(f"Failed to initialize chat model: {e}")
+            _OPENAI_CHAT = None
+        finally:
+            logger.info(f"Chat model init took {time.perf_counter() - t0:.3f}s")
+        return _OPENAI_CHAT
+
+def _chat_completion_via_gms(messages: List[Dict[str, str]], temperature: float = 0.3) -> str:
+    """Directly call GMS chat completions endpoint as a fallback when LangChain chat isn't available."""
+    api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
+    if not api_key:
+        raise RuntimeError("GMS/OpenAI API key not configured")
+    base_url = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
+    model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    url = f"{base_url}/chat/completions"
+    t0 = time.perf_counter()
+    resp = requests.post(
+        url,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": model_name,
+            "messages": messages,
+            "temperature": temperature,
+        },
+        timeout=(5, 45),
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+    logger.info(f"GMS chat completion took {time.perf_counter() - t0:.3f}s")
+    return content
 
 
 def _flatten_resume(resume: List[Dict[str, Any]]) -> str:
@@ -361,12 +465,25 @@ def determine_interviewer_type(question: str, jd: str, qna_history: List[Dict[st
             history_text = f"Last answer: {last_qa.get('answer', '')}"
 
     template = PromptTemplate(input_variables=["question", "jd", "history"], template=prompt)
-    llm = OpenAI(temperature=0.1)
-    chain = LLMChain(llm=llm, prompt=template)
+    llm = _get_openai_chat()
+    if llm is not None:
+        chain = LLMChain(llm=llm, prompt=template)
+        try:
+            result = chain.run(question=question, jd=jd, history=history_text)
+            return int(result.strip())
+        except Exception:
+            pass
+    # Fallback: direct GMS chat
     try:
-        result = chain.run(question=question, jd=jd, history=history_text)
-        return int(result.strip())
-    except:
+        system = "You are to output only a single digit (0 or 1) based on the instruction."
+        user = template.template.format(question=question, jd=jd, history=history_text)  # type: ignore
+        out = _chat_completion_via_gms([
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ], temperature=0.1)
+        return int(out.strip())
+    except Exception as e:
+        logger.warning(f"Interviewer type via GMS fallback failed: {e}")
         return 1  # Default to friendly on error
 
 def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 3) -> List[str]:
@@ -480,15 +597,27 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     if not use_local and _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
             template = PromptTemplate(input_variables=["input"], template="{input}")
-            llm = _get_openai_llm()
-            chain = LLMChain(llm=llm, prompt=template)
-            t_openai = time.perf_counter()
-            resp = chain.run(rendered)
-            logger.info(f"OpenAI generation took {time.perf_counter() - t_openai:.3f}s")
-            questions = _parse_numbered_list(resp)
-            # Ensure we have at most n_questions
-            questions = questions[:n_questions]
-            return questions
+            llm = _get_openai_chat()
+            if llm is not None:
+                chain = LLMChain(llm=llm, prompt=template)
+                t_openai = time.perf_counter()
+                resp = chain.run(rendered)
+                logger.info(f"OpenAI chat generation took {time.perf_counter() - t_openai:.3f}s")
+                questions = _parse_numbered_list(resp)
+                return questions[:n_questions]
+            # Direct GMS fallback
+            system_prompt = (
+                "당신은 경험 많은 기술 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
+                "규칙:\n- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
+                "- 한 줄에 한 개의 질문만 작성합니다.\n- 서론/결론/설명/면책 조항/날짜 언급은 금지합니다.\n- 각 질문은 물음표로 끝냅니다."
+            )
+            user_prompt = rendered
+            resp_text = _chat_completion_via_gms([
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ], temperature=0.7)
+            questions = _parse_numbered_list(resp_text)
+            return questions[:n_questions]
         except Exception as e:
             # fallback to deterministic generator on any failure
             logger.warning(f"LangChain/LLM generation failed: {e}")

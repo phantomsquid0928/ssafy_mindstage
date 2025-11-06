@@ -24,19 +24,68 @@ except Exception:
     FPDF = None
     _HAS_FPDF = False
 
-# Try importing LangChain (same pattern as question_model.py)
+# Try importing LangChain (prefer chat models for GMS)
 _HAS_LANGCHAIN = True
+_HAS_CHAT = True
 try:
     from langchain.prompts import PromptTemplate
     from langchain.chains import LLMChain
-    # LLM implementations moved to langchain-community. Prefer that import
-    # but fall back to langchain.llms for compatibility.
     try:
-        from langchain_community.llms import OpenAI
+        from langchain.chat_models import init_chat_model, ChatOpenAI
     except Exception:
-        from langchain.llms import OpenAI
+        try:
+            from langchain.chat_models import ChatOpenAI  # type: ignore
+            init_chat_model = None  # type: ignore
+        except Exception:
+            _HAS_CHAT = False
+    # Keep legacy LLM import for fallback if needed
+    try:
+        from langchain_community.llms import OpenAI  # type: ignore
+    except Exception:
+        try:
+            from langchain.llms import OpenAI  # type: ignore
+        except Exception:
+            OpenAI = None  # type: ignore
 except Exception:
     _HAS_LANGCHAIN = False
+    _HAS_CHAT = False
+
+_OPENAI_CHAT = None
+from threading import Lock as _Lock
+_OPENAI_CHAT_LOCK = _Lock()
+
+def _get_openai_chat():
+    global _OPENAI_CHAT
+    if _OPENAI_CHAT is not None:
+        return _OPENAI_CHAT
+    if not _HAS_LANGCHAIN or not _HAS_CHAT:
+        return None
+    with _OPENAI_CHAT_LOCK:
+        if _OPENAI_CHAT is not None:
+            return _OPENAI_CHAT
+        model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        base_url = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
+        try:
+            use_init = os.getenv("USE_INIT_CHAT_MODEL", "false").lower() == "true"
+            if use_init and 'init_chat_model' in globals() and callable(init_chat_model):  # type: ignore
+                try:
+                    _OPENAI_CHAT = init_chat_model(model_name, model_provider="openai")  # type: ignore
+                    logger.info(f"Initialized chat model via init_chat_model: {model_name}")
+                    return _OPENAI_CHAT
+                except Exception as e:
+                    logger.warning(f"init_chat_model failed, falling back to ChatOpenAI: {e}")
+            # Prefer provider signature when available
+            api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
+            try:
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, base_url=base_url, api_key=api_key)  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}")
+            except Exception:
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, openai_api_base=base_url)  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}")
+        except Exception as e:
+            logger.warning(f"Failed to initialize chat model: {e}")
+            _OPENAI_CHAT = None
+        return _OPENAI_CHAT
 
 def _mock_audio_analysis(wav_path: str) -> Dict[str, Any]:
     """
@@ -147,7 +196,9 @@ def generate_interview_report(
                     input_variables=["question", "answer", "audio_insights", "jd"],
                     template=analysis_prompt
                 )
-                llm = OpenAI(temperature=0.3)
+                llm = _get_openai_chat()
+                if llm is None:
+                    raise RuntimeError("Chat model unavailable")
                 chain = LLMChain(llm=llm, prompt=template)
                 t_openai = time.perf_counter()
                 analysis = chain.run({
@@ -219,7 +270,9 @@ def generate_interview_report(
                 input_variables=["jd", "detailed_results"],
                 template=overall_prompt
             )
-            llm = OpenAI(temperature=0.3)
+            llm = _get_openai_chat()
+            if llm is None:
+                raise RuntimeError("Chat model unavailable")
             chain = LLMChain(llm=llm, prompt=template)
             t_openai2 = time.perf_counter()
             overall_evaluation = chain.run({
