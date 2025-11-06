@@ -169,7 +169,6 @@ runs/
 *.ckpt
 *.h5
 
-*.txt
 *.csv
 *.wav
 *.zip
