@@ -31,3 +31,6 @@ accelerate
 llama-cpp-python
 bitsandbytes>=0.39.0
 optimum
+librosa
+soundfile
+selenium
