@@ -37,6 +37,9 @@ public class ErrorMessage {
   public static final String INTERVIEW_NOT_FOUND = "면접이 없습니다.";
   public static final String INTERVIEW_NOT_READY = "면접을 시작할 수 없는 상태입니다.";
   public static final String INTERVIEW_QUESTIONS_NOT_FOUND = "면접 질문이 없습니다.";
+  public static final String INTERVIEW_QUESTION_COUNT_MISMATCH = "질문 개수가 일치하지 않습니다.";
+  public static final String INTERVIEW_QUESTIONS_NOT_GENERATED = "질문이 생성되지 않았습니다.";
+  public static final String S3_FILE_VALIDATION_FAILED = "S3 파일 검증에 실패했습니다.";
 
   // 409 Conflict
   public static final String EMAIL_ALREADY_EXISTS = "존재하는 이메일입니다.";
@@ -49,5 +52,9 @@ public class ErrorMessage {
 
   // 500 Internal Server Error 
   public static final String INTERNAL_SERVER_ERROR = "알 수 없는 서버 오류가 발생했습니다.";
-
+  
+  // 502 Bad Gateway
+  public static final String AI_SERVICE_CALL_FAILED = "AI 서비스 호출에 실패했습니다.";
+  public static final String AI_SERVICE_TIMEOUT = "AI 서비스 응답 시간이 초과되었습니다.";
+  public static final String AI_SERVICE_CONNECTION_ERROR = "AI 서비스와의 연결에 실패했습니다.";
 }

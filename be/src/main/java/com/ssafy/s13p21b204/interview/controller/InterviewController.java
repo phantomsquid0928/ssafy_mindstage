@@ -161,6 +161,17 @@ public class InterviewController {
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "조회 성공"),
       @ApiResponse(
+          responseCode = "403",
+          description = """
+              • 접근 권한이 없습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"접근 권한이 없습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
           responseCode = "404",
           description = """
               • 면접이 없습니다.
@@ -186,10 +197,11 @@ public class InterviewController {
   })
   @GetMapping("/{interviewId}/questions/presigned-urls")
   public ResponseEntity<ApiResult<List<InterviewQuestionResponseDto>>> getQuestionPresignedUrls(
+      @AuthenticationPrincipal UserPrincipal userPrincipal,
       @PathVariable Long interviewId
   ) {
     return ResponseEntity.ok(
-        ApiResult.success(interviewService.getQuestionPresignedUrls(interviewId))
+        ApiResult.success(interviewService.getQuestionPresignedUrls(interviewId, userPrincipal.getUserId()))
     );
   }
 

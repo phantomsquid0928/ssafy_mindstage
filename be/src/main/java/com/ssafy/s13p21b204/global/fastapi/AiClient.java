@@ -1,6 +1,7 @@
 package com.ssafy.s13p21b204.global.fastapi;
 
 import com.ssafy.s13p21b204.global.exception.ApiException;
+import com.ssafy.s13p21b204.global.exception.ErrorMessage;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewResponse;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewInput;
@@ -19,7 +20,6 @@ import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 
 import java.time.Duration;
-import java.util.Collections;
 
 @Component
 @RequiredArgsConstructor
@@ -67,7 +67,7 @@ public class AiClient {
     /**
      * WebClient 기반 POST 요청 (비동기 - 동기 변환)
      * - 재시도 정책: 최대 3번, 500 에러 및 타임아웃 시
-     * - 폴백 정책: 재시도 실패 시 에러 처리 또는 기본값 반환
+     * - 폴백 정책: 제거됨 (명확한 실패 처리를 위해)
      */
     private <T> Mono<T> postJson(String path, Object body, Class<T> responseType) {
         return fastApiWebClient.post()
@@ -84,7 +84,7 @@ public class AiClient {
                             path, clientResponse.statusCode(), errorBody);
                         return Mono.error(ApiException.of(
                             HttpStatus.valueOf(clientResponse.statusCode().value()),
-                            errorBody.isBlank() ? "클라이언트 요청 오류" : errorBody
+                            errorBody.isBlank() ? ErrorMessage.BAD_REQUEST : errorBody
                         ));
                     })
             )
@@ -131,16 +131,18 @@ public class AiClient {
                 )
             )
             // 폴백 정책: 재시도 실패 시 처리
+            // 폴백 제거: 명확한 실패 처리를 위해 폴백 응답을 반환하지 않음
+            // 폴백이 있어도 결국 질문 개수 불일치로 실패 처리되므로 의미 없음
             .onErrorResume(WebClientResponseException.class, e -> {
                 log.error("[AiClient] {} 최종 실패 (WebClient 에러): status={}, body={}", 
                     path, e.getStatusCode(), e.getResponseBodyAsString());
                 
-                // 폴백: 특정 API는 기본값 반환 가능
-                if (path.contains("/interview/start") && responseType == AiInterviewResponse.class) {
-                    log.warn("[AiClient] {} 폴백: 기본 응답 반환", path);
-                    return Mono.just(createDefaultInterviewResponse())
-                        .cast(responseType);
-                }
+                // 폴백 제거 - 명확한 예외 발생
+                // 기존 폴백 코드 (주석 처리):
+                // if (path.contains("/interview/start") && responseType == AiInterviewResponse.class) {
+                //     log.warn("[AiClient] {} 폴백: 기본 응답 반환", path);
+                //     return Mono.just(createDefaultInterviewResponse()).cast(responseType);
+                // }
                 
                 return Mono.error(ApiException.of(
                     HttpStatus.valueOf(e.getStatusCode().value()),
@@ -156,7 +158,7 @@ public class AiClient {
                     || throwable.getCause() instanceof java.net.SocketTimeoutException) {
                     return Mono.error(ApiException.of(
                         HttpStatus.GATEWAY_TIMEOUT,
-                        String.format("AI API 타임아웃: %s", path)
+                        ErrorMessage.AI_SERVICE_TIMEOUT
                     ));
                 }
                 
@@ -165,14 +167,14 @@ public class AiClient {
                     || throwable.getCause() instanceof java.net.UnknownHostException) {
                     return Mono.error(ApiException.of(
                         HttpStatus.SERVICE_UNAVAILABLE,
-                        String.format("AI 서비스 연결 불가: %s", path)
+                        ErrorMessage.AI_SERVICE_CONNECTION_ERROR
                     ));
                 }
                 
                 // 기타 에러
                 return Mono.error(ApiException.of(
                     HttpStatus.INTERNAL_SERVER_ERROR,
-                    "내부 오류가 발생했습니다."
+                    ErrorMessage.INTERNAL_SERVER_ERROR
                 ));
             })
             .doOnSuccess(response -> 
@@ -180,13 +182,16 @@ public class AiClient {
             );
     }
 
-
-    private AiInterviewResponse createDefaultInterviewResponse() {
-        return new AiInterviewResponse(
-            "fallback",
-            null,
-            Collections.singletonList("면접 시스템이 일시적으로 사용 불가합니다. 잠시 후 다시 시도해주세요."),
-            Collections.singletonList(0)
-        );
-    }
+    /**
+     * 폴백 응답 생성 (주석 처리 - 폴백 정책 제거)
+     * 폴백이 있어도 결국 질문 개수 불일치로 실패 처리되므로 의미 없음
+     */
+    // private AiInterviewResponse createDefaultInterviewResponse() {
+    //     return new AiInterviewResponse(
+    //         "fallback",
+    //         null,
+    //         Collections.singletonList("면접 시스템이 일시적으로 사용 불가합니다. 잠시 후 다시 시도해주세요."),
+    //         Collections.singletonList(0)
+    //     );
+    // }
 }

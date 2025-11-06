@@ -203,14 +203,24 @@ public class ResumeEventHandler {
             // Step 3: FastAPI 호출 (Presigned URL 포함)
             AiInterviewResponse response = aiClient.startInterview(aiInput);
 
-            log.info("[ResumeEventHandler] FastAPI 응답 수신 - 질문 {}개", 
-                response.textFromTts() != null ? response.textFromTts().size() : 0);
+            int actualQuestionCount = response.textFromTts() != null 
+                ? response.textFromTts().size() 
+                : 0;
+            
+            log.info("[ResumeEventHandler] FastAPI 응답 수신 - 질문 {}개", actualQuestionCount);
+
+            // Step 3-1: 질문 개수 검증 (5개가 아니면 실패)
+            if (actualQuestionCount != expectedQuestionCount) {
+                log.error("[ResumeEventHandler] Step 3: 질문 개수 불일치 - interviewId={}, 기대: {}개, 실제: {}개", 
+                    interviewId, expectedQuestionCount, actualQuestionCount);
+                throw ApiException.of(HttpStatus.BAD_GATEWAY, 
+                    ErrorMessage.INTERVIEW_QUESTION_COUNT_MISMATCH);
+            }
 
             // Step 4: InterviewQuestion 생성 (미리 발급한 s3Key 사용)
             List<InterviewQuestion> questions = new ArrayList<>();
             
             if (response.textFromTts() != null && !response.textFromTts().isEmpty()) {
-                int actualQuestionCount = response.textFromTts().size();
                 
                 for (int i = 0; i < actualQuestionCount; i++) {
                     String questionText = response.textFromTts().get(i);
@@ -254,9 +264,13 @@ public class ResumeEventHandler {
                 interviewQuestionRepository.saveAll(questions);
                 log.info("[ResumeEventHandler] Step 3: InterviewQuestion 생성 완료 - 총 {}개", 
                     questions.size());
+                
+                // Step 5: S3 파일 검증 (저장 직후 검증)
+                validateS3Files(interviewId, questions);
             } else {
                 log.warn("[ResumeEventHandler] Step 3: FastAPI 응답에 질문이 없음 - interviewId={}", 
                     interviewId);
+                throw ApiException.of(HttpStatus.BAD_GATEWAY, ErrorMessage.INTERVIEW_QUESTIONS_NOT_GENERATED);
             }
 
         } catch (ApiException e) {
@@ -269,8 +283,60 @@ public class ResumeEventHandler {
             log.error("[ResumeEventHandler] Step 3: FastAPI 호출 실패 - interviewId={} (WebClient 3회 재시도 완료)", 
                 interviewId, e);
             // 예외를 상위로 전파하여 메인 핸들러에서 FAILED 처리
-            throw ApiException.of(HttpStatus.BAD_GATEWAY, "AI 서비스 호출 실패: " + e.getMessage());
+            throw ApiException.of(HttpStatus.BAD_GATEWAY, ErrorMessage.AI_SERVICE_CALL_FAILED);
         }
+    }
+
+    /**
+     * Step 5: S3 파일 검증 및 실패한 질문 처리
+     * 모든 질문(5개)의 S3 파일이 존재해야 성공, 하나라도 실패하면 전체 실패 처리
+     */
+    @Transactional
+    protected void validateS3Files(Long interviewId, List<InterviewQuestion> questions) {
+        log.info("[ResumeEventHandler] Step 5: S3 파일 검증 시작 - interviewId={}, 질문 수: {}", 
+            interviewId, questions.size());
+        
+        int expectedCount = 5; // 모든 질문이 있어야 함
+        List<InterviewQuestion> validQuestions = new ArrayList<>();
+        List<Long> failedQuestionIds = new ArrayList<>();
+        
+        for (InterviewQuestion question : questions) {
+            boolean exists = s3Util.doesObjectExist(question.getS3Key());
+            
+            if (exists) {
+                validQuestions.add(question);
+            } else {
+                failedQuestionIds.add(question.getInterviewQuestionId());
+                log.warn("[ResumeEventHandler] S3 파일 누락 - interviewId={}, questionId={}, s3Key={}", 
+                    interviewId, question.getInterviewQuestionId(), question.getS3Key());
+            }
+        }
+        
+        int totalCount = questions.size();
+        int validCount = validQuestions.size();
+        int failedCount = failedQuestionIds.size();
+        
+        log.info("[ResumeEventHandler] Step 5: S3 파일 검증 완료 - interviewId={}, 전체: {}개, 유효: {}개, 실패: {}개", 
+            interviewId, totalCount, validCount, failedCount);
+        
+        // 부분 실패도 전체 실패 처리: 하나라도 실패하면 전체 실패
+        if (failedCount > 0 || validCount < expectedCount) {
+            log.error("[ResumeEventHandler] Step 5: S3 파일 검증 실패 - interviewId={}, 유효: {}개, 실패: {}개 (필요: {}개)", 
+                interviewId, validCount, failedCount, expectedCount);
+            
+            // 실패한 질문 제거
+            if (!failedQuestionIds.isEmpty()) {
+                interviewQuestionRepository.deleteAllById(failedQuestionIds);
+                log.info("[ResumeEventHandler] Step 5: 실패한 질문 제거 완료 - interviewId={}, 제거 개수: {}", 
+                    interviewId, failedQuestionIds.size());
+            }
+            
+            // Interview 상태를 FAILED로 변경
+            markInterviewAsFailed(interviewId);
+            throw ApiException.of(HttpStatus.BAD_GATEWAY, ErrorMessage.S3_FILE_VALIDATION_FAILED);
+        }
+        
+        log.info("[ResumeEventHandler] Step 5: S3 파일 검증 성공 - 모든 질문 파일이 존재함 - interviewId={}", interviewId);
     }
 
     /**
