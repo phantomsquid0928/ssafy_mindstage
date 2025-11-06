@@ -33,6 +33,13 @@ namespace App.Auth
             public string refreshToken;
         }
 
+        [Serializable]
+        class ChangePwReq
+        {
+            public string oldPassword;
+            public string newPassword;
+        }
+
         const string KEY_ACCESS = "auth.accessToken";
         const string KEY_REFRESH = "auth.refreshToken";
 
@@ -146,6 +153,7 @@ namespace App.Auth
                 {
                     if (!string.IsNullOrEmpty(access)) PlayerPrefs.SetString(KEY_ACCESS, access);
                     if (!string.IsNullOrEmpty(refresh)) PlayerPrefs.SetString(KEY_REFRESH, refresh);
+                    PlayerPrefs.SetString("auth.pwHash", HashPw(password));
                     PlayerPrefs.Save();
 
                     Debug.Log("access = " + PlayerPrefs.GetString("auth.accessToken", "<none>"));
@@ -372,6 +380,39 @@ namespace App.Auth
             catch { /* ignore */ }
 
             return (false, null, $"토큰 재발급 실패 (HTTP {status})");
+        }
+
+        static string HashPw(string s)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var b = sha.ComputeHash(Encoding.UTF8.GetBytes(s ?? ""));
+            var sb = new StringBuilder();
+            foreach (var x in b) sb.Append(x.ToString("x2"));
+            return sb.ToString();
+        }
+
+        public async Task<(bool ok, string message)> ChangePasswordAsync(string oldPassword, string newPassword)
+        {
+            var url = $"{_base}/api/auth/change-password";
+
+            // 익명객체 대신 직렬화 가능한 DTO 사용
+            var body = JsonUtility.ToJson(new ChangePwReq
+            {
+                oldPassword = oldPassword,
+                newPassword = newPassword
+            });
+
+            var (status, text, result, error) = await HttpClientBase.PatchJsonAuto(url, body, auth: true);
+
+            // 200~299 또는 204(No Content)까지 성공으로 처리
+            if (result == UnityWebRequest.Result.Success && status >= 200 && status < 300)
+            {
+                PlayerPrefs.SetString("auth.pwHash", HashPw(newPassword));
+                PlayerPrefs.Save();
+                return (true, "비밀번호가 변경되었습니다.");
+            }
+
+            return (false, $"변경 실패 (HTTP {status})");
         }
     }
 }
