@@ -404,20 +404,28 @@ public class ResumeEventHandler {
         List<String> presignedUrls
     ) {
         // JD (직무 설명) - FastAPI 요구사항: JD 파일의 프리사인드 다운로드 URL 전달
-        String jdPresignedUrl = s3Util.generateDownloadPresignedUrl(
+        String jd = s3Util.generateDownloadPresignedUrl(
             jobPosting.getS3PreferenceFileKey()
         );
 
-        // Resume Q&A
-        List<AiResumeQAItem> resumeQA = answers.stream()
-            .map(answer -> new AiResumeQAItem(
-                answer.getQuestion().getContent(),
-                answer.getContent()
-            ))
-            .collect(Collectors.toList());
+        // Resume Q&A (명세에 맞춰 num, question, answer, content 필드 포함)
+        List<AiResumeQAItem> resumeQA = new ArrayList<>();
+        for (int i = 0; i < answers.size(); i++) {
+            Answer answer = answers.get(i);
+            String num = String.valueOf(i + 1);  // 1부터 시작하는 번호
+            String question = answer.getQuestion().getContent();
+            String answerContent = answer.getContent() != null ? answer.getContent() : "";
+            
+            resumeQA.add(new AiResumeQAItem(
+                num,
+                question,
+                answerContent,
+                answerContent  // content는 answer와 동일
+            ));
+        }
 
         return new AiInterviewInput(
-            jdPresignedUrl,
+            jd,
             resumeQA,
             null,  // qnaHistory
             null,  // latestWavFileUrl
