@@ -56,7 +56,23 @@ def load_quantized_model(model_path, label_map_path):
     
     # 양자화된 모델 직접 로드 (모델 클래스 정의 불필요!)
     print("양자화 모델 로드 중...")
-    model = torch.load(model_path, map_location='cpu')
+    # Ensure pickled class alias resolves if the model was saved under __main__.BertClassifier
+    try:
+        import sys as _sys
+        main_mod = _sys.modules.get('__main__')
+        if main_mod is not None and not hasattr(main_mod, 'BertClassifier'):
+            setattr(main_mod, 'BertClassifier', BertClassifier)
+    except Exception:
+        pass
+    try:
+        model = torch.load(model_path, map_location='cpu')
+    except AttributeError as e:
+        # Retry after forcing alias again (in case of late import contexts)
+        import sys as _sys
+        main_mod = _sys.modules.get('__main__')
+        if main_mod is not None and not hasattr(main_mod, 'BertClassifier'):
+            setattr(main_mod, 'BertClassifier', BertClassifier)
+        model = torch.load(model_path, map_location='cpu')
     model.eval()
     
     print("✓ 모델 로드 완료 (CPU 모드)\n")
