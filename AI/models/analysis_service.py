@@ -1,98 +1,143 @@
-"""
-Analysis service for interview end (s3) endpoint.
+"""Async analysis service for interview end (s3) endpoint.
 
 Computes:
 1. Intent scores (5 NCS competencies) averaged across all sentences
 2. Emotion labels for each sentence (uncertain=0, positive=1, negative=2)
 3. Overall report text combining scores, labels, and LLM analysis
+
+This version is async-safe:
+ - Models are loaded once and cached globally
+ - Loading and inference run in thread pool executors to avoid blocking the event loop
+ - Multiple concurrent requests share the same loaded models safely
 """
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Tuple
 from pathlib import Path
 import os
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 
 logger = logging.getLogger(__name__)
 
-def compute_intent_scores_and_emotion_labels(qna_history: List[Dict[str, str]]) -> tuple[Dict[str, int], List[Dict[str, int]]]:
+# Global cache & lock for async-safe lazy loading
+_MODEL_CACHE: Dict[str, Any] = {}
+_MODEL_LOCK = asyncio.Lock()
+_EXECUTOR: ThreadPoolExecutor | None = None
+
+def _get_executor() -> ThreadPoolExecutor:
+    global _EXECUTOR
+    if _EXECUTOR is None:
+        # Create a small pool; quantized models are light CPU tasks
+        _EXECUTOR = ThreadPoolExecutor(max_workers=int(os.getenv("ANALYSIS_WORKERS", "4")))
+    return _EXECUTOR
+
+def _load_models_sync() -> Dict[str, Any]:
+    """Synchronous part: import and load models + tokenizer.
+    Returns a dict containing intent_model, emotion_model module refs, tokenizer, label_map.
     """
-    Analyze all answers in qna_history.
-    
+    from . import intent_model as im
+    from . import emotion_model as emo
+    repo_root = Path(__file__).resolve().parents[2]
+    intent_model_path = os.getenv(
+        "INTENT_MODEL_PATH",
+        str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_quantized.pt")
+    )
+    intent_label_map_path = os.getenv(
+        "INTENT_LABEL_MAP_PATH",
+        str(repo_root / "ai" / "v1_code" / "using_custom_models" / "label_map.txt")
+    )
+    tokenizer = im.get_tokenizer()
+    model, label_map = im.load_quantized_model(intent_model_path, intent_label_map_path)
+    return {
+        "intent_model": model,
+        "intent_label_map": label_map,
+        "tokenizer": tokenizer,
+        "intent_mod": im,
+        "emotion_mod": emo,
+    }
+
+async def _ensure_models_loaded() -> Dict[str, Any]:
+    """Async-safe lazy loader. Ensures models are loaded exactly once."""
+    if _MODEL_CACHE:
+        return _MODEL_CACHE
+    async with _MODEL_LOCK:
+        if _MODEL_CACHE:
+            return _MODEL_CACHE
+        loop = asyncio.get_event_loop()
+        start = loop.time()
+        cache = await loop.run_in_executor(_get_executor(), _load_models_sync)
+        _MODEL_CACHE.update(cache)
+        dur = loop.time() - start
+        try:
+            labels_preview = list(cache["intent_label_map"].values()) if isinstance(cache["intent_label_map"], dict) else cache["intent_label_map"]
+        except Exception:
+            labels_preview = "<unknown labels>"
+        logger.info(f"Analysis models loaded in {dur:.3f}s; intent labels={labels_preview}")
+    return _MODEL_CACHE
+
+def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]]) -> Tuple[Dict[str, int], List[Dict[str, int]]]:
+    """Synchronous CPU-bound inference logic. Run in thread pool."""
+    im = cache["intent_mod"]
+    emo = cache["emotion_mod"]
+    model = cache["intent_model"]
+    tokenizer = cache["tokenizer"]
+    label_map = cache["intent_label_map"]
+
+    intent_probs_sum = {label_map[i]: 0.0 for i in range(len(label_map))}
+    intent_count = 0
+    emotion_labels: List[Dict[str, int]] = []
+
+    for qa in qna_history:
+        answer = (qa.get("answer") or "").strip()
+        if not answer:
+            continue
+        sentences = emo.split_sentences(answer)
+        for sent in sentences:
+            if not sent:
+                continue
+            # Intent
+            try:
+                pred_label, conf, probs = im.predict_intent(model, tokenizer, sent, label_map)
+                for idx, prob_val in enumerate(probs):
+                    intent_probs_sum[label_map[idx]] += float(prob_val)
+                intent_count += 1
+            except Exception as e:
+                logger.warning(f"Intent prediction failed for sentence: {e}")
+            # Emotion
+            try:
+                sent_results, _ = emo.predict_sentences([sent])
+                if sent_results:
+                    emo_label_str = sent_results[0].get("pred_label", "uncertain")
+                    emo_int = {"uncertain": 0, "positive": 1, "negative": 2}.get(emo_label_str, 0)
+                    emotion_labels.append({sent: emo_int})
+            except Exception as e:
+                logger.warning(f"Emotion prediction failed for sentence: {e}")
+
+    scores: Dict[str, int] = {}
+    if intent_count > 0:
+        for comp, total_prob in intent_probs_sum.items():
+            avg_prob = total_prob / intent_count
+            scores[comp] = int(round(avg_prob * 100))
+    else:
+        for comp in intent_probs_sum.keys():
+            scores[comp] = 0
+    logger.info(f"Analysis: computed intent scores from {intent_count} sentences; {len(emotion_labels)} emotion labels")
+    return scores, emotion_labels
+
+async def compute_intent_scores_and_emotion_labels(qna_history: List[Dict[str, str]]) -> tuple[Dict[str, int], List[Dict[str, int]]]:
+    """Async entrypoint for computing intent scores and emotion labels.
+
     Returns:
-      scores: dict mapping each of 5 competencies to an averaged integer score (0-100 scale)
-      labels: list of dicts, one per sentence, mapping sentence text to emotion int (0=uncertain, 1=positive, 2=negative)
+      (scores, labels)
+        scores: dict competency -> 0-100 int
+        labels: list of {sentence: emotion_int}
     """
     try:
-        from . import intent_model as im
-        from . import emotion_model as emo
-        from kobert_transformers import get_tokenizer
-        
-        # Load intent model
-        repo_root = Path(__file__).resolve().parents[2]
-        intent_model_path = os.getenv(
-            "INTENT_MODEL_PATH",
-            str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_quantized.pt")
-        )
-        intent_label_map_path = os.getenv(
-            "INTENT_LABEL_MAP_PATH",
-            str(repo_root / "ai" / "v1_code" / "using_custom_models" / "label_map.txt")
-        )
-        
-        tokenizer = im.get_tokenizer()
-        intent_model, label_map = im.load_quantized_model(intent_model_path, intent_label_map_path)
-        
-        # Accumulate intent probabilities and emotion labels
-        intent_probs_sum = {label_map[i]: 0.0 for i in range(len(label_map))}
-        intent_count = 0
-        emotion_labels = []
-        
-        for qa in qna_history:
-            answer = qa.get("answer", "").strip()
-            if not answer:
-                continue
-            
-            # Split into sentences
-            sentences = emo.split_sentences(answer)
-            for sent in sentences:
-                if not sent:
-                    continue
-                
-                # Intent analysis
-                try:
-                    pred_label, conf, probs = im.predict_intent(intent_model, tokenizer, sent, label_map)
-                    for idx, prob_val in enumerate(probs):
-                        intent_probs_sum[label_map[idx]] += float(prob_val)
-                    intent_count += 1
-                except Exception as e:
-                    logger.warning(f"Intent prediction failed for sentence: {e}")
-                
-                # Emotion analysis
-                try:
-                    sent_results, _ = emo.predict_sentences([sent])
-                    if sent_results:
-                        emo_label_str = sent_results[0].get("pred_label", "uncertain")
-                        # Map to int: uncertain=0, positive=1, negative=2
-                        emo_int = {"uncertain": 0, "positive": 1, "negative": 2}.get(emo_label_str, 0)
-                        emotion_labels.append({sent: emo_int})
-                except Exception as e:
-                    logger.warning(f"Emotion prediction failed for sentence: {e}")
-        
-        # Average intent probabilities and scale to 0-100
-        scores = {}
-        if intent_count > 0:
-            for comp, total_prob in intent_probs_sum.items():
-                avg_prob = total_prob / intent_count
-                scores[comp] = int(round(avg_prob * 100))
-        else:
-            # Default scores if no valid sentences
-            for comp in intent_probs_sum.keys():
-                scores[comp] = 0
-        
-        logger.info(f"Analysis: computed intent scores from {intent_count} sentences; {len(emotion_labels)} emotion labels")
-        return scores, emotion_labels
-        
+        cache = await _ensure_models_loaded()
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(_get_executor(), _compute_scores_sync, cache, qna_history)
     except Exception as e:
         logger.exception(f"Failed to compute intent/emotion analysis: {e}")
-        # Return default empty results
         default_scores = {
             "Communication": 0,
             "Teamwork_Leadership": 0,
