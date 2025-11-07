@@ -423,12 +423,13 @@ public class ResumeEventHandler {
             ));
         }
 
+        // null 값들을 빈 문자열/빈 배열로 변환하여 모든 필드 포함
         return new AiInterviewInput(
-            jd,
-            resumeQA,
-            null,  // qnaHistory
-            null,  // latestWavFileUrl
-            presignedUrls  // savedTtsFileUrl (업로드용 Presigned URL 리스트 전달)
+            jd != null ? jd : "",  // jd_presigned_url
+            resumeQA != null ? resumeQA : new ArrayList<>(),  // resume 배열
+            new ArrayList<>(),  // qna_history (빈 배열)
+            "",  // latest_wav_file_url (빈 문자열)
+            presignedUrls != null ? presignedUrls : new ArrayList<>()  // saved_tts_file_url 배열
         );
     }
 }
