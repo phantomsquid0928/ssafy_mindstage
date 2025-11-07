@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from typing import List, Dict, Any, Optional, Union
 import tempfile
 import os
-from gtts import gTTS
+import requests
 import uuid
 from datetime import datetime
 import json
@@ -247,8 +247,7 @@ async def text_to_speech(text: str, lang: str = 'en') -> str:
     """
     try:
         # Create unique filename
-        temp_file = f"/tmp/tts_{uuid.uuid4()}.wav"
-        
+        temp_file = f"/tmp/tts_{uuid.uuid4()}.mp3"
         if TTS_TEST_MODE:
             # generate 0.5s of silence at 16000 Hz, 16-bit mono
             import wave
@@ -263,15 +262,25 @@ async def text_to_speech(text: str, lang: str = 'en') -> str:
                 for _ in range(nframes):
                     wf.writeframes(struct.pack('<h', 0))
             return temp_file
-        
-        # Generate real TTS (gTTS)
-        if isinstance(text, list):
-            text = " ".join(text)  # Join list items if text is a list
+        # Use GMS TTS API
+        GMS_KEY = os.getenv("GMS_KEY") or os.getenv("OPENAI_API_KEY")
+        TTS_API_URL = "https://gms.ssafy.io/gmsapi/api.openai.com/v1/audio/speech"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {GMS_KEY}"
+        }
+        payload = {
+            "model": "gpt-4o-mini-tts",
+            "input": text,
+            "voice": "nova",
+            "response_format": "mp3"
+        }
         start_tts = time.perf_counter()
-        tts = gTTS(text=text, lang=lang)
-        tts.save(temp_file)
-        logger.info(f"TTS generated in {time.perf_counter() - start_tts:.3f}s -> {temp_file}")
-        
+        response = requests.post(TTS_API_URL, headers=headers, json=payload)
+        response.raise_for_status()
+        with open(temp_file, "wb") as f:
+            f.write(response.content)
+        logger.info(f"GMS TTS generated in {time.perf_counter() - start_tts:.3f}s -> {temp_file}")
         return temp_file
     except Exception as e:
         logger.exception(f"TTS generation failed: {e}")
