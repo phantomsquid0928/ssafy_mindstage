@@ -66,6 +66,7 @@ import sys
 sys.path.append(str(Path(__file__).parent))
 from models.question_model import generate_questions_from_context
 from models.report_model import generate_interview_report as generate_report
+from models.analysis_service import compute_intent_scores_and_emotion_labels, generate_final_report
 
 # Request/Response Models
 class OCRInput(BaseModel):
@@ -106,7 +107,9 @@ class InterviewResponse(BaseModel):
 
 class EndInterviewResponse(BaseModel):
     status: str
-    result: Dict[str, Any]  # Flexible structure for report results
+    scores: Dict[str, int]
+    labels: List[Dict[str, int]]
+    report: str
 
 from pathlib import Path
 
@@ -622,54 +625,29 @@ async def s3(input_data: EndInterviewInput):
         jd_text = await _extract_jd_text_from_presigned_url(input_data.jd_presigned_url)
         logger.info(f"S3: Extracted JD text ({len(jd_text)} chars)")
         
-        # Download all WAV files for analysis
-        local_wav_files = []
-        try:
-            for url in input_data.preflight_urls:
-                d0 = time.perf_counter()
-                response = requests.get(url, timeout=(5, 30))
-                response.raise_for_status()
-                logger.info(f"Report: downloaded WAV from presigned URL in {time.perf_counter() - d0:.3f}s ({len(response.content)} bytes)")
-                
-                local_path = f"/tmp/analysis_{uuid.uuid4()}.wav"
-                with open(local_path, 'wb') as f:
-                    f.write(response.content)
-                local_wav_files.append(local_path)
-            
-            # Format context for report generation
-            context = {
-                "jd": jd_text,
-                "resume": _normalize_resume_list(input_data.resume),
-                "qna": input_data.qna_history,
-            }
-            
-            # Generate report using report_model (JSON output, no PDF)
-            start_report = time.perf_counter()
-            report_json = generate_report(
-                context=context,
-                audio_files=local_wav_files,
-                output_path=None
-            )
-            logger.info(f"Report: generated in {time.perf_counter() - start_report:.3f}s")
-
-            # Return analysis results directly
-            return EndInterviewResponse(
-                status="success",
-                result={
-                    "report": report_json,
-                    "summary": "Interview analysis complete",
-                    "recommendations": "Ready for next stage"
-                }
-            )
-            
-        finally:
-            # Cleanup all temporary files
-            for path in local_wav_files:
-                try:
-                    if os.path.exists(path):
-                        os.remove(path)
-                except Exception as e:
-                    logger.warning(f"Warning: Failed to cleanup WAV file {path}: {e}")
+        # Compute intent scores and emotion labels from all Q&A answers
+        logger.info("S3: Computing intent scores and emotion labels")
+        scores, labels = compute_intent_scores_and_emotion_labels(input_data.qna_history)
+        logger.info(f"S3: Intent scores computed: {scores}")
+        logger.info(f"S3: Emotion labels count: {len(labels)}")
+        
+        # Generate final report text combining scores, labels, and LLM analysis
+        logger.info("S3: Generating final report")
+        report_text = generate_final_report(
+            scores=scores,
+            emotion_labels=labels,
+            qna_history=input_data.qna_history,
+            jd_text=jd_text
+        )
+        logger.info(f"S3: Final report generated ({len(report_text)} chars)")
+        
+        # Return structured response
+        return EndInterviewResponse(
+            status="success",
+            scores=scores,
+            labels=labels,
+            report=report_text
+        )
                     
     except Exception as e:
         logger.exception(f"Error generating report: {str(e)}")
@@ -686,6 +664,38 @@ async def log_request_time(request, call_next):
     duration = time.perf_counter() - start
     logger.info(f"HTTP {request.method} {request.url.path} -> {response.status_code} in {duration:.3f}s")
     return response
+
+# --- STT-only endpoint ---
+class STTOnlyRequest(BaseModel):
+    stt_url: str
+
+class STTOnlyResponse(BaseModel):
+    status: str
+    converted_text: str
+
+@app.post("/api/v1/stt", response_model=STTOnlyResponse)
+async def transcribe_audio(req: STTOnlyRequest):
+    """
+    Standalone STT endpoint: download audio from presigned URL and return transcribed text.
+    
+    Request:
+      {
+        "stt_url": "https://..."
+      }
+    
+    Response:
+      {
+        "status": "success",
+        "converted_text": "transcribed text"
+      }
+    """
+    try:
+        logger.info(f"STT-only request: stt_url={req.stt_url}")
+        converted_text = await _handle_stt_if_provided(req.stt_url)
+        return STTOnlyResponse(status="success", converted_text=converted_text)
+    except Exception as e:
+        logger.exception(f"STT-only endpoint failed: {e}")
+        raise HTTPException(status_code=500, detail=f"STT failed: {str(e)}")
 
 # --- Debug endpoints to inspect latest generated TTS files ---
 @app.get("/debug/tts")
