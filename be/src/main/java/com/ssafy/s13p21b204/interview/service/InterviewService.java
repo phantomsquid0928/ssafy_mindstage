@@ -1,5 +1,6 @@
 package com.ssafy.s13p21b204.interview.service;
 
+import com.ssafy.s13p21b204.global.util.S3Util.S3UploadInfo;
 import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewReplyRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewRequestDto;
@@ -12,7 +13,9 @@ public interface InterviewService {
 
     /**
      * 면접 시작
+     * @deprecated getpresignurl 로직으로 대체되어있습니다.
      */
+    @Deprecated(since = "1.0", forRemoval = true)
     InterviewResponseDto start(InterviewRequestDto requestDto);
 
     /**
@@ -45,7 +48,7 @@ public interface InterviewService {
     /**
      * 질문에 대한 유저의 답변을 등록 (꼬리질문 없음)
      */
-    void registerReply(Long userId, Long questionId, InterviewReplyRequestDto interviewReplyRequestDto);
+    void registerReply(Long userId, InterviewReplyRequestDto interviewReplyRequestDto);
 
     /**
      * 질문에 대한 유저의 답변을 등록하고 꼬리질문 생성 및 반환
@@ -56,4 +59,12 @@ public interface InterviewService {
      * 상태 초기화
      */
     void resetInterview(Long interviewId);
+
+    /**
+     * 인터뷰 오디오 파일(.wav) 업로드용 Presigned URL 발급
+     *
+     * @param fileName 원본 파일명 (.wav 확장자 포함)
+     * @return S3 업로드 정보 (presignedUrl, s3Key, expirationSeconds)
+     */
+    S3UploadInfo generateInterviewAudioUploadUrl(String fileName);
 }
