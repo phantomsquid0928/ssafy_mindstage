@@ -1,4 +1,5 @@
 ﻿using App.Infra;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using TMPro;
@@ -29,6 +30,8 @@ namespace App.Presentation.Settings
 
         List<string> _micNames = new();
 
+        public Action onClosed;
+
         void Awake()
         {
             if (!audioOut)
@@ -43,7 +46,7 @@ namespace App.Presentation.Settings
 
             btnBack.onClick.AddListener(() =>
                 GetComponentInParent<PanelRouter>(true).Show(SettingsPanel.Main));
-            btnHome.onClick.AddListener(async () =>
+            btnHome?.onClick.AddListener(async () =>
                 await SceneLoader.LoadSingleAsync(SceneIds.MainMenu));
             btnSave.onClick.AddListener(SaveAll);
 
@@ -60,6 +63,12 @@ namespace App.Presentation.Settings
             float v = PlayerPrefs.GetFloat("pref.audio.masterVolume", 0.8f);
             volumeSlider.SetValueWithoutNotify(Mathf.Clamp01(v));
             ApplyVolume(v);
+        }
+
+        void OnDisable()
+        {
+            mic?.StopMetering();
+            onClosed?.Invoke();   // 추가: 팝업이 닫힐 때 상위에 알림
         }
 
         void Update()
@@ -147,6 +156,5 @@ namespace App.Presentation.Settings
 #endif
         }
 
-        void OnDisable() => mic?.StopMetering();
     }
 }

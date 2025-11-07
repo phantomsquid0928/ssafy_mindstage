@@ -5977,6 +5977,11 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 21827248}
     m_Modifications:
+    - target: {fileID: 2101292176060266188, guid: cec5dd5e912825b449904172ce15c713,
+        type: 3}
+      propertyPath: m_AnchorMax.y
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 3853778900628087507, guid: cec5dd5e912825b449904172ce15c713,
         type: 3}
       propertyPath: m_Name
@@ -6085,6 +6090,11 @@ PrefabInstance:
     - target: {fileID: 4559914595165067209, guid: cec5dd5e912825b449904172ce15c713,
         type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5369229678552691191, guid: cec5dd5e912825b449904172ce15c713,
+        type: 3}
+      propertyPath: m_AnchorMax.y
       value: 0
       objectReference: {fileID: 0}
     m_RemovedComponents: []

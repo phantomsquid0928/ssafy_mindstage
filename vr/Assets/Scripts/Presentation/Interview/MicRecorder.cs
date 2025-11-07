@@ -8,6 +8,7 @@ namespace App.Presentation.Interview
 {
     /// <summary>마이크로부터 PCM을 녹음하고 RMS 레벨·WAV 바이트를 제공.</summary>
 
+    [RequireComponent(typeof(AudioSource))]
     public class MicRecorder : MonoBehaviour
     {
         [Range(8000, 48000)] public int sampleRate = 48000;
@@ -31,19 +32,22 @@ namespace App.Presentation.Interview
 
         string _meterDevice;
 
+        void Awake() => EnsureSource();
 
-        void Awake()
+        void EnsureSource()
         {
-            _src = GetComponent<AudioSource>();
+            if (_src != null) return;
+            _src = GetComponent<AudioSource>() ?? gameObject.AddComponent<AudioSource>();
             _src.playOnAwake = false;
             _src.loop = true;
-            _src.mute = true;          // 에코 방지(무관)
+            _src.mute = true;
             _src.spatialBlend = 0f;
             _src.ignoreListenerPause = true;
         }
 
         public void StartRecord()
         {
+            EnsureSource();
             Debug.Log(IsRecording);
             if (IsRecording) return;
             _clip = Microphone.Start(selectedDevice, false, MAX_SECONDS, sampleRate);
@@ -138,6 +142,8 @@ namespace App.Presentation.Interview
         /// <summary>저장 없이 레벨만 측정(미리듣기/미터용)</summary>
         public void StartMetering()
         {
+            EnsureSource();
+
             StopMetering();
 
             if (string.IsNullOrEmpty(selectedDevice))
@@ -148,17 +154,17 @@ namespace App.Presentation.Interview
 
             // 길이 1초 루프 클립
             _clip = Microphone.Start(selectedDevice, true, 1, sampleRate);
-            _src.clip = _clip;
-            _src.Play();               // 재생 여부와 무관하도록 아래서 직접 읽지만, 안전하게 Play
+            _src.clip = _clip;             // 이제 NRE 안 남
+            _src.Play();
 
             StartCoroutine(WaitForStart());
         }
 
         IEnumerator WaitForStart()
         {
-            // 마이크가 움직이기 시작할 때까지 대기
-            while (Microphone.GetPosition(selectedDevice) <= 0) yield return null;
-            IsRecording = true;
+            var dev = selectedDevice;            // 시작 당시 디바이스 고정
+            while (Microphone.GetPosition(dev) <= 0) yield return null;
+            IsRecording = true;                  // 이제 Update()가 RMS를 계산함
         }
 
         public void StopMetering()
