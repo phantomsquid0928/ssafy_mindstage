@@ -1,7 +1,6 @@
-package com.ssafy.s13p21b204.reply.entity;
+package com.ssafy.s13p21b204.interview.entity;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.ssafy.s13p21b204.interviewQuestion.entity.InterviewQuestion;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityListeners;
@@ -39,12 +38,7 @@ public class Reply {
   @JoinColumn(name = "interview_question_id")
   private InterviewQuestion interviewQuestion;
 
-  @ManyToOne(fetch = FetchType.LAZY)
-  @JoinColumn(name = "parent_reply_id")
-  @JsonIgnore
-  private Reply parentReply;
-
-  @Column(nullable = false)
+  @Column(nullable = false, columnDefinition = "TEXT")
   private String content;
 
   @Column(nullable = false)

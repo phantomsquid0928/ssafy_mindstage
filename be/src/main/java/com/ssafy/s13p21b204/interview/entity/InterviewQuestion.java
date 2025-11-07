@@ -1,4 +1,4 @@
-package com.ssafy.s13p21b204.interviewQuestion.entity;
+package com.ssafy.s13p21b204.interview.entity;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.Column;

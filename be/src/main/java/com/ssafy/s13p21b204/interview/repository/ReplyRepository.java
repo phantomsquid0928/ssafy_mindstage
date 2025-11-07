@@ -1,6 +1,6 @@
-package com.ssafy.s13p21b204.reply.repository;
+package com.ssafy.s13p21b204.interview.repository;
 
-import com.ssafy.s13p21b204.reply.entity.Reply;
+import com.ssafy.s13p21b204.interview.entity.Reply;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
