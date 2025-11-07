@@ -8,7 +8,7 @@ import java.util.Map;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AiInterviewInput(
     @JsonProperty("jd_presigned_url")
-    String jdPresignedUrl,
+    String jd,
     List<AiResumeQAItem> resume,
 
     @JsonProperty("qna_history")

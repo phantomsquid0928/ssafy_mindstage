@@ -26,6 +26,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -251,6 +252,13 @@ public class InterviewController {
       @AuthenticationPrincipal UserPrincipal userPrincipal,
       @RequestBody InterviewReplyRequestDto interviewReplyRequestDto) {
 //    interviewService.registerReply(userPrincipal.getUserId(), interviewReplyRequestDto);
+    return ResponseEntity.ok(ApiResult.success(null));
+  }
+
+  @Operation(summary = "(임시) 인터뷰 초기화 엔드 포인트")
+  @PatchMapping("/{interviewId}")
+  public ResponseEntity<ApiResult<Void>> reset(@PathVariable Long interviewId) {
+    interviewService.resetInterview(interviewId);
     return ResponseEntity.ok(ApiResult.success(null));
   }
 

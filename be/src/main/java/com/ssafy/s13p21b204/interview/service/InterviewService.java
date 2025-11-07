@@ -51,4 +51,9 @@ public interface InterviewService {
      * 질문에 대한 유저의 답변을 등록하고 꼬리질문 생성 및 반환
      */
     RelatedQuestionResponseDto registerReplyWithRelatedQuestion(Long userId, InterviewReplyRequestDto interviewReplyRequestDto);
+
+    /**
+     * 상태 초기화
+     */
+    void resetInterview(Long interviewId);
 }
