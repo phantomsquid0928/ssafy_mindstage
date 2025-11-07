@@ -46,7 +46,23 @@ tokenizer = get_tokenizer()
 
 print(f"[Load] quantized model from: {MODEL_PATH}")
 # 전체 모듈로 저장한 양자화 모델은 torch.load로 바로 불러와 사용
-model = torch.load(MODEL_PATH, map_location=DEVICE)
+# If the model was saved with class defined in __main__, ensure alias exists for unpickling
+try:
+    import sys as _sys
+    main_mod = _sys.modules.get('__main__')
+    if main_mod is not None and not hasattr(main_mod, 'BertClassifier'):
+        setattr(main_mod, 'BertClassifier', BertClassifier)
+except Exception:
+    pass
+try:
+    model = torch.load(MODEL_PATH, map_location=DEVICE)
+except AttributeError:
+    # Retry after setting alias again
+    import sys as _sys
+    main_mod = _sys.modules.get('__main__')
+    if main_mod is not None and not hasattr(main_mod, 'BertClassifier'):
+        setattr(main_mod, 'BertClassifier', BertClassifier)
+    model = torch.load(MODEL_PATH, map_location=DEVICE)
 model.eval()
 
 # ===== 3) 예측 함수 =====
