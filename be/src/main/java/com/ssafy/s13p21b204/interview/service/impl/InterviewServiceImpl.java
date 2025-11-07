@@ -182,6 +182,14 @@ public class InterviewServiceImpl implements InterviewService {
       InterviewReplyRequestDto interviewReplyRequestDto) {
     return null;
   }
+
+  @Override
+  public void resetInterview(Long interviewId) {
+    Interview interview=interviewRepository.findById(interviewId).orElseThrow(()->{
+      return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
+    });
+    interview.markReady();
+  }
 }
 
 
