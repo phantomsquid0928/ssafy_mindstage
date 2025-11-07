@@ -295,13 +295,14 @@ public class InterviewServiceImpl implements InterviewService {
             interview.getInterviewId(), parentQuestion.getInterviewQuestionId())
     );
 
-    // Step 7: FastAPI answer 엔드포인트 호출 (jd는 null)
+    // Step 7: FastAPI answer 엔드포인트 호출
+    // null 값들을 빈 문자열/빈 배열로 변환하여 모든 필드 포함
     AiInterviewInput aiInput = new AiInterviewInput(
-        null,  // jd_presigned_url은 null (answer 엔드포인트는 JD 사용 안 함)
-        resumeQA,
-        qnaHistory,
-        latestWavFileUrl,
-        List.of(ttsUploadInfo.presignedUrl())  // saved_tts_file_url
+        "",  // jd_presigned_url은 빈 문자열 (answer 엔드포인트는 JD 사용 안 함)
+        resumeQA != null ? resumeQA : new ArrayList<>(),  // resume 배열
+        qnaHistory != null ? qnaHistory : new ArrayList<>(),  // qna_history 배열
+        latestWavFileUrl != null ? latestWavFileUrl : "",  // latest_wav_file_url (빈 문자열)
+        List.of(ttsUploadInfo.presignedUrl())  // saved_tts_file_url 배열
     );
 
     // FastAPI 요청 바디 로깅 (AiClient에서도 로깅하지만, 여기서도 로깅하여 확인)
