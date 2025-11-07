@@ -116,8 +116,9 @@ public class ResumeServiceImpl implements ResumeService {
   public ResumeDetailWrapperDto getResume(Long userId, Long resumeId) {
       log.info("[ResumeService] 자소서 상세 조회 시도");
       
-      Resume resume = resumeRepository.findById(resumeId).orElseThrow(()->{
-        log.warn("[ResumeService] 자소서 상세 조회 실패 - 자소서 없음");
+      // 삭제되지 않은 자소서만 조회 (@SQLRestriction이 자동으로 적용됨)
+      Resume resume = resumeRepository.findByIdWithJobPostingAndCompany(resumeId).orElseThrow(()->{
+        log.warn("[ResumeService] 자소서 상세 조회 실패 - 자소서 없음 또는 삭제됨");
         return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.RESUME_NOT_FOUND);
       });
       
@@ -147,5 +148,29 @@ public class ResumeServiceImpl implements ResumeService {
 
       log.info("[ResumeService] 자소서 상세 조회 완료");
       return new ResumeDetailWrapperDto(answerDtos, resume.getCreatedAt());
+  }
+
+  @Override
+  @Transactional
+  public void deleteResume(Long userId, Long resumeId) {
+      log.info("[ResumeService] 자소서 삭제 시도 - resumeId={}", resumeId);
+      
+      // 삭제되지 않은 자소서만 조회 (@SQLRestriction이 자동으로 적용됨)
+      Resume resume = resumeRepository.findByIdWithJobPostingAndCompany(resumeId)
+          .orElseThrow(() -> {
+              log.warn("[ResumeService] 자소서 삭제 실패 - 자소서 없음 또는 이미 삭제됨");
+              return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.RESUME_NOT_FOUND);
+          });
+      
+      // 본인의 자소서인지 확인
+      if (!userId.equals(resume.getUserId())) {
+          log.warn("[ResumeService] 자소서 삭제 실패 - 권한 없음");
+          throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+      }
+      
+      // 소프트 딜리트 수행 (@SQLDelete가 자동으로 UPDATE 쿼리 실행)
+      resumeRepository.delete(resume);
+      
+      log.info("[ResumeService] 자소서 삭제 완료 - resumeId={}", resumeId);
   }
 }
