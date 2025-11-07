@@ -23,6 +23,7 @@ import com.ssafy.s13p21b204.interview.repository.InterviewQuestionRepository;
 import com.ssafy.s13p21b204.interview.repository.InterviewRepository;
 import com.ssafy.s13p21b204.interview.repository.ReplyRepository;
 import com.ssafy.s13p21b204.interview.service.InterviewService;
+import com.ssafy.s13p21b204.question.entity.Question;
 import com.ssafy.s13p21b204.resume.entity.Resume;
 import com.ssafy.s13p21b204.resume.repository.ResumeRepository;
 import java.util.ArrayList;
@@ -196,10 +197,51 @@ public class InterviewServiceImpl implements InterviewService {
   @Transactional
   @Override
   public void registerReply(Long userId, InterviewReplyRequestDto interviewReplyRequestDto) {
-    // s3key로 presignedurl발급
-    // fastapi stt 엔드포인트 접근
-    // ID로 QUESTION로드 후 매핑&반환값 content 저장
+    log.info("[InterviewService] 꼬리질문 없는 답변 등록 시도 - questionId={}, s3Key={}", 
+        interviewReplyRequestDto.questionId(), interviewReplyRequestDto.s3Key());
+    
+    // Step 1: Redis 티켓 검증 (s3Key가 유효한 업로드 티켓인지 확인)
+    s3Util.validateS3Ticket(interviewReplyRequestDto.s3Key());
+    log.info("[InterviewService] S3 업로드 티켓 검증 완료 - s3Key: {}", interviewReplyRequestDto.s3Key());
+    
+    // Step 2: InterviewQuestion 조회
+    InterviewQuestion parentQuestion = interviewQuestionRepository.findById(interviewReplyRequestDto.questionId()).orElseThrow(()->{
+      log.warn("[InterviewService] 꼬리질문 없는 답변 등록 실패 - 질문 없음 (questionId: {})", interviewReplyRequestDto.questionId());
+      return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.QUESTION_NOT_FOUND);
+    });
 
+    // Step 3: Interview 조회 및 권한 확인
+    Interview interview = interviewRepository.findById(parentQuestion.getInterviewId())
+        .orElseThrow(() -> {
+          log.warn("[InterviewService] 면접 조회 실패 - interviewId={}", parentQuestion.getInterviewId());
+          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
+        });
+
+    Resume resume = interview.getResume();
+    if (resume == null || !resume.getUserId().equals(userId)) {
+      log.warn("[InterviewService] 답변 등록 실패 - 접근 권한 없음 (userId: {}, resumeUserId: {})", 
+          userId, resume != null ? resume.getUserId() : null);
+      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    }
+
+    // Step 4: S3 key로 presigned URL 발급 (FastAPI에 전달할 용도)
+    String preSignedUrl = s3Util.generateDownloadPresignedUrl(interviewReplyRequestDto.s3Key());
+    log.info("[InterviewService] Presigned URL 발급 완료 - s3Key: {}", interviewReplyRequestDto.s3Key());
+    
+    // Step 5: FastAPI STT 엔드포인트 호출
+    String convertedText = aiClient.transcribeAudio(preSignedUrl);
+    log.info("[InterviewService] STT 변환 완료 - 변환된 텍스트 길이: {}", convertedText.length());
+    
+    // Step 6: Reply 저장 (항상 새로 생성)
+    Reply reply = Reply.builder()
+        .interviewQuestion(parentQuestion)
+        .content(convertedText)
+        .s3Key(interviewReplyRequestDto.s3Key())
+        .build();
+    
+    replyRepository.save(reply);
+    log.info("[InterviewService] 꼬리질문 없는 답변 등록 완료 - replyId={}, content 길이={}",
+        reply.getReplyId(), convertedText.length());
   }
 
   @Override
