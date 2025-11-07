@@ -43,6 +43,7 @@ namespace App.Core
         public string jobName;
         public string modifiedAt;   // ISO string
         public bool hasQuestionSet; // 세트 상태 배지
+        public string interviewId;
     }
 
     [System.Serializable]

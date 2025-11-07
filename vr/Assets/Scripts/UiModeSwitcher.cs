@@ -201,19 +201,6 @@ public class UiModeSwitcher : MonoBehaviour
         if (xrMainCamera) xrMainCamera.gameObject.SetActive(vrOn);
         if (desktopCamera) desktopCamera.gameObject.SetActive(!vrOn);
 
-        // 2) 캔버스
-        if (desktopCanvas) desktopCanvas.gameObject.SetActive(!vrOn);
-        if (vrCanvas)
-        {
-            vrCanvas.gameObject.SetActive(vrOn);
-            if (vrOn && xrMainCamera) vrCanvas.worldCamera = xrMainCamera;
-        }
-
-        // 3) EventSystem 모듈
-        if (desktopUI) desktopUI.enabled = !vrOn;
-        if (xrUI) xrUI.enabled = vrOn;
-
-        // 4) 공유 프리팹 이동
         bool usedShared = false;
         if (sharedPageRoot && desktopContainer && vrContainer)
         {
@@ -243,6 +230,21 @@ public class UiModeSwitcher : MonoBehaviour
                 RestoreOverlaySnap(sharedPageRoot);
             }
         }
+
+        // 2) 캔버스
+        if (desktopCanvas) desktopCanvas.gameObject.SetActive(!vrOn);
+        if (vrCanvas)
+        {
+            vrCanvas.gameObject.SetActive(vrOn);
+            if (vrOn && xrMainCamera) vrCanvas.worldCamera = xrMainCamera;
+        }
+
+        // 3) EventSystem 모듈
+        if (desktopUI) desktopUI.enabled = !vrOn;
+        if (xrUI) xrUI.enabled = vrOn;
+
+        // 4) 공유 프리팹 이동
+
 
         // 5) 분리 패널일 때
         if (!usedShared)

@@ -1,6 +1,7 @@
 ﻿using App.Core;
 using App.Infra;
 using App.Services;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using TMPro;
@@ -20,6 +21,8 @@ namespace App.Presentation.Settings
 
         IWearLinkService _wear;
 
+        public Action onClosed;
+
         // 버튼 색/텍스트 기본값 기억
         Image _btnImg;
         TMP_Text _btnLabel;
@@ -38,11 +41,20 @@ namespace App.Presentation.Settings
 
             btnBack.onClick.AddListener(() =>
                 GetComponentInParent<PanelRouter>(true).Show(SettingsPanel.Main));
-            btnHome.onClick.AddListener(async () =>
-                await SceneLoader.LoadSingleAsync(SceneIds.MainMenu));
+            if (btnHome)
+            {
+                btnHome.onClick.AddListener(async () =>
+                    await SceneLoader.LoadSingleAsync(SceneIds.MainMenu));
+            }
+
         }
 
         async void OnEnable() => await RefreshUI();
+
+        void OnDisable()
+        {
+            onClosed?.Invoke();   // 추가
+        }
 
         async System.Threading.Tasks.Task RefreshUI()
         {
