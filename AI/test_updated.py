@@ -1,10 +1,16 @@
+#test_updated.py
+"""TODO : if needed then change gtts to gms call
+
+
+"""
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from pydantic import BaseModel
 from typing import List, Dict, Any, Optional, Union
 import tempfile
 import os
-from gtts import gTTS
+import requests
 import uuid
 from datetime import datetime
 import json
@@ -60,6 +66,7 @@ import sys
 sys.path.append(str(Path(__file__).parent))
 from models.question_model import generate_questions_from_context
 from models.report_model import generate_interview_report as generate_report
+from models.analysis_service import compute_intent_scores_and_emotion_labels, generate_final_report
 
 # Request/Response Models
 class OCRInput(BaseModel):
@@ -100,7 +107,9 @@ class InterviewResponse(BaseModel):
 
 class EndInterviewResponse(BaseModel):
     status: str
-    result: Dict[str, Any]  # Flexible structure for report results
+    scores: Dict[str, int]
+    labels: List[Dict[str, int]]
+    report: str
 
 from pathlib import Path
 
@@ -241,8 +250,7 @@ async def text_to_speech(text: str, lang: str = 'en') -> str:
     """
     try:
         # Create unique filename
-        temp_file = f"/tmp/tts_{uuid.uuid4()}.wav"
-        
+        temp_file = f"/tmp/tts_{uuid.uuid4()}.mp3"
         if TTS_TEST_MODE:
             # generate 0.5s of silence at 16000 Hz, 16-bit mono
             import wave
@@ -257,51 +265,61 @@ async def text_to_speech(text: str, lang: str = 'en') -> str:
                 for _ in range(nframes):
                     wf.writeframes(struct.pack('<h', 0))
             return temp_file
-        
-        # Generate real TTS (gTTS)
-        if isinstance(text, list):
-            text = " ".join(text)  # Join list items if text is a list
+        # Use GMS TTS API
+        GMS_KEY = os.getenv("GMS_KEY") or os.getenv("OPENAI_API_KEY")
+        TTS_API_URL = "https://gms.ssafy.io/gmsapi/api.openai.com/v1/audio/speech"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {GMS_KEY}"
+        }
+        payload = {
+            "model": "gpt-4o-mini-tts",
+            "input": text,
+            "voice": "nova",
+            "response_format": "mp3"
+        }
         start_tts = time.perf_counter()
-        tts = gTTS(text=text, lang=lang)
-        tts.save(temp_file)
-        logger.info(f"TTS generated in {time.perf_counter() - start_tts:.3f}s -> {temp_file}")
-        
+        response = requests.post(TTS_API_URL, headers=headers, json=payload)
+        response.raise_for_status()
+        with open(temp_file, "wb") as f:
+            f.write(response.content)
+        logger.info(f"GMS TTS generated in {time.perf_counter() - start_tts:.3f}s -> {temp_file}")
         return temp_file
     except Exception as e:
         logger.exception(f"TTS generation failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to generate speech")
 
 
-async def generate_questions(context: Dict[str, Any]) -> List[str]:
-    """
-    Generate interview questions based on context using language model
-    Returns list of questions
-    """
-    try:
-        # TODO: Replace with actual model call
-        # questions = your_language_model.generate_questions(context)
-        dummy_questions = [
-            "Tell me about your experience with Python development.",
-            "How do you handle challenging team dynamics?",
-            "What interests you about this position?"
-        ]
-        return dummy_questions
-    except Exception as e:
-        print(f"Error generating questions: {e}")
-        raise HTTPException(status_code=500, detail="Failed to generate questions")
+# async def generate_questions(context: Dict[str, Any]) -> List[str]:
+#     """
+#     Generate interview questions based on context using language model
+#     Returns list of questions
+#     """
+#     try:
+#         #  Replace with actual model call
+#         # questions = your_language_model.generate_questions(context)
+#         dummy_questions = [
+#             "Tell me about your experience with Python development.",
+#             "How do you handle challenging team dynamics?",
+#             "What interests you about this position?"
+#         ]
+#         return dummy_questions
+#     except Exception as e:
+#         print(f"Error generating questions: {e}")
+#         raise HTTPException(status_code=500, detail="Failed to generate questions")
 
-async def generate_next_question(context: Dict[str, Any]) -> str:
-    """
-    Generate next question based on conversation context
-    """
-    try:
-        # TODO: Replace with actual model call
-        # question = your_language_model.generate_next_question(context)
-        dummy_question = "What would you do differently in your last project?"
-        return dummy_question
-    except Exception as e:
-        print(f"Error generating next question: {e}")
-        raise HTTPException(status_code=500, detail="Failed to generate next question")
+# async def generate_next_question(context: Dict[str, Any]) -> str:
+#     """
+#     Generate next question based on conversation context
+#     """
+#     try:
+#         # : Replace with actual model call
+#         # question = your_language_model.generate_next_question(context)
+#         dummy_question = "What would you do differently in your last project?"
+#         return dummy_question
+#     except Exception as e:
+#         print(f"Error generating next question: {e}")
+#         raise HTTPException(status_code=500, detail="Failed to generate next question")
 
 
 
@@ -607,54 +625,29 @@ async def s3(input_data: EndInterviewInput):
         jd_text = await _extract_jd_text_from_presigned_url(input_data.jd_presigned_url)
         logger.info(f"S3: Extracted JD text ({len(jd_text)} chars)")
         
-        # Download all WAV files for analysis
-        local_wav_files = []
-        try:
-            for url in input_data.preflight_urls:
-                d0 = time.perf_counter()
-                response = requests.get(url, timeout=(5, 30))
-                response.raise_for_status()
-                logger.info(f"Report: downloaded WAV from presigned URL in {time.perf_counter() - d0:.3f}s ({len(response.content)} bytes)")
-                
-                local_path = f"/tmp/analysis_{uuid.uuid4()}.wav"
-                with open(local_path, 'wb') as f:
-                    f.write(response.content)
-                local_wav_files.append(local_path)
-            
-            # Format context for report generation
-            context = {
-                "jd": jd_text,
-                "resume": _normalize_resume_list(input_data.resume),
-                "qna": input_data.qna_history,
-            }
-            
-            # Generate report using report_model (JSON output, no PDF)
-            start_report = time.perf_counter()
-            report_json = generate_report(
-                context=context,
-                audio_files=local_wav_files,
-                output_path=None
-            )
-            logger.info(f"Report: generated in {time.perf_counter() - start_report:.3f}s")
-
-            # Return analysis results directly
-            return EndInterviewResponse(
-                status="success",
-                result={
-                    "report": report_json,
-                    "summary": "Interview analysis complete",
-                    "recommendations": "Ready for next stage"
-                }
-            )
-            
-        finally:
-            # Cleanup all temporary files
-            for path in local_wav_files:
-                try:
-                    if os.path.exists(path):
-                        os.remove(path)
-                except Exception as e:
-                    logger.warning(f"Warning: Failed to cleanup WAV file {path}: {e}")
+        # Compute intent scores and emotion labels from all Q&A answers
+        logger.info("S3: Computing intent scores and emotion labels")
+        scores, labels = await compute_intent_scores_and_emotion_labels(input_data.qna_history)
+        logger.info(f"S3: Intent scores computed: {scores}")
+        logger.info(f"S3: Emotion labels count: {len(labels)}")
+        
+        # Generate final report text combining scores, labels, and LLM analysis
+        logger.info("S3: Generating final report")
+        report_text = generate_final_report(
+            scores=scores,
+            emotion_labels=labels,
+            qna_history=input_data.qna_history,
+            jd_text=jd_text
+        )
+        logger.info(f"S3: Final report generated ({len(report_text)} chars)")
+        
+        # Return structured response
+        return EndInterviewResponse(
+            status="success",
+            scores=scores,
+            labels=labels,
+            report=report_text
+        )
                     
     except Exception as e:
         logger.exception(f"Error generating report: {str(e)}")
@@ -671,6 +664,38 @@ async def log_request_time(request, call_next):
     duration = time.perf_counter() - start
     logger.info(f"HTTP {request.method} {request.url.path} -> {response.status_code} in {duration:.3f}s")
     return response
+
+# --- STT-only endpoint ---
+class STTOnlyRequest(BaseModel):
+    stt_url: str
+
+class STTOnlyResponse(BaseModel):
+    status: str
+    converted_text: str
+
+@app.post("/api/v1/stt", response_model=STTOnlyResponse)
+async def transcribe_audio(req: STTOnlyRequest):
+    """
+    Standalone STT endpoint: download audio from presigned URL and return transcribed text.
+    
+    Request:
+      {
+        "stt_url": "https://..."
+      }
+    
+    Response:
+      {
+        "status": "success",
+        "converted_text": "transcribed text"
+      }
+    """
+    try:
+        logger.info(f"STT-only request: stt_url={req.stt_url}")
+        converted_text = await _handle_stt_if_provided(req.stt_url)
+        return STTOnlyResponse(status="success", converted_text=converted_text)
+    except Exception as e:
+        logger.exception(f"STT-only endpoint failed: {e}")
+        raise HTTPException(status_code=500, detail=f"STT failed: {str(e)}")
 
 # --- Debug endpoints to inspect latest generated TTS files ---
 @app.get("/debug/tts")
