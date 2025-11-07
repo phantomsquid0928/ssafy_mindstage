@@ -1,6 +1,7 @@
 package com.ssafy.s13p21b204.resume.controller;
 
 import com.ssafy.s13p21b204.global.util.ApiResult;
+import com.ssafy.s13p21b204.resume.dto.ResumeDetailWrapperDto;
 import com.ssafy.s13p21b204.resume.dto.ResumeRequestDto;
 import com.ssafy.s13p21b204.resume.dto.ResumeResponseDto;
 import com.ssafy.s13p21b204.resume.service.ResumeService;
@@ -17,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -91,4 +93,9 @@ public class ResumeController {
   public ResponseEntity<ApiResult<List<ResumeResponseDto>>> me(@AuthenticationPrincipal UserPrincipal userPrincipal) {
     return ResponseEntity.ok(ApiResult.success(resumeService.getResumes(userPrincipal.getUserId())));
   }
+
+  @Operation(summary = "자소서 상세 조회",description = "문항, 답변, 등록일시를 반환합니다.")
+  @GetMapping("/{resumeId}")
+  public ResponseEntity<ApiResult<ResumeDetailWrapperDto>> getResume(@AuthenticationPrincipal UserPrincipal userPrincipal,@PathVariable Long resumeId){
+    return ResponseEntity.ok(ApiResult.success(resumeService.getResume(userPrincipal.getUserId(), resumeId)));  }
 }
