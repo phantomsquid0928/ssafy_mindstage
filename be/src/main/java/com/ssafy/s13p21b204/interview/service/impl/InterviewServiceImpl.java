@@ -304,6 +304,10 @@ public class InterviewServiceImpl implements InterviewService {
         List.of(ttsUploadInfo.presignedUrl())  // saved_tts_file_url
     );
 
+    // FastAPI 요청 바디 로깅 (AiClient에서도 로깅하지만, 여기서도 로깅하여 확인)
+    log.info("[InterviewService] FastAPI 요청 준비 완료 - resumeQA 개수: {}, qnaHistory 개수: {}, latestWavFileUrl: {}, savedTtsFileUrl 개수: 1",
+        resumeQA.size(), qnaHistory.size(), latestWavFileUrl != null ? "있음" : "없음");
+
     AiInterviewResponse response = aiClient.answerInterview(aiInput);
     log.info("[InterviewService] FastAPI 응답 수신 - STT: {}, 질문 수: {}",
         response.convertedTextWithStt() != null ? "있음" : "없음",
