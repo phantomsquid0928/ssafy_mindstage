@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
-using static UnityEngine.Rendering.DebugUI.Table;
 
 /// <summary>자기소개서 목록/필터/신규/편집/삭제 제어.</summary>
 
@@ -25,8 +24,6 @@ public class ResumeListController : MonoBehaviour
     public Transform tableContent;      // ScrollView Content
     public GameObject rowPrefab;        // TableRow_Resume.prefab
 
-
-
     ILookupService _lookup;
     IResumeService _resume;
 
@@ -35,16 +32,15 @@ public class ResumeListController : MonoBehaviour
     ResumeListItem[] _items;
 
     bool _navigating;
-    bool _navBusy;
 
     async void Start()
     {
-        _lookup = Services.Resolve<ILookupService>();
-        _resume = Services.Resolve<IResumeService>();
+        _lookup = App.Infra.Services.Resolve<ILookupService>();
+        _resume = App.Infra.Services.Resolve<IResumeService>();
 
         btnSearch.onClick.AddListener(() => _ = Reload());
         btnCreate.onClick.AddListener(() => _ = OnCreate());
-        btnBack.onClick.AddListener(() => _ = App.Infra.SceneLoader.LoadSingleAsync(SceneIds.MainMenu));
+        btnBack.onClick.AddListener(() => _ = SceneLoader.LoadSingleAsync(SceneIds.MainMenu));
 
         await LoadCompanies();
         await Reload();
@@ -54,11 +50,11 @@ public class ResumeListController : MonoBehaviour
     {
         _companies = await _lookup.GetCompaniesAsync();
         ddCompany.options = _companies.Select(c => new TMP_Dropdown.OptionData(c.name)).ToList();
-        ddCompany.onValueChanged.AddListener(async _ => {
+        ddCompany.onValueChanged.AddListener(async _ =>
+        {
             var sel = _companies.ElementAtOrDefault(ddCompany.value)?.id;
             await LoadJobs(sel);
         });
-        // 최초 1회
         var firstCompanyId = _companies.ElementAtOrDefault(0)?.id;
         await LoadJobs(firstCompanyId);
     }
@@ -74,14 +70,16 @@ public class ResumeListController : MonoBehaviour
     async Task Reload()
     {
         var companyId = _companies?.ElementAtOrDefault(ddCompany.value)?.id;
-        var jobId = _jobs?.ElementAtOrDefault(ddJob.value)?.id;
-        _items = await _resume.GetListAsync(companyId, jobId) ?? Array.Empty<ResumeListItem>();
+        // 중요: 목록 응답에는 jobPostingId가 없으므로 "직무 이름(part)"로 필터하도록 넘김
+        var jobName = _jobs?.ElementAtOrDefault(ddJob.value)?.name;
+
+        _items = await _resume.GetListAsync(companyId, jobName) ?? Array.Empty<ResumeListItem>();
         BuildTable(_items);
     }
 
     void BuildTable(ResumeListItem[] items)
     {
-        // 안전하게 기존 행 제거(역순)
+        // 기존 행 제거
         for (int i = tableContent.childCount - 1; i >= 0; i--)
             Destroy(tableContent.GetChild(i).gameObject);
 
@@ -93,88 +91,51 @@ public class ResumeListController : MonoBehaviour
             var tCompany = row.Find("Company")?.GetComponent<TMPro.TMP_Text>();
             var tJob = row.Find("Job")?.GetComponent<TMPro.TMP_Text>();
             var tMod = row.Find("Modified")?.GetComponent<TMPro.TMP_Text>();
-            var tBadge = row.Find("Badge")?.GetComponent<TMPro.TMP_Text>();
+            var btnOpen = row.Find("BtnOpen")?.GetComponent<Button>();
+            var btnDel = row.Find("BtnDelete")?.GetComponent<Button>();
 
-            if (tTitle) tTitle.text = it.title ?? "(제목 없음)";
-            if (tCompany) tCompany.text = it.companyName ?? "";
-            if (tJob) tJob.text = it.jobName ?? "";
-            if (tMod) tMod.text = it.modifiedAt ?? "";
+            if (tTitle) tTitle.text = it.title ?? $"{it.companyName} / {it.jobName}";
+            if (tCompany) tCompany.text = it.companyName ?? "-";
+            if (tJob) tJob.text = it.jobName ?? "-";
+            if (tMod) tMod.text = FormatDate(it.modifiedAt);
 
-            if (tBadge)
+            
+            if (btnOpen != null)
             {
-                tBadge.text = it.hasQuestionSet ? "생성됨" : "없음";
-                tBadge.color = it.hasQuestionSet ? new Color(0.1f, 0.6f, 0.2f) : new Color(0.6f, 0.1f, 0.1f);
+                btnOpen.onClick.RemoveAllListeners();
+                btnOpen.onClick.AddListener(() =>
+                {
+                    // 편집 제거 → '조회 전용'으로 동일 씬을 재사용하거나, 필요 시 별도 조회 씬으로 변경
+                    PlayerPrefs.SetString("resume.edit.id", it.id);
+                    _ = SceneLoader.LoadSingleAsync(SceneIds.ResumeEdit);
+                });
             }
 
-            var btnEdit = row.Find("BtnEdit")?.GetComponent<UnityEngine.UI.Button>();
-            var btnDelete = row.Find("BtnDelete")?.GetComponent<UnityEngine.UI.Button>();
-            if (btnEdit) btnEdit.onClick.AddListener(() => OnEdit(it.id));
-            if (btnDelete) btnDelete.onClick.AddListener(() => _ = OnDelete(it.id));
+            
+            if (btnDel != null)
+            {
+                btnDel.onClick.RemoveAllListeners();
+                btnDel.onClick.AddListener(async () =>
+                {
+                    var ok = await _resume.DeleteAsync(it.id);
+                    if (ok) await Reload();
+                });
+            }
+            
         }
     }
 
-    private async void OnClickCreate()
+    static string FormatDate(string iso)
     {
-        if (_navigating) return;
+        if (DateTime.TryParse(iso, out var dt))
+            return dt.ToString("yyyy-MM-dd HH:mm");
+        return iso ?? "-";
+    }
+
+    Task OnCreate()
+    {
+        if (_navigating) return Task.CompletedTask;
         _navigating = true;
-
-        btnCreate.interactable = false;
-
-        bool navigated = false;
-        try
-        {
-            PlayerPrefs.DeleteKey("resume.edit.id");
-            await SceneLoader.LoadSingleAsync(SceneIds.ResumeEdit);
-            navigated = true; // 성공적으로 다른 씬으로 이동
-        }
-        catch (Exception ex)
-        {
-            Debug.LogException(ex);
-        }
-        finally
-        {
-            if (!navigated && this && btnCreate) btnCreate.interactable = true;
-            _navigating = false;
-        }
-    }
-
-    private async void OnEdit(string id)
-    {
-        if (_navBusy) return;
-        _navBusy = true;
-        try
-        {
-            PlayerPrefs.SetString("resume.edit.id", id);
-            PlayerPrefs.Save(); // 즉시 flush
-            await App.Infra.SceneLoader.LoadSingleAsync(SceneIds.ResumeEdit);
-        }
-        catch (System.Exception ex) { Debug.LogException(ex); }
-        finally { _navBusy = false; }
-    }
-
-    private async System.Threading.Tasks.Task OnCreate()
-    {
-        if (_navBusy) return;
-        _navBusy = true;
-        try
-        {
-            PlayerPrefs.DeleteKey("resume.edit.id");
-            await App.Infra.SceneLoader.LoadSingleAsync(SceneIds.ResumeEdit);
-        }
-        catch (System.Exception ex) { Debug.LogException(ex); }
-        finally { _navBusy = false; }
-    }
-
-    async Task OnDelete(string id)
-    {
-        try
-        {
-            await _resume.DeleteAsync(id);
-            await Reload();
-        }
-        catch (System.Exception e)
-        {
-            Debug.LogError(e);
-        }
+        return SceneLoader.LoadSingleAsync(SceneIds.ResumeEdit);
     }
 }
