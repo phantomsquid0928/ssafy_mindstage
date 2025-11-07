@@ -16,4 +16,8 @@ public interface ResumeService {
    */
   ResumeDetailWrapperDto getResume(Long userId, Long resumeId);
 
+  /**
+   * 자소서 삭제 (소프트 딜리트)
+   */
+  void deleteResume(Long userId, Long resumeId);
 }
