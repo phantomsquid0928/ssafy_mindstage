@@ -627,7 +627,7 @@ async def s3(input_data: EndInterviewInput):
         
         # Compute intent scores and emotion labels from all Q&A answers
         logger.info("S3: Computing intent scores and emotion labels")
-        scores, labels = compute_intent_scores_and_emotion_labels(input_data.qna_history)
+        scores, labels = await compute_intent_scores_and_emotion_labels(input_data.qna_history)
         logger.info(f"S3: Intent scores computed: {scores}")
         logger.info(f"S3: Emotion labels count: {len(labels)}")
         
