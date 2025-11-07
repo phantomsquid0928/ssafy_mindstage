@@ -153,7 +153,7 @@ public class ResumeServiceImpl implements ResumeService {
   @Override
   @Transactional
   public void deleteResume(Long userId, Long resumeId) {
-      log.info("[ResumeService] 자소서 삭제 시도 - resumeId={}", resumeId);
+      log.info("[ResumeService] 자소서 삭제 시도 ");
       
       // 삭제되지 않은 자소서만 조회 (@SQLRestriction이 자동으로 적용됨)
       // 삭제 로직에서는 userId만 확인하면 되므로 단순 조회 사용
@@ -172,6 +172,6 @@ public class ResumeServiceImpl implements ResumeService {
       // 소프트 딜리트 수행 (@SQLDelete가 자동으로 UPDATE 쿼리 실행)
       resumeRepository.delete(resume);
       
-      log.info("[ResumeService] 자소서 삭제 완료 - resumeId={}", resumeId);
+      log.info("[ResumeService] 자소서 삭제 완료 ");
   }
 }
