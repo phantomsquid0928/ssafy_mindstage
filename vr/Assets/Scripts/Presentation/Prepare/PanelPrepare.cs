@@ -28,6 +28,7 @@ namespace App.Presentation.Interview
         public PopupQuestionSelect popupQuestion; // 새로 추가(아래 2번 코드)
         public PanelAudioAndMic popupAudio;       // 기존 PanelAudioAndMic 프리팹
         public PanelWatch popupWatch;             // 기존 PanelWatch 프리팹
+        public PanelQuestionSelect popupTail;
 
         // 내부 상태
         bool _questionSelected = false;
@@ -50,6 +51,7 @@ namespace App.Presentation.Interview
             if (popupQuestion) popupQuestion.gameObject.SetActive(false);
             if (popupAudio) popupAudio.gameObject.SetActive(false);
             if (popupWatch) popupWatch.gameObject.SetActive(false);
+            if (popupTail) popupTail.gameObject.SetActive(false);
 
             btnQuestion.onClick.AddListener(OnClickQuestion);
             btnAudioMic.onClick.AddListener(() => popupAudio.gameObject.SetActive(true));
@@ -71,6 +73,8 @@ namespace App.Presentation.Interview
                 _selectedResumeId = null;
                 _selectedSummary = null;
                 _bootstrapped = true;
+
+                InterviewStartContext.Clear();
             }
             else
             {
@@ -121,6 +125,13 @@ namespace App.Presentation.Interview
             _selectedSummary = prettySummary;      // ← 요약 텍스트 보존
             _questionSelected = true;
             questionSummary.text = prettySummary;
+
+            // interviewId 전달: 서버가 int였던 값을 문자열로 들고 있을 수 있음 → 안전 파싱
+            int parsed = 0;
+            if (!string.IsNullOrEmpty(item.interviewId))
+                int.TryParse(item.interviewId, out parsed);
+            InterviewStartContext.Set(parsed);          // ← 추가
+
             UpdateReadyUi();
         }
 
@@ -136,24 +147,45 @@ namespace App.Presentation.Interview
 
         private async void OnClickDone()
         {
-            // 버튼이 비활성화 상태면 아무 것도 안 함(기존 가드 유지)
             if (btnDone == null || !btnDone.interactable) return;
 
-            // UX: 중복 클릭 방지 + 상태 노출
+            // 중복 클릭 방지
             btnDone.interactable = false;
-            if (doneHint != null) doneHint.text = "로딩 중...";
+            if (doneHint) doneHint.text = "로딩 중...";
 
-            try
+            // 꼬리질문 사용 여부 묻기
+            if (popupTail != null)
             {
-                await SceneLoader.LoadSingleAsync(SceneIds.Interview);
-                // 성공 시 별도 처리 필요 없음 — 씬이 교체됨
+                popupTail.Open(async useTail =>
+                {
+                    InterviewStartContext.SetFollowups(useTail);   // ← 선택값 저장
+                    try
+                    {
+                        await SceneLoader.LoadSingleAsync(SceneIds.Interview);
+                    }
+                    finally
+                    {
+                        // 씬 전환 실패 시 재시도 가능하도록 복구
+                        btnDone.interactable = true;
+                    }
+                });
+                return; // 팝업 콜백에서 씬 이동
             }
-            catch (System.Exception ex)
-            {
-                Debug.LogError($"[Prepare] Interview 씬 로딩 실패: {ex.Message}");
-                if (doneHint != null) doneHint.text = "이동 실패. 다시 시도해주세요.";
-                btnDone.interactable = true; // 실패 시 재시도 가능하도록 복구
-            }
+
+            // 팝업이 없으면 기본 false
+            InterviewStartContext.SetFollowups(false);
+            try { await SceneLoader.LoadSingleAsync(SceneIds.Interview); }
+            finally { btnDone.interactable = true; }
         }
+    }
+
+    public static class InterviewStartContext
+    {
+        public static int InterviewId { get; private set; }
+        public static bool Followups { get; private set; } 
+
+        public static void Set(int id) => InterviewId = id;
+        public static void SetFollowups(bool on) => Followups = on;
+        public static void Clear() { InterviewId = 0; Followups = false; }
     }
 }
