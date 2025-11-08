@@ -48,16 +48,30 @@ namespace App.Presentation.Interview
         public void StartRecord()
         {
             EnsureSource();
-            Debug.Log(IsRecording);
-            if (IsRecording) return;
+
+            // (1) 혹시 남아있을 수 있는 미터링/이전 세션 정리
+            if (_clip != null && Microphone.IsRecording(selectedDevice))
+            {
+                try { Microphone.End(selectedDevice); } catch { }
+                _src.Stop();
+                _clip = null;
+            }
+
+            // (2) 장치 비어있으면 기본 장치 사용
+            if (string.IsNullOrEmpty(selectedDevice) && Microphone.devices.Length > 0)
+                selectedDevice = Microphone.devices[0];
+
+            // (3) 녹음 시작
             _clip = Microphone.Start(selectedDevice, false, MAX_SECONDS, sampleRate);
+
+            // (4) 녹음 상태 ON 
+            IsRecording = true;
         }
 
         public AudioClip StopRecord(float tailSeconds = 3f)
         {
             if (!IsRecording) return null;
 
-            // 현재까지 녹음된 샘플 위치를 먼저 확보
             int micPos = Microphone.GetPosition(selectedDevice);
             if (micPos < 0) micPos = 0;
 
@@ -69,21 +83,20 @@ namespace App.Presentation.Interview
 
             int freq = src.frequency;
             int channels = src.channels;
-
-            // 여유 0~5초 권장
             int tail = Mathf.RoundToInt(Mathf.Clamp(tailSeconds, 0f, 5f) * freq);
-
-            // 실제로 저장할 샘플 수(녹음된 길이 + 여유, 최대 원본 샘플 수)
             int desiredSamples = Mathf.Min(src.samples, micPos + tail);
-            if (desiredSamples <= 0) desiredSamples = Mathf.Min(src.samples, freq / 10); // 0.1s 최소
+            if (desiredSamples <= 0) desiredSamples = Mathf.Min(src.samples, freq / 10);
 
-            // desiredSamples 길이로 새 클립을 만들어 앞부분만 복사
             var outClip = AudioClip.Create("mic_trimmed", desiredSamples, channels, freq, false);
             var data = new float[desiredSamples * channels];
-            src.GetData(data, 0);               // 앞부분만 읽기
+            src.GetData(data, 0);
             outClip.SetData(data, 0);
 
             lastRecordDurationSec = desiredSamples / (float)freq;
+
+            // 상태 OFF
+            IsRecording = false;
+
             return outClip;
         }
 

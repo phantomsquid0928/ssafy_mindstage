@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace App.Presentation.Settings
 {
-    public enum SettingsPanel { Main, UserInfo, AudioMic, Watch }
+    public enum SettingsPanel { Main, UserInfo, AudioMic, Watch, Question }
 
     public class PanelRouter : MonoBehaviour
     {
@@ -12,6 +12,7 @@ namespace App.Presentation.Settings
         public GameObject panelUserInfo;    // 회원정보
         public GameObject panelAudioAndMic; // 오디오/마이크
         public GameObject panelWatch;       // 워치
+        public GameObject panelQuestion;
 
         public SettingsPanel defaultPanel = SettingsPanel.Main;
 
@@ -23,6 +24,7 @@ namespace App.Presentation.Settings
             if (panelUserInfo) panelUserInfo.SetActive(p == SettingsPanel.UserInfo);
             if (panelAudioAndMic) panelAudioAndMic.SetActive(p == SettingsPanel.AudioMic);
             if (panelWatch) panelWatch.SetActive(p == SettingsPanel.Watch);
+            if (panelQuestion) panelQuestion.SetActive(p == SettingsPanel.Question);
 
         }
     }
