@@ -2,6 +2,7 @@ package com.ssafy.s13p21b204.interview.service.impl;
 
 import com.ssafy.s13p21b204.answer.entity.Answer;
 import com.ssafy.s13p21b204.answer.repository.AnswerRepository;
+import com.ssafy.s13p21b204.global.entity.ProgressStatus;
 import com.ssafy.s13p21b204.global.fastapi.AiClient;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewResponse;
@@ -10,20 +11,19 @@ import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
 import com.ssafy.s13p21b204.global.util.S3Util;
 import com.ssafy.s13p21b204.global.util.S3Util.S3UploadInfo;
+import com.ssafy.s13p21b204.interview.dto.InterviewEndRequestDto;
+import com.ssafy.s13p21b204.interview.dto.InterviewEndResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewReplyRequestDto;
-import com.ssafy.s13p21b204.interview.dto.InterviewRequestDto;
-import com.ssafy.s13p21b204.interview.dto.InterviewResponseDto;
 import com.ssafy.s13p21b204.interview.dto.RelatedQuestionResponseDto;
 import com.ssafy.s13p21b204.interview.entity.Interview;
-import com.ssafy.s13p21b204.interview.entity.Interview.ProgressStatus;
 import com.ssafy.s13p21b204.interview.entity.InterviewQuestion;
 import com.ssafy.s13p21b204.interview.entity.Reply;
 import com.ssafy.s13p21b204.interview.repository.InterviewQuestionRepository;
 import com.ssafy.s13p21b204.interview.repository.InterviewRepository;
 import com.ssafy.s13p21b204.interview.repository.ReplyRepository;
 import com.ssafy.s13p21b204.interview.service.InterviewService;
-import com.ssafy.s13p21b204.question.entity.Question;
+import com.ssafy.s13p21b204.report.ReportService;
 import com.ssafy.s13p21b204.resume.entity.Resume;
 import com.ssafy.s13p21b204.resume.repository.ResumeRepository;
 import java.util.ArrayList;
@@ -50,92 +50,8 @@ public class InterviewServiceImpl implements InterviewService {
   private final AnswerRepository answerRepository;
   private final AiClient aiClient;
   private final S3Util s3Util;
+  private final ReportService reportService;
 
-  /**
-   * @deprecated 자소서 등록에서 문항관련된 기능이 구현되어 있어서 url 반환으로 대체되었습니다.
-   */
-  @Deprecated(since = "1.0", forRemoval = true)
-  @Override
-  @Transactional
-  public InterviewResponseDto start(InterviewRequestDto requestDto) {
-    log.info("[InterviewService] 면접 시작 시도 - resumeId={}, relatedQuestion={}",
-        requestDto.resumeId(), requestDto.relatedQuestion());
-
-    Resume resume = resumeRepository.findById(requestDto.resumeId()).orElseThrow(() -> {
-      log.warn("[InterviewService] 면접 시작 실패 - 자소서 없음 (resumeId: {})", requestDto.resumeId());
-      return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.RESUME_NOT_FOUND);
-    });
-
-    Interview interview = interviewRepository.findByResumeResumeId(resume.getResumeId())
-        .orElseThrow(() -> {
-          log.warn("[InterviewService] 면접 시작 실패 - 인터뷰 없음 (resumeId: {})",
-              resume.getResumeId());
-          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
-        });
-
-    // 상태 가드: NOT_STARTED에서만 시작 가능
-    if (interview.getProgressStatus() != Interview.ProgressStatus.NOT_STARTED) {
-      log.warn("[InterviewService] 면접 시작 실패 - 시작 불가 상태: {}", interview.getProgressStatus());
-      throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.INTERVIEW_NOT_READY);
-    }
-
-    interview.setRelatedQuestion(requestDto.relatedQuestion());
-    interview.start();
-
-    Interview saved = interviewRepository.save(interview);
-    log.info("[InterviewService] 면접 시작 완료 - interviewId={}", saved.getInterviewId());
-    return InterviewResponseDto.of(saved);
-  }
-
-  @Override
-  @Transactional
-  public InterviewResponseDto end(Long interviewId) {
-    log.info("[InterviewService] 면접 종료 시도 - interviewId={}", interviewId);
-    Interview interview = interviewRepository.findById(interviewId).orElseThrow(() -> {
-      log.warn("[InterviewService] 면접 종료 실패 - 면접 없음 (id: {})", interviewId);
-      return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
-    });
-
-    interview.complete();
-    Interview saved = interviewRepository.save(interview);
-    log.info("[InterviewService] 면접 종료 완료 - interviewId={}", saved.getInterviewId());
-    return InterviewResponseDto.of(saved);
-  }
-
-  /**
-   * @deprecated FastAPI가 동기로 즉시 응답하므로 콜백이 불필요합니다. 워크플로우에서 자동으로 상태를 업데이트합니다.
-   */
-  @Deprecated(since = "1.0", forRemoval = true)
-  @Override
-  @Transactional
-  public InterviewResponseDto markReadyByResumeId(Long resumeId) {
-    log.info("[InterviewService] AI 완료 콜백 수신 - resumeId={}", resumeId);
-    Interview interview = interviewRepository.findByResumeResumeId(resumeId).orElseThrow(() -> {
-      log.warn("[InterviewService] 대기 전환 실패 - 면접 없음 (resumeId: {})", resumeId);
-      return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
-    });
-
-    interview.markReady();
-    Interview saved = interviewRepository.save(interview);
-    log.info("[InterviewService] 면접 대기 상태 전환 완료 - interviewId={}", saved.getInterviewId());
-    return InterviewResponseDto.of(saved);
-  }
-
-  @Override
-  @Transactional
-  public void createInterview(Resume resume) {
-    log.info("[InterviewService] 인터뷰 생성 시도 - resumeId={}", resume.getResumeId());
-
-    Interview savedInterview = Interview.builder()
-        .resume(resume)
-        .progressStatus(ProgressStatus.CREATING)
-        .relatedQuestion(false)
-        .build();
-
-    interviewRepository.save(savedInterview);
-    log.info("[InterviewService] 인터뷰 생성 완료 - interviewId={}", savedInterview.getInterviewId());
-
-  }
 
   @Override
   @Transactional
@@ -432,14 +348,6 @@ public class InterviewServiceImpl implements InterviewService {
   }
 
   @Override
-  public void resetInterview(Long interviewId) {
-    Interview interview = interviewRepository.findById(interviewId).orElseThrow(() -> {
-      return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
-    });
-    interview.markReady();
-  }
-
-  @Override
   public S3UploadInfo generateInterviewAudioUploadUrl(String fileName) {
     log.info("[InterviewService] 인터뷰 오디오 파일 업로드 URL 발급 시도");
 
@@ -452,6 +360,13 @@ public class InterviewServiceImpl implements InterviewService {
     log.info("[InterviewService] 업로드 URL 발급 완료 - s3Key: {}", uploadInfo.s3Key());
     return uploadInfo;
   }
+
+  @Override
+  public InterviewEndResponseDto endInterview(Long userId,
+      InterviewEndRequestDto interviewEndRequestDto) {
+    return null;
+  }
+
 }
 
 
