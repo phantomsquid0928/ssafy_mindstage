@@ -98,7 +98,8 @@ public class InterviewServiceImpl implements InterviewService {
           String presignedUrl = s3Util.generateDownloadPresignedUrl(question.getS3Key());
           return new InterviewQuestionResponseDto(
               question.getInterviewQuestionId(),
-              presignedUrl
+              presignedUrl,
+              question.getContent()
           );
         })
         .collect(Collectors.toList());
@@ -350,7 +351,8 @@ public class InterviewServiceImpl implements InterviewService {
 
     return new RelatedQuestionResponseDto(
         childQuestion.getInterviewQuestionId(),
-        childQuestionPresignedUrl
+        childQuestionPresignedUrl,
+        childQuestion.getContent()
     );
   }
 
