@@ -74,10 +74,18 @@ public class AiClient {
             .block();  // 동기 처리
     }
 
+
     /**
      * 면접 종료 API 호출
      */
     public AiEndInterviewResponse endInterview(AiEndInterviewInput input) {
+        // 요청 바디 로깅 (JSON)
+        try {
+            String requestJson = objectMapper.writeValueAsString(input);
+            log.info("[AiClient] /api/v1/interview/end 요청 바디: {}", requestJson);
+        } catch (Exception e) {
+            log.warn("[AiClient] /api/v1/interview/end 요청 바디 직렬화 실패: {}", e.getMessage());
+        }
         return postJson("/api/v1/interview/end", input, AiEndInterviewResponse.class)
             .block();  // 동기 처리
     }

@@ -3,7 +3,9 @@ package com.ssafy.s13p21b204.report.entity;
 import com.ssafy.s13p21b204.global.entity.ProgressStatus;
 import com.ssafy.s13p21b204.global.entity.Status;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -35,7 +37,7 @@ public class Report {
   private Map<String, Integer> scores = new HashMap<>();
 
   @Builder.Default
-  private Map<String, Integer> labels = new HashMap<>();
+  private List<List<Integer>> labels = new ArrayList<>();
 
   private String report;
 

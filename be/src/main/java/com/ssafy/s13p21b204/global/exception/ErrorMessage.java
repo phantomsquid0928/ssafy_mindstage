@@ -36,6 +36,7 @@ public class ErrorMessage {
   public static final String RESUME_NOT_FOUND = "자소서가 없습니다.";
   public static final String INTERVIEW_NOT_FOUND = "면접이 없습니다.";
   public static final String INTERVIEW_NOT_READY = "면접을 시작할 수 없는 상태입니다.";
+  public static final String INTERVIEW_NOT_IN_PROGRESS = "면접이 진행 중인 상태가 아닙니다.";
   public static final String INTERVIEW_QUESTIONS_NOT_FOUND = "면접 질문이 없습니다.";
   public static final String INTERVIEW_QUESTION_COUNT_MISMATCH = "질문 개수가 일치하지 않습니다.";
   public static final String INTERVIEW_QUESTIONS_NOT_GENERATED = "질문이 생성되지 않았습니다.";

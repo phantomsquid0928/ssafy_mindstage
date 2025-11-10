@@ -4,6 +4,8 @@ import com.ssafy.s13p21b204.answer.entity.Answer;
 import com.ssafy.s13p21b204.answer.repository.AnswerRepository;
 import com.ssafy.s13p21b204.global.entity.ProgressStatus;
 import com.ssafy.s13p21b204.global.fastapi.AiClient;
+import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewInput;
+import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewResponse;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewResponse;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiResumeQAItem;
@@ -12,18 +14,18 @@ import com.ssafy.s13p21b204.global.exception.ErrorMessage;
 import com.ssafy.s13p21b204.global.util.S3Util;
 import com.ssafy.s13p21b204.global.util.S3Util.S3UploadInfo;
 import com.ssafy.s13p21b204.interview.dto.InterviewEndRequestDto;
-import com.ssafy.s13p21b204.interview.dto.InterviewEndResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewReplyRequestDto;
 import com.ssafy.s13p21b204.interview.dto.RelatedQuestionResponseDto;
 import com.ssafy.s13p21b204.interview.entity.Interview;
 import com.ssafy.s13p21b204.interview.entity.InterviewQuestion;
 import com.ssafy.s13p21b204.interview.entity.Reply;
+import com.ssafy.s13p21b204.interview.event.InterviewEndedEvent;
 import com.ssafy.s13p21b204.interview.repository.InterviewQuestionRepository;
 import com.ssafy.s13p21b204.interview.repository.InterviewRepository;
 import com.ssafy.s13p21b204.interview.repository.ReplyRepository;
 import com.ssafy.s13p21b204.interview.service.InterviewService;
-import com.ssafy.s13p21b204.report.ReportService;
+import com.ssafy.s13p21b204.jobPosting.entity.JobPosting;
 import com.ssafy.s13p21b204.resume.entity.Resume;
 import com.ssafy.s13p21b204.resume.repository.ResumeRepository;
 import java.util.ArrayList;
@@ -34,6 +36,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,7 +53,7 @@ public class InterviewServiceImpl implements InterviewService {
   private final AnswerRepository answerRepository;
   private final AiClient aiClient;
   private final S3Util s3Util;
-  private final ReportService reportService;
+  private final ApplicationEventPublisher eventPublisher;
 
 
   @Override
@@ -113,16 +116,18 @@ public class InterviewServiceImpl implements InterviewService {
   @Transactional
   @Override
   public void registerReply(Long userId, InterviewReplyRequestDto interviewReplyRequestDto) {
-    log.info("[InterviewService] 꼬리질문 없는 답변 등록 시도 - questionId={}, s3Key={}", 
+    log.info("[InterviewService] 꼬리질문 없는 답변 등록 시도 - questionId={}, s3Key={}",
         interviewReplyRequestDto.questionId(), interviewReplyRequestDto.s3Key());
-    
+
     // Step 1: Redis 티켓 검증 (s3Key가 유효한 업로드 티켓인지 확인)
     s3Util.validateS3Ticket(interviewReplyRequestDto.s3Key());
     log.info("[InterviewService] S3 업로드 티켓 검증 완료 - s3Key: {}", interviewReplyRequestDto.s3Key());
-    
+
     // Step 2: InterviewQuestion 조회
-    InterviewQuestion parentQuestion = interviewQuestionRepository.findById(interviewReplyRequestDto.questionId()).orElseThrow(()->{
-      log.warn("[InterviewService] 꼬리질문 없는 답변 등록 실패 - 질문 없음 (questionId: {})", interviewReplyRequestDto.questionId());
+    InterviewQuestion parentQuestion = interviewQuestionRepository.findById(
+        interviewReplyRequestDto.questionId()).orElseThrow(() -> {
+      log.warn("[InterviewService] 꼬리질문 없는 답변 등록 실패 - 질문 없음 (questionId: {})",
+          interviewReplyRequestDto.questionId());
       return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.QUESTION_NOT_FOUND);
     });
 
@@ -135,26 +140,27 @@ public class InterviewServiceImpl implements InterviewService {
 
     Resume resume = interview.getResume();
     if (resume == null || !resume.getUserId().equals(userId)) {
-      log.warn("[InterviewService] 답변 등록 실패 - 접근 권한 없음 (userId: {}, resumeUserId: {})", 
+      log.warn("[InterviewService] 답변 등록 실패 - 접근 권한 없음 (userId: {}, resumeUserId: {})",
           userId, resume != null ? resume.getUserId() : null);
       throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
     }
 
     // Step 4: S3 key로 presigned URL 발급 (FastAPI에 전달할 용도)
     String preSignedUrl = s3Util.generateDownloadPresignedUrl(interviewReplyRequestDto.s3Key());
-    log.info("[InterviewService] Presigned URL 발급 완료 - s3Key: {}", interviewReplyRequestDto.s3Key());
-    
+    log.info("[InterviewService] Presigned URL 발급 완료 - s3Key: {}",
+        interviewReplyRequestDto.s3Key());
+
     // Step 5: FastAPI STT 엔드포인트 호출
     String convertedText = aiClient.transcribeAudio(preSignedUrl);
     log.info("[InterviewService] STT 변환 완료 - 변환된 텍스트 길이: {}", convertedText.length());
-    
+
     // Step 6: Reply 저장 (항상 새로 생성)
     Reply reply = Reply.builder()
         .interviewQuestion(parentQuestion)
         .content(convertedText)
         .s3Key(interviewReplyRequestDto.s3Key())
         .build();
-    
+
     replyRepository.save(reply);
     log.info("[InterviewService] 꼬리질문 없는 답변 등록 완료 - replyId={}, content 길이={}",
         reply.getReplyId(), convertedText.length());
@@ -264,7 +270,8 @@ public class InterviewServiceImpl implements InterviewService {
     );
 
     // FastAPI 요청 바디 로깅 (AiClient에서도 로깅하지만, 여기서도 로깅하여 확인)
-    log.info("[InterviewService] FastAPI 요청 준비 완료 - resumeQA 개수: {}, qnaHistory 개수: {}, latestWavFileUrl: {}, savedTtsFileUrl 개수: 1",
+    log.info(
+        "[InterviewService] FastAPI 요청 준비 완료 - resumeQA 개수: {}, qnaHistory 개수: {}, latestWavFileUrl: {}, savedTtsFileUrl 개수: 1",
         resumeQA.size(), qnaHistory.size(), latestWavFileUrl != null ? "있음" : "없음");
 
     AiInterviewResponse response = aiClient.answerInterview(aiInput);
@@ -362,9 +369,114 @@ public class InterviewServiceImpl implements InterviewService {
   }
 
   @Override
-  public InterviewEndResponseDto endInterview(Long userId,
+  @Transactional
+  public void endInterview(Long userId,
       InterviewEndRequestDto interviewEndRequestDto) {
-    return null;
+    log.info("[InterviewService] 인터뷰 종료 시도 - interviewId={}, userId={}", 
+        interviewEndRequestDto.interviewId(), userId);
+    
+    // 면접 존재 확인 및 권한 검증
+    Interview interview = interviewRepository.findById(interviewEndRequestDto.interviewId())
+        .orElseThrow(() -> {
+            log.warn("[InterviewService] 인터뷰 종료 실패 - 인터뷰 없음");
+            return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
+        });
+    
+    // 권한 확인: 본인의 면접인지 검증
+    Resume resume = interview.getResume();
+    if (resume == null || !resume.getUserId().equals(userId)) {
+        log.warn("[InterviewService] 인터뷰 종료 실패 - 접근 권한 없음");
+        throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    }
+    
+    // 상태 확인: IN_PROGRESS 상태일 때만 종료 가능
+    if (interview.getProgressStatus() != ProgressStatus.IN_PROGRESS) {
+        log.warn("[InterviewService] 인터뷰 종료 실패 - 진행 중이 아닌 상태: {} (interviewId: {})",
+            interview.getProgressStatus(), interviewEndRequestDto.interviewId());
+        throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.INTERVIEW_NOT_IN_PROGRESS);
+    }
+    
+    // Resume의 Answer 리스트 조회
+    List<Answer> answers = answerRepository.findByResumeId(resume.getResumeId());
+    
+    // Resume Q&A 배열 구성
+    List<AiResumeQAItem> resumeQA = new ArrayList<>();
+    for (int i = 0; i < answers.size(); i++) {
+        Answer answer = answers.get(i);
+        String num = String.valueOf(i + 1);
+        String question = answer.getQuestion().getContent();
+        String answerContent = answer.getContent() != null ? answer.getContent() : "";
+        
+        resumeQA.add(new AiResumeQAItem(
+            num,
+            question,
+            answerContent,
+            answerContent
+        ));
+    }
+    
+    // qna_history 구성 (모든 질문-답변 쌍들)
+    List<InterviewQuestion> allQuestions = interviewQuestionRepository
+        .findByInterviewId(interview.getInterviewId());
+    
+    // 질문-답변 매핑 생성 (질문 ID -> 답변)
+    Map<Long, String> questionAnswerMap = new HashMap<>();
+    for (InterviewQuestion question : allQuestions) {
+        Optional<Reply> replyOpt = replyRepository
+            .findByInterviewQuestionInterviewQuestionId(question.getInterviewQuestionId());
+        if (replyOpt.isPresent()) {
+            questionAnswerMap.put(question.getInterviewQuestionId(), replyOpt.get().getContent());
+        }
+    }
+    
+    // qna_history 구성 (부모 질문들만 포함)
+    List<Map<String, String>> qnaHistory = new ArrayList<>();
+    for (InterviewQuestion question : allQuestions) {
+        // 부모 질문만 포함 (parentQuestionId가 null인 것들)
+        if (question.getParentQuestionId() == null) {
+            Map<String, String> qaPair = new HashMap<>();
+            qaPair.put("question", question.getContent());
+            qaPair.put("answer", questionAnswerMap.getOrDefault(question.getInterviewQuestionId(), ""));
+            qnaHistory.add(qaPair);
+        }
+    }
+    
+    // JD presigned URL 발급
+    JobPosting jobPosting = resume.getJobPosting();
+    String jdPresignedUrl = "";
+    if (jobPosting != null && jobPosting.getS3PreferenceFileKey() != null 
+        && !jobPosting.getS3PreferenceFileKey().isBlank()) {
+        jdPresignedUrl = s3Util.generateDownloadPresignedUrl(jobPosting.getS3PreferenceFileKey());
+    }
+    
+    // FastAPI end 인터뷰 입력 데이터 구성
+    AiEndInterviewInput aiInput = AiEndInterviewInput.builder()
+        .jd(jdPresignedUrl)
+        .resume(resumeQA != null ? resumeQA : new ArrayList<>())
+        .qnaHistory(qnaHistory != null ? qnaHistory : new ArrayList<>())
+        .preflightUrls(interviewEndRequestDto.preflightUrls())
+        .build();
+    
+    log.info("[InterviewService] FastAPI end 요청 준비 완료 - resumeQA 개수: {}, qnaHistory 개수: {}, preflightUrls 개수: {}",
+        resumeQA.size(), qnaHistory.size(), interviewEndRequestDto.preflightUrls().size());
+    
+    // FastAPI end 엔드포인트 호출
+    AiEndInterviewResponse response = aiClient.endInterview(aiInput);
+    log.info("[InterviewService] FastAPI end 응답 수신 - status: {}", response.getStatus());
+    
+    // 면접 상태를 COMPLETED로 변경
+    interview.complete();
+    interviewRepository.save(interview);
+    log.info("[InterviewService] 인터뷰 상태 변경 완료 - COMPLETED (interviewId: {})", 
+        interview.getInterviewId());
+    
+    // 이벤트 발행 (트랜잭션 커밋 후 리스너가 비동기로 리포트 저장)
+    eventPublisher.publishEvent(
+        new InterviewEndedEvent(interview.getInterviewId(), response)
+    );
+    
+    log.info("[InterviewService] 인터뷰 종료 완료 및 리포트 저장 이벤트 발행 - interviewId={}", 
+        interview.getInterviewId());
   }
 
 }

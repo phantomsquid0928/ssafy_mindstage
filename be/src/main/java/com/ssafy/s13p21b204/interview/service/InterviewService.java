@@ -34,11 +34,6 @@ public interface InterviewService {
     RelatedQuestionResponseDto registerReplyWithRelatedQuestion(Long userId, InterviewReplyRequestDto interviewReplyRequestDto);
 
     /**
-     * 상태 초기화
-     */
-    void resetInterview(Long interviewId);
-
-    /**
      * 인터뷰 오디오 파일(.wav) 업로드용 Presigned URL 발급
      *
      * @param fileName 원본 파일명 (.wav 확장자 포함)
@@ -50,5 +45,5 @@ public interface InterviewService {
     /**
      * 면접 종료 및 리포트 생성
      */
-    InterviewEndResponseDto endInterview(Long userId, InterviewEndRequestDto interviewEndRequestDto);
+    void endInterview(Long userId, InterviewEndRequestDto interviewEndRequestDto);
 }
