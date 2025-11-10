@@ -108,7 +108,7 @@ class InterviewResponse(BaseModel):
 class EndInterviewResponse(BaseModel):
     status: str
     scores: Dict[str, int]
-    labels: List[Dict[str, int]]
+    labels: List[int]
     report: str
 
 from pathlib import Path
