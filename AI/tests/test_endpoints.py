@@ -154,4 +154,14 @@ def test_interview_end_with_jd_ocr(client):
     assert r.status_code == 200
     data = r.json()
     assert data["status"] == "success"
-    assert "report" in data["result"]
+    # Updated: response structure is flat, not nested under "result"
+    assert "scores" in data
+    assert "labels" in data
+    assert "report" in data
+    # Validate scores
+    assert isinstance(data["scores"], dict)
+    assert "Job_Competency" in data["scores"]
+    # Validate labels (should be List[int])
+    assert isinstance(data["labels"], list)
+    for label in data["labels"]:
+        assert isinstance(label, int)
