@@ -717,7 +717,8 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         "Previous Q&A:\n{qna}\n\n"
         "{kobert}"
         "Produce {n} questions in Korean as a numbered list.\n"
-        "Each question should clearly target one of the 5 NCS competencies above."
+        "Each question should clearly target one of the 5 NCS competencies above, but do not label them in question.\n"
+        "Ensure questions are diverse and non-repetitive.\n"
     )
 
     rendered = prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text, kobert=kobert_hint)
