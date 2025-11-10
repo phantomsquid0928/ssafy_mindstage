@@ -698,16 +698,26 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         logger.debug(f"Failed to prepare KoBERT hint: {e}")
 
     prompt = (
-        "You are an experienced technical interviewer.\n"
+        "You are an experienced technical interviewer conducting NCS (National Competency Standards) based interviews.\n"
         "Given the job description, candidate resume snippets, and prior Q&A,\n"
-        "generate {n} concise, relevant interview questions tailored to the role and candidate.\n"
-        "Return them as a numbered list.\n\n"
+        "generate {n} concise, relevant interview questions tailored to the role and candidate.\n\n"
+        "IMPORTANT: Ensure questions cover diverse NCS competency areas:\n"
+        "1. Job_Competency (직무수행능력): Technical skills, job-specific knowledge, problem-solving in work context\n"
+        "2. Communication (의사소통능력): Verbal/written communication, presentation, active listening, clarity\n"
+        "3. Teamwork_Leadership (팀워크 및 리더십): Collaboration, conflict resolution, leading teams, mentoring\n"
+        "4. Integrity (도덕성/윤리성): Ethics, honesty, responsibility, workplace values, professionalism\n"
+        "5. Adaptability (적응력/유연성): Handling change, learning new skills, stress management, flexibility\n\n"
+        "Strategy:\n"
+        "- Distribute questions across different competency areas (avoid focusing on just one area)\n"
+        "- Consider which competencies haven't been covered yet in the Q&A history\n"
+        "- Match question difficulty to the seniority level in the JD\n"
+        "- Use behavioral (past experience) and situational (hypothetical scenario) formats\n\n"
         "Job description:\n{jd}\n\n"
         "Resume snippets:\n{resume}\n\n"
         "Previous Q&A:\n{qna}\n\n"
         "{kobert}"
-        "Produce {n} questions.\n"
-        "use korean."
+        "Produce {n} questions in Korean as a numbered list.\n"
+        "Each question should clearly target one of the 5 NCS competencies above."
     )
 
     rendered = prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text, kobert=kobert_hint)
@@ -720,18 +730,26 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
 
             # Build chat-style prompts for instruction-tuned models
             system_prompt = (
-                "당신은 경험 많은 기술 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
+                "당신은 경험 많은 NCS(국가직무능력표준) 기반 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
                 "규칙:\n"
                 "- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
                 "- 한 줄에 한 개의 질문만 작성합니다.\n"
                 "- 서론/결론/설명/면책 조항/날짜 언급(예: 오늘 날짜, 특정 기준일)은 금지합니다.\n"
                 "- 각 질문은 문장 말미에 물음표를 포함합니다.\n"
+                "- 5가지 NCS 역량 영역을 고르게 다루세요:\n"
+                "  1. 직무수행능력 (Job_Competency): 기술적 역량, 문제해결\n"
+                "  2. 의사소통능력 (Communication): 대화, 발표, 경청\n"
+                "  3. 팀워크 및 리더십 (Teamwork_Leadership): 협업, 갈등해결, 리더십\n"
+                "  4. 도덕성/윤리성 (Integrity): 윤리, 책임감, 전문성\n"
+                "  5. 적응력/유연성 (Adaptability): 변화대응, 학습능력, 스트레스 관리\n"
             )
             user_prompt = (
                 f"Job description (JD):\n{jd_text}\n\n"
                 f"Resume snippets:\n{resume_text}\n\n"
                 f"Previous Q&A (recent first):\n{qna_text}\n\n"
-                f"Produce {n_questions} questions tailored to the JD and resume."
+                f"{kobert_hint}\n"
+                f"Produce {n_questions} questions tailored to the JD and resume.\n"
+                f"질문들이 서로 다른 NCS 역량 영역을 다루도록 하세요."
             )
 
             messages = [
@@ -791,9 +809,11 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 return questions[:n_questions]
             # Direct GMS fallback
             system_prompt = (
-                "당신은 경험 많은 기술 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
+                "당신은 경험 많은 NCS(국가직무능력표준) 기반 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
                 "규칙:\n- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
-                "- 한 줄에 한 개의 질문만 작성합니다.\n- 서론/결론/설명/면책 조항/날짜 언급은 금지합니다.\n- 각 질문은 물음표로 끝냅니다."
+                "- 한 줄에 한 개의 질문만 작성합니다.\n- 서론/결론/설명/면책 조항/날짜 언급은 금지합니다.\n"
+                "- 각 질문은 물음표로 끝냅니다.\n"
+                "- 5가지 NCS 역량(직무수행능력, 의사소통능력, 팀워크/리더십, 도덕성/윤리성, 적응력/유연성)을 고르게 다루세요."
             )
             user_prompt = rendered
             resp_text = _chat_completion_via_gms([
@@ -806,7 +826,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
             # fallback to deterministic generator on any failure
             logger.warning(f"LangChain/LLM generation failed: {e}")
 
-    # Fallback deterministic generator: pick keywords and produce templates
+    # Fallback deterministic generator: pick keywords and produce NCS-aligned templates
     # simple keyword extraction from jd and resume
     combined = (jd_text + " " + resume_text).lower()
     keywords = []
@@ -814,39 +834,53 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         if tok in combined and tok not in keywords:
             keywords.append(tok)
 
-    # Generate questions
+    # Generate questions mapped to NCS competencies
     templates = []
     
-    # Technical questions (strict interviewer - 0)
+    # 1. Job_Competency (직무수행능력) - Technical/domain-specific questions
     if "python" in keywords:
-        templates.append("Tell me about a challenging Python project you worked on and what you learned.")
+        templates.append("파이썬을 사용한 프로젝트에서 가장 어려웠던 기술적 문제와 해결 방법을 설명해주세요.")
         
     if "sql" in keywords:
-        templates.append("Describe a difficult query or database design problem you solved.")
+        templates.append("데이터베이스 설계나 쿼리 최적화와 관련하여 해결했던 복잡한 문제를 설명해주세요.")
         
     if "aws" in keywords:
-        templates.append("What's your experience deploying services on AWS? Which services did you use and why?")
+        templates.append("AWS 서비스를 활용한 경험이 있다면, 어떤 서비스를 사용했고 왜 선택했는지 설명해주세요.")
         
     if "ml" in keywords:
-        templates.append("Explain a machine learning project you completed and how you validated its performance.")
+        templates.append("머신러닝 프로젝트에서 모델 성능을 어떻게 검증하고 개선했는지 설명해주세요.")
         
     if "react" in keywords:
-        templates.append("How do you structure a React application for maintainability and performance?")
+        templates.append("React 애플리케이션을 유지보수 가능하고 성능 좋게 구조화하는 방법을 설명해주세요.")
         
     if "docker" in keywords or "k8s" in keywords:
-        templates.append("Describe your experience containerizing applications and running them in production.")
+        templates.append("컨테이너화된 애플리케이션을 프로덕션에서 운영한 경험을 설명해주세요.")
         
-
-    # Behavioral questions (friendly interviewer - 1)
+    # 2. Communication (의사소통능력)
+    templates.append("비기술 팀원에게 복잡한 기술적 개념을 설명해야 했던 경험을 공유해주세요.")
+    
+    # 3. Teamwork_Leadership (팀워크 및 리더십)
     if "team" in keywords or "lead" in keywords:
-        templates.append("Can you share an example of how you handled team challenges and helped deliver successfully?")
-        
-
-    # If not enough templates, add generic behavioral/role-fit questions (friendly - 1)
+        templates.append("팀 내 갈등 상황을 어떻게 해결했고, 프로젝트를 성공적으로 완수했는지 사례를 공유해주세요.")
+    else:
+        templates.append("팀 프로젝트에서 의견 충돌이 있었을 때 어떻게 협력하여 해결했는지 말씀해주세요.")
+    
+    # 4. Integrity (도덕성/윤리성)
+    templates.append("업무 중 윤리적 딜레마나 어려운 결정을 내려야 했던 경험이 있다면 공유해주세요.")
+    
+    # 5. Adaptability (적응력/유연성)
+    templates.append("익숙하지 않은 새로운 기술을 빠르게 학습하고 적용해야 했던 경험을 설명해주세요.")
+    
+    # If not enough templates, add more diverse NCS questions
+    additional_ncs_questions = [
+        "프로젝트 일정이 촉박한 상황에서 스트레스를 어떻게 관리하셨나요?",  # Adaptability
+        "다른 부서와 협업하여 목표를 달성했던 경험을 말씀해주세요.",  # Teamwork_Leadership
+        "고객이나 동료의 피드백을 받고 업무 방식을 개선한 사례가 있나요?",  # Communication
+        "이 직무에 지원하게 된 동기와 본인의 강점이 어떻게 부합하는지 설명해주세요.",  # Job_Competency
+    ]
+    
     while len(templates) < n_questions:
-        templates.append(
-            "Why are you interested in this role and how does your background make you a good fit?"
-        )
+        templates.extend(additional_ncs_questions)
         
 
     # Return questions only (consistent return type)
