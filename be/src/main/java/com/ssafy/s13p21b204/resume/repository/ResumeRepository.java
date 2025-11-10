@@ -26,12 +26,12 @@ public interface ResumeRepository extends JpaRepository<Resume, Long> {
   Optional<Resume> findByIdWithJobPostingAndCompany(@Param("resumeId") Long resumeId);
 
   /**
-   * 본인의 자소서 목록을 Interview ID와 함께 조회 (fetch join 사용)
+   * 본인의 자소서 목록을 Interview ID와 ProgressStatus와 함께 조회 (fetch join 사용)
    * DTO Projection을 사용하여 타입 안전성 보장
    * Interview가 없는 경우 null 반환
    */
   @Query("""
-      SELECT r as resume, i.interviewId as interviewId
+      SELECT r as resume, i.interviewId as interviewId, i.progressStatus as progressStatus
       FROM Resume r 
       LEFT JOIN FETCH r.jobPosting jp 
       LEFT JOIN FETCH jp.company 

@@ -7,6 +7,7 @@ import com.ssafy.s13p21b204.resume.dto.ResumeResponseDto;
 import com.ssafy.s13p21b204.resume.service.ResumeService;
 import com.ssafy.s13p21b204.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -144,6 +145,7 @@ public class ResumeController {
   @GetMapping("/{resumeId}")
   public ResponseEntity<ApiResult<ResumeDetailWrapperDto>> getResume(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @Parameter(description = "자소서 ID", example = "1", required = true)
       @PathVariable Long resumeId) {
     return ResponseEntity.ok(ApiResult.success(resumeService.getResume(userPrincipal.getUserId(), resumeId)));
   }
@@ -179,6 +181,7 @@ public class ResumeController {
   @DeleteMapping("/{resumeId}")
   public ResponseEntity<ApiResult<Void>> deleteResume(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @Parameter(description = "자소서 ID", example = "1", required = true)
       @PathVariable Long resumeId) {
     resumeService.deleteResume(userPrincipal.getUserId(), resumeId);
     return ResponseEntity.ok(ApiResult.success(null));
