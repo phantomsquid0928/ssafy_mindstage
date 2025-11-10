@@ -27,7 +27,7 @@ public record HeartbeatResponseDto(
 ) {
   public static HeartbeatResponseDto from(Heartbeat heartbeat) {
     return new HeartbeatResponseDto(
-        heartbeat.getId(),
+        heartbeat.getHeartBeatId(),
         heartbeat.getInterviewId(),
         heartbeat.getBpm(),
         heartbeat.getMeasuredAt(),

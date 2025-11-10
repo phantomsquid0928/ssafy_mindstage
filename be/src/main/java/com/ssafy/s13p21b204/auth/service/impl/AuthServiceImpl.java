@@ -112,7 +112,7 @@ public class AuthServiceImpl implements AuthService {
     // 리프레시 토큰이 없는 경우
     if (refreshToken == null || refreshToken.isBlank()) {
       log.warn("[AuthService] 토큰 재발급 실패 - 리프레시 토큰 없음");
-      throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.MISSING_REFRESH_TOKEN);
+      throw ApiException.of(HttpStatus.UNAUTHORIZED, ErrorMessage.MISSING_REFRESH_TOKEN);
     }
 
     // 리프레시 토큰 유효성 검증
@@ -192,7 +192,7 @@ public class AuthServiceImpl implements AuthService {
     // 기존 비밀번호 일치 여부 확인
     if (!passwordEncoder.matches(changePasswordDto.oldPassword(), user.getPassword())) {
       log.warn("[AuthService] 비밀번호 변경 실패 - 기존 비밀번호 불일치");
-      throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.INVALID_PASSWORD);
+      throw ApiException.of(HttpStatus.UNAUTHORIZED, ErrorMessage.INVALID_PASSWORD);
     }
     
     // 새 비밀번호가 기존 비밀번호와 동일한지 확인

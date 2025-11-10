@@ -49,7 +49,7 @@ public class ResumeServiceImpl implements ResumeService {
 
         if (!jobPosting.getStatus().equals(Status.ACTIVE)) {
             log.warn("[ResumeService] 자소서 등록 실패 - 만료된 채용공고");
-            throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.JOB_POSTING_EXPIRED);
+            throw ApiException.of(HttpStatus.GONE, ErrorMessage.JOB_POSTING_EXPIRED);
         }
 
         // 자소서 생성 및 저장
