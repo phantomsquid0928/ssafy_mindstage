@@ -13,7 +13,7 @@ public interface HeartbeatRepository extends MongoRepository<Heartbeat, String> 
   List<Heartbeat> findByInterviewIdOrderByMeasuredAtAsc(Long interviewId);
 
   // 특정 사용자의 모든 심박수 데이터 조회 (최근순)
-  List<Heartbeat> findByUserIdOrderByMeasuredAtDesc(Long userId);
+//  List<Heartbeat> findByUserIdOrderByMeasuredAtDesc(Long userId);
 
   // 면접 ID로 데이터 개수 카운트
   long countByInterviewId(Long interviewId);

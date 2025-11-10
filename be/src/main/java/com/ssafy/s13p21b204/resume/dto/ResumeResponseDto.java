@@ -17,25 +17,34 @@ public record ResumeResponseDto(
     Part part,
 
     @Schema(description = "자소서 작성일", example = "2025-11-04T15:30:00")
-    LocalDateTime createdAt
+    LocalDateTime createdAt,
+
+    @Schema(description = "인터뷰 ID (인터뷰가 생성되지 않은 경우 null)", example = "1")
+    Long interviewId
 ) {
   /**
    * Resume 엔티티를 DTO로 변환
    */
   public static ResumeResponseDto from(Resume resume) {
-    // null 안전성 체크
-    if (resume.getJobPosting() == null) {
-      throw new IllegalStateException("자소서에 채용공고 정보가 없습니다.");
-    }
-    if (resume.getJobPosting().getCompany() == null) {
-      throw new IllegalStateException("채용공고에 회사 정보가 없습니다.");
-    }
-
     return new ResumeResponseDto(
         resume.getResumeId(),
         resume.getJobPosting().getCompany().getName(),
         resume.getJobPosting().getPart(),
-        resume.getCreatedAt()
+        resume.getCreatedAt(),
+        null  // Interview ID는 별도로 전달 필요
+    );
+  }
+
+  /**
+   * Resume과 Interview ID를 함께 받아 DTO로 변환
+   */
+  public static ResumeResponseDto from(Resume resume, Long interviewId) {
+    return new ResumeResponseDto(
+        resume.getResumeId(),
+        resume.getJobPosting().getCompany().getName(),
+        resume.getJobPosting().getPart(),
+        resume.getCreatedAt(),
+        interviewId
     );
   }
 

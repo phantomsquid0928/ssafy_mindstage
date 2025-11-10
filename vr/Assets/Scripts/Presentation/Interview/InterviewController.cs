@@ -5,11 +5,14 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
+using UnityEngine.Networking;
 using UnityEngine.UI;
 using UnityEngine.XR;
 using UnityEngine.XR.Interaction.Toolkit.UI;
@@ -31,6 +34,8 @@ namespace App.Presentation.Interview
         public GameObject vrCanvas;     // World Space
         public GameObject desktopCanvas;// Screen Space
 
+        public Button btnBack;
+
         [Header("Config")]
         [Min(0f)] public float askHoldSeconds = 2f;
         public float prepSeconds = 3f;
@@ -41,6 +46,7 @@ namespace App.Presentation.Interview
         InterviewSet _set;
         ITtsProvider _tts;
         ISttService _stt;
+        readonly List<(int qid, string url, AudioClip clip)> _qclips = new();
         //IS3Service _s3;
         readonly List<string> _uploadedFileKeys = new();
         readonly List<(string fileKey, string fileName)> _uploaded = new();
@@ -62,113 +68,419 @@ namespace App.Presentation.Interview
 
         void Start()
         {
-            _tts = ServiceHub.Resolve<ITtsProvider>();
-            _stt = ServiceHub.Resolve<ISttService>();
+            //_tts = ServiceHub.Resolve<ITtsProvider>();
+            //_stt = ServiceHub.Resolve<ISttService>();
             //_s3 = ServiceHub.Resolve<IS3Service>();
 
+            btnBack.onClick.AddListener(async () =>
+            {
+                await SceneLoader.LoadSingleAsync(SceneIds.InterviewPrepare);
+            });
+
             _session = new InterviewSession { sessionId = System.Guid.NewGuid().ToString(), prepSeconds = prepSeconds, answerSeconds = answerSeconds };
-            _set = DummySet(); // 실제론 Resume 매핑 확인 후 자동 선택/스킵
 
-            SetupUIMode();
-
-            Run().Forget();    // fire-and-forget Task
+            //SetupUIMode();
+            Run().Forget();
         }
 
         async Task Run()
         {
             _state = InterviewState.Init;
-            // 1) 장치/네트워크 체크(지금은 마이크만)
-            _state = InterviewState.DeviceCheck;
-            if (string.IsNullOrEmpty(mic.selectedDevice))
+
+            // 0) 먼저 interviewId 유효성 확인
+            var interviewId = App.Presentation.Interview.InterviewStartContext.InterviewId;
+            if (interviewId <= 0)
             {
-                ShowBanner("마이크가 감지되지 않았습니다. [설정 > 마이크 테스트]에서 확인하세요.");
+                ShowBanner("면접 ID가 없습니다. 준비화면에서 질문 세트를 선택해주세요.");
                 return;
             }
+
+            // 1) 마이크 체크  (기존: string.IsNullOrEmpty(mic.selectedDevice) 만 검사 → 조기 종료)
+            _state = InterviewState.DeviceCheck;
+
+            var devices = Microphone.devices;
+            if (devices == null || devices.Length == 0)
+            {
+                ShowBanner("연결된 마이크가 없습니다. 장치를 연결한 뒤 다시 시도하세요.");
+                return;
+            }
+
+            // 선택 장치가 없거나 현재 시스템에 없는 값이면 기본 장치 사용
+            if (string.IsNullOrEmpty(mic.selectedDevice) || !devices.Contains(mic.selectedDevice))
+            {
+                // 빈 문자열이면 Microphone.Start가 기본 마이크를 사용합니다.
+                mic.selectedDevice = string.Empty;
+            }
+
             HideBanner();
 
-            // 2) 세트 선택(매핑 있다 가정 → 스킵)
-            _state = InterviewState.SelectSetOrSkip;
-            _session.setId = _set.id;
-
-            for (_session.index = 0; _session.index < _set.items.Length; _session.index++)
+            // 2) 질문 오디오(.wav) presigned 목록 가져와서 선 로드
+            try
             {
-                var q = _set.items[_session.index];
+                hudText.text = "질문 오디오를 불러오는 중...";
+                Debug.Log($"[Interview] fetch presigned: interviewId={interviewId}");
+                var items = await FetchPresignedQuestionUrls(interviewId);
+                if (items == null || items.Length == 0)
+                {
+                    ShowBanner("재생할 질문이 없습니다.");
+                    return;
+                }
 
-                // 3) 질문(TTS 자리) - 지금은 비프 + 자막
+                // 900초 만료 대비: 시작 시 전부 다운로드해 메모리에 보관
+                foreach (var it in items)
+                {
+                    var clip = await DownloadWavClip(it.preSignedUrl);
+                    if (clip == null) throw new System.Exception("오디오 다운로드 실패");
+                    _qclips.Add((it.interviewQuestionId, it.preSignedUrl, clip));
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogException(ex);
+                ShowBanner("질문 오디오를 불러오지 못했습니다.");
+                return;
+            }
+
+            // 3) 질문별 루프
+            for (_session.index = 0; _session.index < _qclips.Count; _session.index++)
+            {
+                var total = _qclips.Count;
+                var q = _qclips[_session.index];
+
+                // 질문 오디오 재생
                 _state = InterviewState.Asking;
-                hudText.text = $"질문 {_session.index + 1}/{_set.items.Length}\n\n{q.text}";
-                var clip = _tts.Synthesize(q.text);
-                voiceSource.PlayOneShot(clip);
-                await Task.Delay(Mathf.CeilToInt(askHoldSeconds * 1000f));
+                hudText.text = $"질문 {_session.index + 1}/{total}";
+                await PlayClipWithTimeout(q.clip);
 
-                // 4) 준비 타이머
+
+                // 준비 카운트다운
                 _state = InterviewState.PrepCountdown;
                 await Countdown(_session.prepSeconds, "곧 답변을 시작합니다... {0}s");
 
                 hudText.text = "답변해주세요";
 
-                // 5) 답변 녹음
+                // 답변 녹음
                 _state = InterviewState.Recording;
                 progressBar.value = 0f;
+
+                mic.StopMetering();
+
                 mic.StartRecord();
+
+                Debug.Log($"[Mic] StartRecord dev='{mic.selectedDevice}', isRec={mic.IsRecording}, devices=[{string.Join(", ", Microphone.devices)}]");
+
                 float t = 0f;
                 while (t < _session.answerSeconds)
                 {
                     await Task.Yield();
                     t += Time.deltaTime;
                     progressBar.value = t / _session.answerSeconds;
-                    // (선택) A/B 버튼/키보드로 조기 종료 가능하도록 후처리
-                    if (Input.GetKeyDown(KeyCode.Space)) break;
+                    if (Input.GetKeyDown(KeyCode.Space)) break; // 스페이스로 조기 종료
                 }
-
                 var ac = mic.StopRecord(recordingTailSeconds);
+                
                 if (ac == null)
                 {
                     ShowBanner("녹음에 실패했습니다. 마이크 설정을 확인해주세요.");
                     await Task.Delay(1200);
                     HideBanner();
-                    continue; // 다음 질문으로
+                    continue;
                 }
 
-                // 6) 업로드(더미 STT) + 로깅
+                // 로컬 저장만 수행
                 _state = InterviewState.Uploading;
-                hudText.text = "분석 중...";
+                hudText.text = "저장 중...";
                 var wav = mic.ToWavBytes(ac);
-                if (saveLocalRecordings)
+                var baseName = $"{_session.sessionId}_q{_session.index + 1}";
+                SaveWav(wav, baseName);
+
+                string s3Key = null;
+
+                // 업로드 presign → S3 PUT → 서버 등록
+                try
                 {
-                    string baseName = $"{_session.sessionId}_q{_session.index + 1}";
-                    SaveWav(wav, baseName);
+                    hudText.text = "업로드 준비 중...";
+                    var fileName = baseName + ".wav";                 
+                    var (putUrl, _s3Key) = await RequestUploadPresignAsync(fileName);
+                    s3Key = _s3Key;     
+
+                    hudText.text = "업로드 중...";
+                    await UploadBytesToPresignedAsync(putUrl, wav, "audio/wav");
+
+                    // ---- 꼬리질문 플로우 ----
+                    if (App.Presentation.Interview.InterviewStartContext.Followups)
+                    {
+                        try
+                        {
+                            hudText.text = "꼬리질문 생성 중...";
+                            // 메인 답변 업로드에 사용한 s3Key를 그대로 사용해서 꼬리질문 요청
+                            // 예: try 블록 시작 전에 string s3Key = null; 로 선언해두고, presign 응답에서 대입.
+                            // 아래는 s3Key 변수가 있다고 가정:
+                            var (rqid, rurl) = await RequestRelatedAsync(q.qid, s3Key);
+
+                            hudText.text = "꼬리질문 재생 준비...";
+                            var rclip = await DownloadWavClip(rurl);
+
+                            // 꼬리질문 재생
+                            _state = InterviewState.Asking;
+                            await PlayClipWithTimeout(rclip);
+
+                            // (선택) 짧은 준비시간
+                            _state = InterviewState.PrepCountdown;
+                            await Countdown(Mathf.Min(3f, _session.prepSeconds), "곧 답변을 시작합니다... {0}s");
+
+                            // 꼬리질문 답변 녹음
+                            _state = InterviewState.Recording;
+                            progressBar.value = 0f;
+                            mic.StopMetering();
+                            mic.StartRecord();
+
+                            float rt = 0f;
+                            while (rt < _session.answerSeconds)
+                            {
+                                await Task.Yield();
+                                rt += Time.deltaTime;
+                                progressBar.value = rt / _session.answerSeconds;
+                                if (Input.GetKeyDown(KeyCode.Space)) break;
+                            }
+                            var rac = mic.StopRecord(recordingTailSeconds);
+                            if (rac == null) throw new Exception("Follow-up recording failed.");
+
+                            // 저장 + 업로드 + 서버 등록(※ rqid 사용)
+                            _state = InterviewState.Uploading;
+                            var rwav = mic.ToWavBytes(rac);
+                            var rbase = $"{_session.sessionId}_q{_session.index + 1}_followup";
+                            SaveWav(rwav, rbase);
+
+                            hudText.text = "업로드 준비 중...";
+                            var (rPut, rKey) = await RequestUploadPresignAsync(rbase + ".wav");
+
+                            hudText.text = "업로드 중...";
+                            await UploadBytesToPresignedAsync(rPut, rwav, "audio/wav");
+
+                            hudText.text = "서버 등록 중...";
+                            await NotifyAnswerUploadedAsync(rqid, rKey);
+                            Debug.Log($"[Interview] Follow-up uploaded & registered: qid={rqid}, s3Key={rKey}");
+                        }
+                        catch (Exception ex)
+                        {
+                            // 실패 시 바로 다음 메인 문항으로 진행
+                            Debug.LogWarning($"[Interview] Follow-up skipped: {ex.Message}");
+                            ShowBanner("꼬리질문 생성/처리에 실패했습니다. 다음 질문으로 넘어갑니다.");
+                            await Task.Delay(900);
+                            HideBanner();
+                        }
+                    }
+                    else
+                    {
+                        hudText.text = "서버 등록 중...";
+                        await NotifyAnswerUploadedAsync(q.qid, s3Key);
+                        Debug.Log($"[Interview] Uploaded & registered: qid={q.qid}, s3Key={s3Key}");
+                    }
+
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                    ShowBanner("업로드에 실패했지만 로컬 저장은 완료되었습니다.");
+                    await Task.Delay(1200);
+                    HideBanner();
                 }
 
-                // S3 업로드 호출(질문 인덱스는 1부터 표기)
-                //int qIndex = _session.index + 1;
-
-                // 업로드와 STT를 병렬로 수행(둘 다 실패 없이 끝나야 다음 단계)
-                //var uploadTask = UploadAnswerWav(wav, qIndex);
-                var sttTask = _stt.UploadAndTranscribe(wav, mic.sampleRate);
-
-                //await System.Threading.Tasks.Task.WhenAll(uploadTask, sttTask);
-
-                // 필요하면 반환된 fileKey 사용 가능
-                //var fileKey = uploadTask.Result;
-                var text = sttTask.Result;
-
-                Debug.Log($"[Interview] Q:{_set.items[_session.index].id} STT: {text}");
-
-                // (옵션) 7) 꼬리 질문 - 더미에서는 스킵
-                // _state = InterviewState.FollowUpOptional;
-
-                // 8) 다음/종료
+                // 다음 진행
                 _state = InterviewState.NextOrEnd;
                 hudText.text = "다음 질문으로 이동합니다...";
                 await Task.Delay(400);
             }
 
-            //await DownloadAllUploadedAsync();
-
-            // 세션 종료 → 결과 목록(또는 메인)로
-            await SceneLoader.LoadSingleAsync(SceneIds.ResumeList); // 임시 복귀
+            // 세션 종료 후 이동 (임시: 이력서 목록)
+            await SceneLoader.LoadSingleAsync(SceneIds.ResumeList);
         }
+
+        // presigned 응답 DTO
+        [System.Serializable] class PresignedItem { public int interviewQuestionId; public string preSignedUrl; }
+        [System.Serializable] class ArrayEnvelope<T> { public bool success; public string message; public int code; public T[] data; }
+
+        async Task<PresignedItem[]> FetchPresignedQuestionUrls(int interviewId)
+        {
+            string path = $"/api/Interview/{interviewId}/questions/presigned-urls";
+            var url = App.Infra.HttpClientBase.BaseUrl + path;
+
+            // 자동 재발급 + 1회 재시도 포함
+            var (status, text, result, error) = await App.Infra.HttpClientBase.GetAuto(url, auth: true);
+
+            if (result != UnityWebRequest.Result.Success || status >= 400)
+                throw new System.Exception($"GET {status} {error}\n{text}");
+
+            var env = JsonUtility.FromJson<ArrayEnvelope<PresignedItem>>(text);
+            if (env == null || env.data == null) return System.Array.Empty<PresignedItem>();
+
+            return env.data;
+        }
+
+
+
+        async Task<AudioClip> DownloadWavClip(string url)
+        {
+            using var uwr = UnityWebRequest.Get(url);
+            uwr.downloadHandler = new DownloadHandlerBuffer();
+            var op = uwr.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+
+            if (uwr.result != UnityWebRequest.Result.Success || uwr.responseCode >= 400)
+                throw new System.Exception($"Audio GET failed: {uwr.responseCode} {uwr.error}\n{uwr.downloadHandler?.text}");
+
+            var data = uwr.downloadHandler.data;
+            if (data == null || data.Length < 44)
+                throw new System.Exception("Audio GET returned empty/too small body.");
+
+            // 1) WAV 수동 디코드 시도(PCM16 또는 IEEE float32 지원)
+            if (TryDecodeWav(data, out var clip))
+            {
+                clip.name = "InterviewQuestion";
+                return clip;
+            }
+
+            // 2) 혹시 MP3/OGG인데 확장자만 .wav 인 경우를 대비한 폴백
+            using (var uwr2 = UnityWebRequestMultimedia.GetAudioClip(url, AudioType.MPEG))
+            {
+                var op2 = uwr2.SendWebRequest(); while (!op2.isDone) await Task.Yield();
+                if (uwr2.result == UnityWebRequest.Result.Success)
+                {
+                    var c = DownloadHandlerAudioClip.GetContent(uwr2);
+                    c.name = "InterviewQuestion";
+                    return c;
+                }
+            }
+            using (var uwr3 = UnityWebRequestMultimedia.GetAudioClip(url, AudioType.OGGVORBIS))
+            {
+                var op3 = uwr3.SendWebRequest(); while (!op3.isDone) await Task.Yield();
+                if (uwr3.result == UnityWebRequest.Result.Success)
+                {
+                    var c = DownloadHandlerAudioClip.GetContent(uwr3);
+                    c.name = "InterviewQuestion";
+                    return c;
+                }
+            }
+
+            // 3) 디버깅용 덤프
+            var dump = Path.Combine(Application.persistentDataPath, "bad_question_audio.bin");
+            File.WriteAllBytes(dump, data);
+            throw new System.Exception($"Unsupported audio format (not PCM16/Float32). Dumped: {dump}");
+        }
+
+        // ---- WAV 파서: PCM16 / IEEE Float32 지원 ----
+        static bool TryDecodeWav(byte[] bytes, out AudioClip clip)
+        {
+            clip = null;
+            // RIFF/WAVE 매직 체크
+            if (Encoding.ASCII.GetString(bytes, 0, 4) != "RIFF") return false;
+            if (Encoding.ASCII.GetString(bytes, 8, 4) != "WAVE") return false;
+
+            int pos = 12;
+            int channels = 1, sampleRate = 44100, bitsPerSample = 16, audioFormat = 1;
+            int dataPos = -1, dataSize = 0;
+
+            // chunk 탐색
+            while (pos + 8 <= bytes.Length)
+            {
+                string id = Encoding.ASCII.GetString(bytes, pos, 4);
+                int size = System.BitConverter.ToInt32(bytes, pos + 4);
+                pos += 8;
+
+                if (id == "fmt ")
+                {
+                    audioFormat = System.BitConverter.ToInt16(bytes, pos + 0);   // 1=PCM, 3=float
+                    channels = System.BitConverter.ToInt16(bytes, pos + 2);
+                    sampleRate = System.BitConverter.ToInt32(bytes, pos + 4);
+                    bitsPerSample = System.BitConverter.ToInt16(bytes, pos + 14);
+                }
+                else if (id == "data")
+                {
+                    dataPos = pos;
+                    dataSize = size;
+                    break;
+                }
+                pos += size;
+            }
+            if (dataPos < 0 || dataPos + dataSize > bytes.Length) return false;
+
+            int frames; float[] samples;
+            if (audioFormat == 1 && bitsPerSample == 16) // PCM16
+            {
+                frames = dataSize / 2;
+                samples = new float[frames];
+                int si = 0;
+                for (int i = 0; i < dataSize; i += 2)
+                {
+                    short s = System.BitConverter.ToInt16(bytes, dataPos + i);
+                    samples[si++] = s / 32768f;
+                }
+                frames /= channels;
+            }
+            else if (audioFormat == 3 && bitsPerSample == 32) // IEEE float32
+            {
+                frames = dataSize / 4;
+                samples = new float[frames];
+                Buffer.BlockCopy(bytes, dataPos, samples, 0, dataSize);
+                frames /= channels;
+            }
+            else
+            {
+                return false; // 다른 포맷(ALaw/μLaw/PCM24 등) → 지원 안함
+            }
+
+            clip = AudioClip.Create("WAV", frames, channels, sampleRate, false);
+            clip.SetData(samples, 0);
+            return true;
+        }
+
+        async Task WaitWhilePlaying()
+        {
+            // 질문 음성 재생이 모두 끝날 때까지 대기
+            while (voiceSource != null && voiceSource.isPlaying)
+                await Task.Yield();
+        }
+
+        async Task PlayClipWithTimeout(AudioClip clip)
+        {
+            if (clip == null)
+            {
+                Debug.LogWarning("[Interview] Null clip. Skipping play.");
+                return;
+            }
+
+            // 안전 설정
+            voiceSource.loop = false;         // ❗ 무한재생 방지
+            voiceSource.spatialBlend = 0f;    // 2D로 (3D 공간에서 안 들리는 경우 방지)
+            voiceSource.Stop();
+            voiceSource.clip = clip;
+
+            Debug.Log($"[Interview] Play Q{_session.index + 1}: len={clip.length:F2}s, ch={clip.channels}, rate={clip.frequency}");
+
+            // 오디오 리스너가 없으면 임시로 추가(소리는 안나도 진행은 하도록)
+            if (FindObjectOfType<AudioListener>() == null && Camera.main != null)
+                Camera.main.gameObject.AddComponent<AudioListener>();
+
+            voiceSource.Play();
+
+            // 길이에 기반해 대기하되, 상한/하한을 둡니다.
+            float expected = Mathf.Max(0.01f, clip.length);
+            float timeout = Mathf.Clamp(expected * 1.5f, 3f, 30f);  // 최소 3초, 최대 30초
+            float start = Time.realtimeSinceStartup;
+
+            while (voiceSource != null && voiceSource.isPlaying)
+            {
+                if (Time.realtimeSinceStartup - start > timeout)
+                {
+                    Debug.LogWarning($"[Interview] Audio timeout reached ({timeout:F1}s). Forcing continue.");
+                    voiceSource.Stop();
+                    break;
+                }
+                await System.Threading.Tasks.Task.Yield();
+            }
+        }
+
 
         async Task Countdown(float seconds, string fmt)
         {
@@ -237,48 +549,79 @@ namespace App.Presentation.Interview
             return path;
         }
 
-        /*
-        async Task<string> UploadAnswerWav(byte[] wavBytes, int qIndex)
+        // 업로드 presign 응답 DTO
+        [Serializable] class UploadPresignEnv { public bool success; public string message; public int code; public UploadPresignData data; }
+        [Serializable] class UploadPresignData { public string presignedUrl; public string s3Key; public long expirationSeconds; }
+
+        // presign(업로드용) 요청 → url, s3Key 반환
+        async Task<(string url, string s3Key)> RequestUploadPresignAsync(string fileName)
         {
-            string clientKeyGuess = $"interview/{_session.sessionId}/q{qIndex:D2}.wav";
-            var pre = await _s3.GetPresignedUrlAsync("PUT", clientKeyGuess, "audio/wav");
-            await _s3.UploadWithPresignedUrlAsync(wavBytes, pre);
+            string path = $"/api/Interview/presigned-url?fileName={UnityWebRequest.EscapeURL(fileName)}";
+            var url = App.Infra.HttpClientBase.BaseUrl + path;
 
-            var serverFileKey = string.IsNullOrEmpty(pre.fileKey) ? clientKeyGuess : pre.fileKey;
-            var serverFileName = System.IO.Path.GetFileName(serverFileKey);
+            var (status, text, result, error) = await App.Infra.HttpClientBase.PostJsonAuto(url, json: null, auth: true);
+            if (result != UnityWebRequest.Result.Success || status >= 400)
+                throw new Exception($"PRESIGN POST {status} {error}\n{text}");
 
-            _uploaded.Add((serverFileKey, serverFileName));      // ★ fileName 같이 저장
-            Debug.Log($"[Interview] Uploaded: fileKey={serverFileKey}, fileName={serverFileName}");
-            return serverFileKey;
+            var env = JsonUtility.FromJson<UploadPresignEnv>(text);
+            if (env == null || env.data == null || string.IsNullOrEmpty(env.data.presignedUrl))
+                throw new Exception("Invalid presign response.");
+
+            return (env.data.presignedUrl, env.data.s3Key);
         }
 
-        async Task DownloadAllUploadedAsync()
+        // S3 presigned URL로 WAV 바이트 PUT
+        async Task UploadBytesToPresignedAsync(string presignedUrl, byte[] data, string contentType = "audio/wav")
         {
-            string dir = System.IO.Path.Combine(Application.persistentDataPath, recordingsFolder, "S3Downloads");
-            System.IO.Directory.CreateDirectory(dir);
+            using var req = new UnityWebRequest(presignedUrl, UnityWebRequest.kHttpVerbPUT);
+            req.uploadHandler = new UploadHandlerRaw(data) { contentType = contentType };
+            req.downloadHandler = new DownloadHandlerBuffer();
+            req.SetRequestHeader("Content-Type", contentType);
+            req.chunkedTransfer = false;       // 서명 불일치 방지
+            req.useHttpContinue = false;
 
-            foreach (var up in _uploaded)
-            {
-                try
-                {
-                    Debug.Log($"[Interview][DN-REQ] fileKey={up.fileKey}, fileName={up.fileName}");
-                    var pre = await _s3.GetPresignedUrlByFileKeyAsync(up.fileKey, up.fileName); // ★ fileName 포함
-                    Debug.Log($"[Interview][DN-RES] url={pre.url}");
-                    var data = await _s3.DownloadWithPresignedUrlAsync(pre);
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
 
-                    var name = !string.IsNullOrEmpty(pre.fileName) ? pre.fileName : up.fileName ?? System.IO.Path.GetFileName(up.fileKey);
-                    string path = System.IO.Path.Combine(dir, name);
-                    System.IO.File.WriteAllBytes(path, data);
-                    Debug.Log($"[Interview] Presign-GET by fileKey={up.fileKey}, fileName={up.fileName}");
-                }
-                catch (Exception e)
-                {
-                    Debug.LogException(e);
-                }
-            }
+            // S3는 200 또는 204를 돌려줄 수 있음
+            if (req.result != UnityWebRequest.Result.Success || (req.responseCode != 200 && req.responseCode != 204))
+                throw new Exception($"S3 PUT failed: {(long)req.responseCode} {req.error}\n{req.downloadHandler?.text}");
         }
-        */
 
+        // 서버에 “이 질문의 답변이 s3Key로 업로드됨” 등록
+        async Task NotifyAnswerUploadedAsync(int questionId, string s3Key)
+        {
+            string path = $"/api/Interview/{questionId}";
+            var url = App.Infra.HttpClientBase.BaseUrl + path;
+
+            var body = JsonUtility.ToJson(new PostBody { questionId = questionId, s3Key = s3Key });
+            var (status, text, result, error) = await App.Infra.HttpClientBase.PostJsonAuto(url, body, auth: true);
+            if (result != UnityWebRequest.Result.Success || status >= 400)
+                throw new Exception($"ANSWER POST {status} {error}\n{text}");
+        }
+
+        [Serializable] class PostBody { public int questionId; public string s3Key; }
+
+        [Serializable] class RelatedReq { public int questionId; public string s3Key; }
+        [Serializable] class RelatedEnv { public bool success; public string message; public int code; public RelatedData data; }
+        [Serializable] class RelatedData { public int questionId; public string preSignedUrl; }
+
+        async Task<(int qid, string url)> RequestRelatedAsync(int questionId, string s3Key)
+        {
+            string path = "/api/Interview/related";
+            var url = App.Infra.HttpClientBase.BaseUrl + path;
+
+            var body = JsonUtility.ToJson(new RelatedReq { questionId = questionId, s3Key = s3Key });
+            var (status, text, result, error) = await App.Infra.HttpClientBase.PostJsonAuto(url, body, auth: true);
+            if (result != UnityWebRequest.Result.Success || status >= 400)
+                throw new Exception($"RELATED POST {status} {error}\n{text}");
+
+            var env = JsonUtility.FromJson<RelatedEnv>(text);
+            if (env?.data == null || string.IsNullOrEmpty(env.data.preSignedUrl))
+                throw new Exception("Invalid related response.");
+
+            return (env.data.questionId, env.data.preSignedUrl);
+        }
 
     }
 

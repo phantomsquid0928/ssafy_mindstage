@@ -8,8 +8,9 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
-import jakarta.persistence.OneToOne;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -17,7 +18,13 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 @Entity
-@Table(name = "answers")
+@Table(
+    name = "answers",
+    uniqueConstraints = @UniqueConstraint(
+        name = "uk_resume_question",
+        columnNames = {"resume_id", "question_id"}
+    )
+)
 @NoArgsConstructor
 @Builder
 @AllArgsConstructor(access = AccessLevel.PROTECTED)
@@ -31,11 +38,11 @@ public class Answer {
   @Column(nullable = false)
   private Long resumeId;
 
-  @OneToOne(fetch = FetchType.LAZY)
-  @JoinColumn(name = "question_id")
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "question_id", nullable = false)
   private Question question;
 
-  @Column
+  @Column(columnDefinition = "TEXT")
   private String content;
 
 }

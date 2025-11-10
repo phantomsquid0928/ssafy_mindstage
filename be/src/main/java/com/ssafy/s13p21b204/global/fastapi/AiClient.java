@@ -7,9 +7,12 @@ import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewResponse;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewResponse;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiOCRInput;
+import com.ssafy.s13p21b204.global.fastapi.dto.AiSttRequestDto;
+import com.ssafy.s13p21b204.global.fastapi.dto.AiSttResponseDto;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiTextResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -27,6 +30,7 @@ import java.time.Duration;
 public class AiClient {
 
     private final WebClient fastApiWebClient;
+    private final ObjectMapper objectMapper;
 
     /**
      * OCR API 호출 (우대사항 파일 텍스트 추출)
@@ -44,6 +48,13 @@ public class AiClient {
      * 면접 시작 API 호출
      */
     public AiInterviewResponse startInterview(AiInterviewInput input) {
+        // 요청 바디 로깅 (JSON)
+        try {
+            String requestJson = objectMapper.writeValueAsString(input);
+            log.info("[AiClient] /api/v1/interview/start 요청 바디: {}", requestJson);
+        } catch (Exception e) {
+            log.warn("[AiClient] /api/v1/interview/start 요청 바디 직렬화 실패: {}", e.getMessage());
+        }
         return postJson("/api/v1/interview/start", input, AiInterviewResponse.class)
             .block();  // 동기 처리
     }
@@ -52,16 +63,64 @@ public class AiClient {
      * 면접 답변 API 호출
      */
     public AiInterviewResponse answerInterview(AiInterviewInput input) {
+        // 요청 바디 로깅 (JSON)
+        try {
+            String requestJson = objectMapper.writeValueAsString(input);
+            log.info("[AiClient] /api/v1/interview/answer 요청 바디: {}", requestJson);
+        } catch (Exception e) {
+            log.warn("[AiClient] /api/v1/interview/answer 요청 바디 직렬화 실패: {}", e.getMessage());
+        }
         return postJson("/api/v1/interview/answer", input, AiInterviewResponse.class)
             .block();  // 동기 처리
     }
+
 
     /**
      * 면접 종료 API 호출
      */
     public AiEndInterviewResponse endInterview(AiEndInterviewInput input) {
+        // 요청 바디 로깅 (JSON)
+        try {
+            String requestJson = objectMapper.writeValueAsString(input);
+            log.info("[AiClient] /api/v1/interview/end 요청 바디: {}", requestJson);
+        } catch (Exception e) {
+            log.warn("[AiClient] /api/v1/interview/end 요청 바디 직렬화 실패: {}", e.getMessage());
+        }
         return postJson("/api/v1/interview/end", input, AiEndInterviewResponse.class)
             .block();  // 동기 처리
+    }
+
+    /**
+     * STT API 호출 (음성 파일 텍스트 변환)
+     */
+    public String transcribeAudio(String sttUrl) {
+        AiSttRequestDto request = new AiSttRequestDto(sttUrl);
+        
+        try {
+            String requestJson = objectMapper.writeValueAsString(request);
+            log.info("[AiClient] /api/v1/stt 요청 바디: {}", requestJson);
+        } catch (Exception e) {
+            log.warn("[AiClient] /api/v1/stt 요청 바디 직렬화 실패: {}", e.getMessage());
+        }
+        
+        AiSttResponseDto response = postJson("/api/v1/stt", request, AiSttResponseDto.class)
+            .block();  // 동기 처리
+        
+        // 응답 검증
+        if (response == null || response.convertedText() == null) {
+            log.error("[AiClient] STT 응답이 올바르지 않음 - response: {}", response);
+            throw ApiException.of(HttpStatus.INTERNAL_SERVER_ERROR, 
+                ErrorMessage.INTERNAL_SERVER_ERROR);
+        }
+        
+        if (!"success".equals(response.status())) {
+            log.warn("[AiClient] STT 처리 실패 - status: {}", response.status());
+            throw ApiException.of(HttpStatus.BAD_GATEWAY, 
+                "STT 변환에 실패했습니다. status: " + response.status());
+        }
+        
+        log.info("[AiClient] STT 변환 완료 - 변환된 텍스트 길이: {}", response.convertedText().length());
+        return response.convertedText();
     }
 
     /**

@@ -30,7 +30,7 @@ public class HeartbeatServiceimpl implements HeartbeatService {
    * 면접 종료 후 전체 심박수 데이터 배치 저장 (15-20분치)
    */
   @Override
-  public void saveHeartbeatBatch(HeartbeatBatchRequestDto request, Long userId) {
+  public void saveHeartbeatBatch(HeartbeatBatchRequestDto request) {
     log.info("[HeartbeatService] 심박수 데이터 배치 저장 시도");
     
     // 면접 세션 검증
@@ -40,11 +40,11 @@ public class HeartbeatServiceimpl implements HeartbeatService {
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
         });
 
-    // 본인 면접인지 확인 (Interview에서 Resume을 통해 userId 확인)
-    if (!interview.getResume().getUserId().equals(userId)) {
-      log.warn("[HeartbeatService] 심박수 데이터 배치 저장 실패 - 권한 없음");
-      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
-    }
+//    // 본인 면접인지 확인 (Interview에서 Resume을 통해 userId 확인)
+//    if (!interview.getResume().getUserId().equals(userId)) {
+//      log.warn("[HeartbeatService] 심박수 데이터 배치 저장 실패 - 권한 없음");
+//      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+//    }
 
     // 배치 데이터를 MongoDB Document로 변환
     List<Heartbeat> heartbeats = request.dataPoints().stream()
@@ -52,7 +52,6 @@ public class HeartbeatServiceimpl implements HeartbeatService {
           String status = analyzeHeartbeatStatus(dataPoint.bpm());
           return Heartbeat.builder()
               .interviewId(request.interviewId())
-              .userId(userId)
               .bpm(dataPoint.bpm())
               .measuredAt(dataPoint.measuredAt())
               .deviceUuid(request.deviceUuid())

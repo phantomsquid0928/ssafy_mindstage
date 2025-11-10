@@ -31,10 +31,6 @@ public class Heartbeat {
   @Indexed
   private Long interviewId;
 
-  // 사용자 ID (빠른 조회를 위한 중복 저장)
-  @Indexed
-  private Long userId;
-
   // 갤럭시 워치 UUID
   private String deviceUuid;
 
