@@ -25,7 +25,7 @@ import org.springframework.data.mongodb.core.mapping.Document;
 public class Report {
 
   @Id
-  private Long reportId;
+  private String reportId;
 
   @Indexed
   private Long interviewId;
