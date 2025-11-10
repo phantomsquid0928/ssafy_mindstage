@@ -81,7 +81,7 @@ public class InterviewServiceImpl implements InterviewService {
     if (interview.getProgressStatus() != ProgressStatus.NOT_STARTED) {
       log.warn("[InterviewService] 질문 조회 실패 - 시작 불가 상태: {} (interviewId: {})",
           interview.getProgressStatus(), interviewId);
-      throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.INTERVIEW_NOT_READY);
+      throw ApiException.of(HttpStatus.CONFLICT, ErrorMessage.INTERVIEW_NOT_READY);
     }
 
     // InterviewQuestion 조회
@@ -98,7 +98,8 @@ public class InterviewServiceImpl implements InterviewService {
           String presignedUrl = s3Util.generateDownloadPresignedUrl(question.getS3Key());
           return new InterviewQuestionResponseDto(
               question.getInterviewQuestionId(),
-              presignedUrl
+              presignedUrl,
+              question.getContent()
           );
         })
         .collect(Collectors.toList());
@@ -350,7 +351,8 @@ public class InterviewServiceImpl implements InterviewService {
 
     return new RelatedQuestionResponseDto(
         childQuestion.getInterviewQuestionId(),
-        childQuestionPresignedUrl
+        childQuestionPresignedUrl,
+        childQuestion.getContent()
     );
   }
 
@@ -393,7 +395,7 @@ public class InterviewServiceImpl implements InterviewService {
     if (interview.getProgressStatus() != ProgressStatus.IN_PROGRESS) {
         log.warn("[InterviewService] 인터뷰 종료 실패 - 진행 중이 아닌 상태: {} (interviewId: {})",
             interview.getProgressStatus(), interviewEndRequestDto.interviewId());
-        throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.INTERVIEW_NOT_IN_PROGRESS);
+        throw ApiException.of(HttpStatus.CONFLICT, ErrorMessage.INTERVIEW_NOT_IN_PROGRESS);
     }
     
     // Resume의 Answer 리스트 조회
@@ -449,16 +451,27 @@ public class InterviewServiceImpl implements InterviewService {
         jdPresignedUrl = s3Util.generateDownloadPresignedUrl(jobPosting.getS3PreferenceFileKey());
     }
     
+    // Step: S3 키 검증 및 presigned URL 생성
+    String s3Key = interviewEndRequestDto.s3Key();
+    
+    // Redis 티켓 검증 (유효한 업로드 티켓인지 확인)
+    s3Util.validateS3Ticket(s3Key);
+    log.info("[InterviewService] S3 업로드 티켓 검증 완료 - s3Key: {}", s3Key);
+    
+    // S3 key로 presigned URL 발급 (FastAPI에 전달할 용도)
+    String preflightUrl = s3Util.generateDownloadPresignedUrl(s3Key);
+    log.info("[InterviewService] Presigned URL 발급 완료 - s3Key: {}", s3Key);
+    
     // FastAPI end 인터뷰 입력 데이터 구성
     AiEndInterviewInput aiInput = AiEndInterviewInput.builder()
         .jd(jdPresignedUrl)
         .resume(resumeQA != null ? resumeQA : new ArrayList<>())
         .qnaHistory(qnaHistory != null ? qnaHistory : new ArrayList<>())
-        .preflightUrls(interviewEndRequestDto.preflightUrls())
+        .preflightUrls(List.of(preflightUrl))
         .build();
     
-    log.info("[InterviewService] FastAPI end 요청 준비 완료 - resumeQA 개수: {}, qnaHistory 개수: {}, preflightUrls 개수: {}",
-        resumeQA.size(), qnaHistory.size(), interviewEndRequestDto.preflightUrls().size());
+    log.info("[InterviewService] FastAPI end 요청 준비 완료 - resumeQA 개수: {}, qnaHistory 개수: {}, preflightUrl: {}",
+        resumeQA.size(), qnaHistory.size(), s3Key);
     
     // FastAPI end 엔드포인트 호출
     AiEndInterviewResponse response = aiClient.endInterview(aiInput);

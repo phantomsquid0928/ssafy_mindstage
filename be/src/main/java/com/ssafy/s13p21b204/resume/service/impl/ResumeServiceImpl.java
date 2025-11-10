@@ -2,6 +2,7 @@ package com.ssafy.s13p21b204.resume.service.impl;
 
 import com.ssafy.s13p21b204.answer.entity.Answer;
 import com.ssafy.s13p21b204.answer.repository.AnswerRepository;
+import com.ssafy.s13p21b204.global.entity.ProgressStatus;
 import com.ssafy.s13p21b204.global.entity.Status;
 import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
@@ -48,7 +49,7 @@ public class ResumeServiceImpl implements ResumeService {
 
         if (!jobPosting.getStatus().equals(Status.ACTIVE)) {
             log.warn("[ResumeService] 자소서 등록 실패 - 만료된 채용공고");
-            throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.JOB_POSTING_EXPIRED);
+            throw ApiException.of(HttpStatus.GONE, ErrorMessage.JOB_POSTING_EXPIRED);
         }
 
         // 자소서 생성 및 저장
@@ -87,6 +88,7 @@ public class ResumeServiceImpl implements ResumeService {
             .map(projection -> {
                 Resume resume = projection.getResume();
                 Long interviewId = projection.getInterviewId();
+                ProgressStatus progressStatus = projection.getProgressStatus();
                 
                 // 서비스 레이어에서 데이터 무결성 검증
                 if (resume.getJobPosting() == null) {
@@ -106,7 +108,7 @@ public class ResumeServiceImpl implements ResumeService {
                     );
                 }
                 
-                return ResumeResponseDto.from(resume, interviewId);
+                return ResumeResponseDto.from(resume, interviewId, progressStatus);
             })
             .toList();
     }

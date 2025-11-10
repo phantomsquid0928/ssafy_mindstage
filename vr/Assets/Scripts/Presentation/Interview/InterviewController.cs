@@ -33,6 +33,7 @@ namespace App.Presentation.Interview
         public TMP_Text bannerText;     // 배너(마이크 미설정/HMD 안내 등)
         public GameObject vrCanvas;     // World Space
         public GameObject desktopCanvas;// Screen Space
+        public Button btnStop;
 
         public Button btnBack;
 
@@ -65,6 +66,9 @@ namespace App.Presentation.Interview
         [SerializeField] string recordingsFolder = "InterviewRecordings";
         [SerializeField, Range(0f, 5f)] float recordingTailSeconds = 3f;
 
+        public PanelModalError fatalModal;
+
+        bool _stopRequested;
 
         void Start()
         {
@@ -77,11 +81,24 @@ namespace App.Presentation.Interview
                 await SceneLoader.LoadSingleAsync(SceneIds.InterviewPrepare);
             });
 
-            _session = new InterviewSession { sessionId = System.Guid.NewGuid().ToString(), prepSeconds = prepSeconds, answerSeconds = answerSeconds };
+            if (btnStop != null)
+            {
+                btnStop.gameObject.SetActive(false);
+                btnStop.onClick.RemoveAllListeners();
+                btnStop.onClick.AddListener(() => _stopRequested = true);
+            }
 
-            //SetupUIMode();
+            _session = new InterviewSession { sessionId = System.Guid.NewGuid().ToString(), prepSeconds = prepSeconds, answerSeconds = answerSeconds };
             Run().Forget();
         }
+
+        void ShowStopButton(bool show)
+        {
+            if (!btnStop) return;
+            btnStop.gameObject.SetActive(show);
+            btnStop.interactable = show;
+        }
+
 
         async Task Run()
         {
@@ -120,9 +137,10 @@ namespace App.Presentation.Interview
                 hudText.text = "질문 오디오를 불러오는 중...";
                 Debug.Log($"[Interview] fetch presigned: interviewId={interviewId}");
                 var items = await FetchPresignedQuestionUrls(interviewId);
+
                 if (items == null || items.Length == 0)
                 {
-                    ShowBanner("재생할 질문이 없습니다.");
+                    OpenFatal("재생할 질문이 없습니다.\n질문 세트를 다시 선택해주세요.");
                     return;
                 }
 
@@ -137,7 +155,7 @@ namespace App.Presentation.Interview
             catch (System.Exception ex)
             {
                 Debug.LogException(ex);
-                ShowBanner("질문 오디오를 불러오지 못했습니다.");
+                OpenFatal("질문 오디오를 불러오지 못했습니다.\n네트워크 상태를 확인한 뒤 다시 시도해주세요.", ex: ex);
                 return;
             }
 
@@ -169,16 +187,22 @@ namespace App.Presentation.Interview
 
                 Debug.Log($"[Mic] StartRecord dev='{mic.selectedDevice}', isRec={mic.IsRecording}, devices=[{string.Join(", ", Microphone.devices)}]");
 
+                _stopRequested = false;
+                ShowStopButton(true);
+
                 float t = 0f;
-                while (t < _session.answerSeconds)
+                while (t < _session.answerSeconds && !_stopRequested)
                 {
                     await Task.Yield();
                     t += Time.deltaTime;
                     progressBar.value = t / _session.answerSeconds;
-                    if (Input.GetKeyDown(KeyCode.Space)) break; // 스페이스로 조기 종료
+                    if (Input.GetKeyDown(KeyCode.Space)) _stopRequested = true;
                 }
+
+                ShowStopButton(false);
+
                 var ac = mic.StopRecord(recordingTailSeconds);
-                
+
                 if (ac == null)
                 {
                     ShowBanner("녹음에 실패했습니다. 마이크 설정을 확인해주세요.");
@@ -235,14 +259,20 @@ namespace App.Presentation.Interview
                             mic.StopMetering();
                             mic.StartRecord();
 
+                            _stopRequested = false;
+                            ShowStopButton(true);
+
                             float rt = 0f;
-                            while (rt < _session.answerSeconds)
+                            while (rt < _session.answerSeconds && !_stopRequested)
                             {
                                 await Task.Yield();
                                 rt += Time.deltaTime;
                                 progressBar.value = rt / _session.answerSeconds;
-                                if (Input.GetKeyDown(KeyCode.Space)) break;
+                                if (Input.GetKeyDown(KeyCode.Space)) _stopRequested = true;
                             }
+
+                            ShowStopButton(false);
+
                             var rac = mic.StopRecord(recordingTailSeconds);
                             if (rac == null) throw new Exception("Follow-up recording failed.");
 
@@ -622,6 +652,22 @@ namespace App.Presentation.Interview
 
             return (env.data.questionId, env.data.preSignedUrl);
         }
+
+        void OpenFatal(string body, string title = "질문 다운로드 실패", bool showRetry = false, Exception ex = null)
+        {
+            string detail = body;
+            if (ex != null) detail += $"\n\n({ex.Message})";
+
+            // 1차 버튼: 면접 준비 화면으로
+            System.Action goBack = async () => { await SceneLoader.LoadSingleAsync(SceneIds.InterviewPrepare); };
+
+            // (선택) 2차 버튼: 다시 시도 → 이 씬을 리로드
+            System.Action retry = null;
+            if (showRetry) retry = async () => { await SceneLoader.LoadSingleAsync(SceneIds.Interview); };
+
+            fatalModal.Open(title, detail, goBack, "면접 준비로", retry, "다시 시도");
+        }
+
 
     }
 

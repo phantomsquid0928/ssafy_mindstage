@@ -79,7 +79,7 @@ public class InterviewController {
           )
       ),
       @ApiResponse(
-          responseCode = "400",
+          responseCode = "409",
           description = """
               • 면접을 시작할 수 없는 상태입니다.
               """,
@@ -93,6 +93,7 @@ public class InterviewController {
   @GetMapping("/{interviewId}/questions/presigned-urls")
   public ResponseEntity<ApiResult<List<InterviewQuestionResponseDto>>> getQuestionPresignedUrls(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @Parameter(description = "인터뷰 ID", example = "1", required = true)
       @PathVariable Long interviewId
   ) {
     return ResponseEntity.ok(
@@ -101,23 +102,154 @@ public class InterviewController {
     );
   }
 
-  @Operation(summary = "인터뷰 답변 등록(꼬리 질문 on)", description = "질문에 대한 유저의 답변(음성파일)을 등록하고, 꼬리질문을 반환합니다.")
+  @Operation(
+      summary = "인터뷰 답변 등록(꼬리 질문 on)",
+      description = "질문에 대한 유저의 답변(음성파일)을 등록하고, 꼬리질문을 반환합니다. Redis 티켓 검증 후 STT 변환을 수행하고, AI가 꼬리질문을 생성합니다."
+  )
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "답변 등록 및 꼬리질문 반환 성공"
+      ),
+      @ApiResponse(
+          responseCode = "400",
+          description = """
+              • 질문 ID는 필수입니다.
+              • 질문 ID는 양수여야 합니다.
+              • S3 키는 필수입니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"S3 키는 필수입니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "401",
+          description = """
+              • 유효하지 않거나 만료된 파일 업로드 티켓입니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"유효하지 않거나 만료된 파일 업로드 티켓입니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "403",
+          description = "접근 권한이 없습니다.",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"접근 권한이 없습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "404",
+          description = """
+              • 해당 질문을 찾을 수 없습니다.
+              • 면접이 없습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"해당 질문을 찾을 수 없습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "502",
+          description = """
+              • STT 변환에 실패했습니다.
+              • AI 서비스 호출에 실패했습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"STT 변환에 실패했습니다.\"}"
+              )
+          )
+      )
+  })
   @PostMapping("/related")
   public ResponseEntity<ApiResult<RelatedQuestionResponseDto>> replyQuestion(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
-      @RequestBody InterviewReplyRequestDto interviewReplyRequestDto
+      @Valid @RequestBody InterviewReplyRequestDto interviewReplyRequestDto
   ) {
-
     return ResponseEntity.ok(ApiResult.success(
         interviewService.registerReplyWithRelatedQuestion(userPrincipal.getUserId(),
             interviewReplyRequestDto)));
   }
 
-  @Operation(summary = "인터뷰 답변 등록(꼬리 질문 off)", description = "질문에 대한 유저의 답변(음성파일)을 등록합니다.")
-  @PostMapping("/{questionId}")
+  @Operation(
+      summary = "인터뷰 답변 등록(꼬리 질문 off)",
+      description = "질문에 대한 유저의 답변(음성파일)을 등록합니다. Redis 티켓 검증 후 STT 변환을 수행하여 답변을 저장합니다. 꼬리질문은 생성되지 않습니다."
+  )
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "답변 등록 성공"
+      ),
+      @ApiResponse(
+          responseCode = "400",
+          description = """
+              • 질문 ID는 필수입니다.
+              • 질문 ID는 양수여야 합니다.
+              • S3 키는 필수입니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"S3 키는 필수입니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "401",
+          description = """
+              • 유효하지 않거나 만료된 파일 업로드 티켓입니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"유효하지 않거나 만료된 파일 업로드 티켓입니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "403",
+          description = "접근 권한이 없습니다.",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"접근 권한이 없습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "404",
+          description = """
+              • 해당 질문을 찾을 수 없습니다.
+              • 면접이 없습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"해당 질문을 찾을 수 없습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "502",
+          description = """
+              • STT 변환에 실패했습니다.
+              • AI 서비스 호출에 실패했습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"STT 변환에 실패했습니다.\"}"
+              )
+          )
+      )
+  })
+  @PostMapping("/reply")
   public ResponseEntity<ApiResult<Void>> replyRegister(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
-      @RequestBody InterviewReplyRequestDto interviewReplyRequestDto) {
+      @Valid @RequestBody InterviewReplyRequestDto interviewReplyRequestDto) {
     interviewService.registerReply(userPrincipal.getUserId(), interviewReplyRequestDto);
     return ResponseEntity.ok(ApiResult.success(null));
   }
@@ -168,12 +300,83 @@ public class InterviewController {
   }
   @Operation(
       summary = "면접 종료 및 리포트 생성",
-      description = "면접을 종료하고 AI 서버에서 리포트를 생성합니다. interviewId를 기반으로 JD, 자소서, QNA 히스토리를 조회하고, Redis 티켓 검증 후 FastAPI에 요청하여 리포트를 생성합니다."
+      description = "면접을 종료하고 AI 서버에서 리포트를 생성합니다. interviewId를 기반으로 JD, 자소서, QNA 히스토리를 조회하고, FastAPI에 요청하여 리포트를 생성합니다. 면접 상태가 IN_PROGRESS일 때만 종료 가능합니다. S3 키 리스트를 받아서 Redis 티켓 검증 후 presigned URL로 변환하여 FastAPI에 전달합니다."
   )
-  @PostMapping("/interview/end/{interviewId}")
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "면접 종료 및 리포트 생성 요청 성공"
+      ),
+      @ApiResponse(
+          responseCode = "400",
+          description = """
+              • 인터뷰 ID는 필수입니다.
+              • 인터뷰 ID는 양수여야 합니다.
+              • 면접 음성 파일 S3 키는 필수입니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"인터뷰 ID는 필수입니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "401",
+          description = """
+              • 유효하지 않거나 만료된 파일 업로드 티켓입니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"유효하지 않거나 만료된 파일 업로드 티켓입니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "409",
+          description = """
+              • 면접이 진행 중인 상태가 아닙니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"면접이 진행 중인 상태가 아닙니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "403",
+          description = "접근 권한이 없습니다.",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"접근 권한이 없습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "404",
+          description = "면접이 없습니다.",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"면접이 없습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "502",
+          description = """
+              • AI 서비스 호출에 실패했습니다.
+              • AI 서비스 응답 시간이 초과되었습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"AI 서비스 호출에 실패했습니다.\"}"
+              )
+          )
+      )
+  })
+  @PostMapping("/end")
   public ResponseEntity<ApiResult<Void>> endInterview(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
-      @RequestBody InterviewEndRequestDto interviewEndRequestDto
+      @Valid @RequestBody InterviewEndRequestDto interviewEndRequestDto
   ) {
     interviewService.endInterview(userPrincipal.getUserId(), interviewEndRequestDto);
     return ResponseEntity.ok(ApiResult.success(null));

@@ -49,6 +49,16 @@ public class JobPostingAdminController {
               • 생성 일시는 필수입니다.
               • 마감 일시는 필수입니다.
               • 마감 일시는 미래 시간이어야 합니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"요청 파라미터가 올바르지 않습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "422",
+          description = """
               • 질문이 최소 1개 이상 필요합니다.
               """,
           content = @Content(

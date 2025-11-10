@@ -25,7 +25,7 @@ import java.time.LocalDateTime;
 public class Heartbeat {
 
   @Id
-  private String id;
+  private String heartBeatId;
 
   // 면접 세션 ID (MySQL Interview의 PK)
   @Indexed

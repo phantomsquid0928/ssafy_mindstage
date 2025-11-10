@@ -13,6 +13,12 @@ public interface InterviewRepository extends JpaRepository<Interview, Long> {
 
   Optional<Interview> findByResumeResumeId(Long resumeId);
 
-  @Query("SELECT i FROM Interview i JOIN FETCH i.resume WHERE i.interviewId = :interviewId")
+  @Query("SELECT i FROM Interview i JOIN FETCH i.resume r JOIN FETCH r.jobPosting WHERE i.interviewId = :interviewId")
   Optional<Interview> findByIdWithResume(@Param("interviewId") Long interviewId);
+
+  @Query("SELECT i FROM Interview i JOIN FETCH i.resume r JOIN FETCH r.jobPosting jp WHERE jp.jobPostingId = :jobPostingId")
+  List<Interview> findByJobPostingId(@Param("jobPostingId") Long jobPostingId);
+
+  @Query("SELECT i FROM Interview i JOIN FETCH i.resume r JOIN FETCH r.jobPosting jp JOIN FETCH jp.company WHERE r.userId = :userId")
+  List<Interview> findByUserId(@Param("userId") Long userId);
 }

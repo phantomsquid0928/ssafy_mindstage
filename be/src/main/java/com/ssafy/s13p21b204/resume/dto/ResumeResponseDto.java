@@ -1,5 +1,6 @@
 package com.ssafy.s13p21b204.resume.dto;
 
+import com.ssafy.s13p21b204.global.entity.ProgressStatus;
 import com.ssafy.s13p21b204.jobPosting.entity.JobPosting.Part;
 import com.ssafy.s13p21b204.resume.entity.Resume;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -20,7 +21,10 @@ public record ResumeResponseDto(
     LocalDateTime createdAt,
 
     @Schema(description = "인터뷰 ID (인터뷰가 생성되지 않은 경우 null)", example = "1")
-    Long interviewId
+    Long interviewId,
+
+    @Schema(description = "인터뷰 준비 상태")
+    ProgressStatus progressStatus
 ) {
   /**
    * Resume 엔티티를 DTO로 변환
@@ -31,20 +35,22 @@ public record ResumeResponseDto(
         resume.getJobPosting().getCompany().getName(),
         resume.getJobPosting().getPart(),
         resume.getCreatedAt(),
-        null  // Interview ID는 별도로 전달 필요
+        null,  // Interview ID랑 상태는 별도로 전달 필요
+        null
     );
   }
 
   /**
    * Resume과 Interview ID를 함께 받아 DTO로 변환
    */
-  public static ResumeResponseDto from(Resume resume, Long interviewId) {
+  public static ResumeResponseDto from(Resume resume, Long interviewId, ProgressStatus progressStatus) {
     return new ResumeResponseDto(
         resume.getResumeId(),
         resume.getJobPosting().getCompany().getName(),
         resume.getJobPosting().getPart(),
         resume.getCreatedAt(),
-        interviewId
+        interviewId,
+        progressStatus
     );
   }
 
