@@ -1,6 +1,7 @@
 ﻿using System.Collections;
 using System.Collections.Generic;
 using System.Text;
+using System.IO;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -86,6 +87,47 @@ namespace App.Infra
             return res;
         }
 
+        public static async Task<(int status, string text, UnityWebRequest.Result result, string error)>
+    DeleteAuto(string url, bool auth = true)
+        {
+            async Task<(int status, string text, UnityWebRequest.Result result, string error)> Do()
+            {
+                using var req = UnityWebRequest.Delete(url);
+                req.downloadHandler = new DownloadHandlerBuffer(); // 본문을 쓰는 서버도 있으니 버퍼 달아둠
+                return await SendOnce(req, auth);
+            }
+
+            var res = await Do();
+            if (auth && IsExpired(res.status, res.text))
+            {
+                var (ok, _, _) = await App.Infra.Services.Auth.RefreshAsync();
+                if (ok) res = await Do();
+                else App.Infra.Services.Auth.ClearToken();
+            }
+            return res;
+        }
+
+        public static async Task<(int status, string text, UnityWebRequest.Result result, string error)>
+    PatchJsonAuto(string url, string json, bool auth = true)
+        {
+            async Task<(int status, string text, UnityWebRequest.Result result, string error)> Do()
+            {
+                var req = new UnityWebRequest(url, "PATCH");
+                if (json != null)
+                    req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
+                req.downloadHandler = new DownloadHandlerBuffer();
+                req.SetRequestHeader("Content-Type", "application/json");
+                return await SendOnce(req, auth);
+            }
+            var res = await Do();
+            if (auth && IsExpired(res.status, res.text))
+            {
+                var (ok, _, _) = await App.Infra.Services.Auth.RefreshAsync();
+                if (ok) res = await Do(); else App.Infra.Services.Auth.ClearToken();
+            }
+            return res;
+        }
+
         // 서버에서 만료를 알리는 패턴을 한곳에서 정의 (필요 시 보강)
         static bool IsExpired(int status, string body)
         {
@@ -108,7 +150,8 @@ namespace App.Infra
             req.downloadHandler = new DownloadHandlerBuffer();
             var op = req.SendWebRequest(); while (!op.isDone) await Task.Yield();
 
-            if (req.result != UnityWebRequest.Result.Success) throw new System.Exception(req.error);
+            if (req.result != UnityWebRequest.Result.Success)
+                throw new System.Exception($"HTTP {(long)req.responseCode} {req.error}\n{req.downloadHandler?.text}");
 
             return JsonUtility.FromJson<Wrapper<T>>(Wrap(req.downloadHandler.text)).data;
         }

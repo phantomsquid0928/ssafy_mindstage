@@ -43,6 +43,8 @@ public class ResumeEditController : MonoBehaviour
     bool _suppress;                       // 드롭다운 값 세팅 중 이벤트 억제
     List<AnswerItem> _prefillAnswers;     // 편집 모드: 기존 답변 스냅샷
 
+    bool _readOnly = false;
+
     void Awake()
     {
         // 인스펙터 미지정 시 드롭다운 부모를 행으로 사용
@@ -66,33 +68,30 @@ public class ResumeEditController : MonoBehaviour
 
         await LoadCompanies();
 
+
         if (!string.IsNullOrEmpty(_editingId))
         {
-            // ===== 편집 모드 =====
+            // ===== 상세 보기 모드 =====
             _model = await _resume.GetAsync(_editingId);
-            _prefillAnswers = _model.answers?.ToList() ?? new List<AnswerItem>();
 
-            // 핵심: 회사/직무를 원본 id로 정확히 세팅하고 한 번만 로드
-            await SetupEditSelectionAsync(_model.companyId, _model.jobId);
-
-            // 드롭다운 값 강제 세팅(이벤트 억제)
-            _suppress = true;
-            SelectDropdown(ddCompany, _model.companyId, _companies.Select(c => c.id).ToArray());
-            await OnCompanyChanged(); // _jobs 로드
-            SelectDropdown(ddJob, _model.jobId, _jobs.Select(j => j.id).ToArray());
-            await OnJobChanged();     // _questions 로드 및 행 구성
-            _suppress = false;
-
-            foreach (Transform ch in answersContent)
-            {
-                var qId = ch.name;
-                var a = _model.answers.FirstOrDefault(x => x.questionId == qId);
-                if (a != null) ch.Find("Input_Answer").GetComponent<TMP_InputField>().text = a.answer; // :contentReference[oaicite:6]{index=6}
-            }
-
-            // 드롭다운 행 숨김(요구사항: 오브젝트 비활성화)
+            // 드롭다운/저장 비활성 & 행 숨김
             if (companyRow) companyRow.SetActive(false);
             if (jobRow) jobRow.SetActive(false);
+            if (ddCompany) ddCompany.interactable = false;
+            if (ddJob) ddJob.interactable = false;
+            if (btnSave) btnSave.gameObject.SetActive(false);
+
+            // 서버 문항/답으로 바로 테이블 구성
+            _prefillAnswers = _model.answers?.ToList() ?? new List<AnswerItem>();
+            _questions = _model.questions ?? Array.Empty<Question>();
+            BuildAnswerRows(_questions); // 기존 함수 그대로 활용
+
+            // 모든 답변 입력란 읽기 전용
+            foreach (Transform ch in answersContent)
+            {
+                var input = ch.Find("Input_Answer")?.GetComponent<TMP_InputField>();
+                if (input) { input.readOnly = true; input.interactable = false; }
+            }
         }
         else
         {
@@ -100,6 +99,17 @@ public class ResumeEditController : MonoBehaviour
             if (companyRow) companyRow.SetActive(true);
             if (jobRow) jobRow.SetActive(true);
         }
+    }
+
+    void ApplyReadOnlyUI(bool on)
+    {
+        _readOnly = on;
+
+        if (ddCompany) { ddCompany.interactable = !on; ddCompany.enabled = !on; }
+        if (ddJob) { ddJob.interactable = !on; ddJob.enabled = !on; }
+
+        if (btnSave) btnSave.gameObject.SetActive(!on);
+        // 취소/뒤로는 유지
     }
 
     async Task LoadCompanies()
@@ -112,29 +122,27 @@ public class ResumeEditController : MonoBehaviour
 
     async Task OnCompanyChanged()
     {
-        var cid = _companies.ElementAtOrDefault(ddCompany.value)?.id;
-        _model.companyId = cid;
+        var selCompanyId = _companies?.ElementAtOrDefault(ddCompany.value)?.id;
+        _jobs = string.IsNullOrEmpty(selCompanyId)
+            ? Array.Empty<JobRole>()
+            : await _lookup.GetJobsAsync(selCompanyId);
 
-        ddJob.options.Clear();
-        _jobs = Array.Empty<JobRole>();
-        if (string.IsNullOrEmpty(cid)) { BuildAnswerRows(Array.Empty<Question>()); return; }
-
-        _jobs = await _lookup.GetJobsAsync(cid);
         ddJob.options = _jobs.Select(j => new TMP_Dropdown.OptionData(j.name)).ToList();
-        if (_jobs.Length > 0) ddJob.value = 0;
-
+        ddJob.value = 0;
         await OnJobChanged();
     }
 
     async Task OnJobChanged()
     {
-        var jid = _jobs.ElementAtOrDefault(ddJob.value)?.id;
-        _model.jobId = jid;
+        var selJobId = _jobs?.ElementAtOrDefault(ddJob.value)?.id; // ← jobPostingId 문자열
+        _model.companyId = _companies?.ElementAtOrDefault(ddCompany.value)?.id;
+        _model.jobId = selJobId;
 
-        if (string.IsNullOrEmpty(jid)) { BuildAnswerRows(Array.Empty<Question>()); return; }
+        _questions = string.IsNullOrEmpty(selJobId)
+            ? Array.Empty<Question>()
+            : await _lookup.GetQuestionsByJobAsync(selJobId);
 
-        _questions = await _lookup.GetQuestionsByJobAsync(jid);
-        BuildAnswerRows(_questions);
+        BuildAnswerRows(_questions); // 네가 쓰는 프리팹에 맞춰 번호/문항/입력칸 세팅
     }
 
     void BuildAnswerRows(Question[] qs)
@@ -185,27 +193,35 @@ public class ResumeEditController : MonoBehaviour
 
     async Task OnSave()
     {
-        // 화면에서 최종 텍스트 수집(빈 칸도 모델에 보존)
-        foreach (Transform ch in answersContent)
+        // _questions 순서대로 입력칸에서 텍스트를 모아 AnswerItem 만들기
+        var answers = new List<AnswerItem>();
+        for (int i = 0; i < _questions.Length; i++)
         {
-            var qId = ch.name;
-            var text = ch.Find("Input_Answer").GetComponent<TMP_InputField>().text ?? "";
-            var exist = _model.answers.FirstOrDefault(a => a.questionId == qId);
-            if (exist == null) _model.answers.Add(new AnswerItem { questionId = qId, answer = text });
-            else exist.answer = text;
+            var rowTf = answersContent.GetChild(i);
+            var input = rowTf.Find("InputField")?.GetComponent<TMP_InputField>()
+                       ?? rowTf.Find("Input_Answer")?.GetComponent<TMP_InputField>(); // 프리팹 이름 호환
+
+            var text = input ? input.text : string.Empty;
+            answers.Add(new AnswerItem
+            {
+                questionId = _questions[i].id,  // 서버 questionId 그대로 사용
+                answer = text ?? string.Empty
+            });
         }
 
-        try
+        var payload = new ResumeDetail
         {
-            // _model.id가 없으면 신규, 있으면 수정
-            if (string.IsNullOrEmpty(_model.id)) await _resume.CreateAsync(_model);
-            else await _resume.UpdateAsync(_model.id, _model);
+            companyId = _model.companyId,
+            jobId = _model.jobId,     // === jobPostingId 문자열 ===
+            questions = _questions,
+            answers = answers
+        };
 
+        var created = await _resume.CreateAsync(payload);
+        if (created != null)
+        {
+            // 저장 성공 → 목록으로
             await SceneLoader.LoadSingleAsync(SceneIds.ResumeList);
-        }
-        catch (Exception e)
-        {
-            Debug.LogException(e);
         }
     }
 

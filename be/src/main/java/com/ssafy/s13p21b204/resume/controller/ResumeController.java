@@ -1,6 +1,7 @@
 package com.ssafy.s13p21b204.resume.controller;
 
 import com.ssafy.s13p21b204.global.util.ApiResult;
+import com.ssafy.s13p21b204.resume.dto.ResumeDetailWrapperDto;
 import com.ssafy.s13p21b204.resume.dto.ResumeRequestDto;
 import com.ssafy.s13p21b204.resume.dto.ResumeResponseDto;
 import com.ssafy.s13p21b204.resume.service.ResumeService;
@@ -16,7 +17,9 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -85,10 +88,99 @@ public class ResumeController {
       @ApiResponse(
           responseCode = "200",
           description = "자소서 목록 조회 성공"
+      ),
+      @ApiResponse(
+          responseCode = "500",
+          description = "서버 내부 오류 (데이터 무결성 오류 등)",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"자소서 데이터가 올바르지 않습니다.\"}"
+              )
+          )
       )
   })
   @GetMapping("/me")
   public ResponseEntity<ApiResult<List<ResumeResponseDto>>> me(@AuthenticationPrincipal UserPrincipal userPrincipal) {
     return ResponseEntity.ok(ApiResult.success(resumeService.getResumes(userPrincipal.getUserId())));
+  }
+
+  @Operation(
+      summary = "자소서 상세 조회",
+      description = "문항, 답변, 등록일시를 반환합니다."
+  )
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "자소서 상세 조회 성공"
+      ),
+      @ApiResponse(
+          responseCode = "403",
+          description = "접근 권한이 없습니다.",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"접근 권한이 없습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "404",
+          description = "자소서를 찾을 수 없습니다.",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"자소서가 없습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "500",
+          description = "서버 내부 오류 (답변 데이터 무결성 오류 등)",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"답변 데이터가 올바르지 않습니다.\"}"
+              )
+          )
+      )
+  })
+  @GetMapping("/{resumeId}")
+  public ResponseEntity<ApiResult<ResumeDetailWrapperDto>> getResume(
+      @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @PathVariable Long resumeId) {
+    return ResponseEntity.ok(ApiResult.success(resumeService.getResume(userPrincipal.getUserId(), resumeId)));
+  }
+
+  @Operation(
+      summary = "자소서 삭제",
+      description = "자소서를 소프트 딜리트합니다. 삭제된 자소서는 조회되지 않습니다."
+  )
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "자소서 삭제 성공"
+      ),
+      @ApiResponse(
+          responseCode = "403",
+          description = "접근 권한이 없습니다.",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"접근 권한이 없습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "404",
+          description = "자소서를 찾을 수 없습니다.",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"자소서가 없습니다.\"}"
+              )
+          )
+      )
+  })
+  @DeleteMapping("/{resumeId}")
+  public ResponseEntity<ApiResult<Void>> deleteResume(
+      @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @PathVariable Long resumeId) {
+    resumeService.deleteResume(userPrincipal.getUserId(), resumeId);
+    return ResponseEntity.ok(ApiResult.success(null));
   }
 }

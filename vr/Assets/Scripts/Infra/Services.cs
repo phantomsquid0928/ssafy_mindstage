@@ -121,5 +121,11 @@ namespace App.Infra
             get => TryResolve<IUserService>();
             set => Register<IUserService>(value, overwrite: true);
         }
+
+        public static IWearLinkService WearLink
+        {
+            get => TryResolve<IWearLinkService>();
+            set => Register<IWearLinkService>(value, overwrite: true);
+        }
     }
 }

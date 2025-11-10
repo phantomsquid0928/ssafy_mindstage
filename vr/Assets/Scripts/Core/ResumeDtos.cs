@@ -43,6 +43,7 @@ namespace App.Core
         public string jobName;
         public string modifiedAt;   // ISO string
         public bool hasQuestionSet; // 세트 상태 배지
+        public string interviewId;
     }
 
     [System.Serializable]
@@ -59,5 +60,29 @@ namespace App.Core
     { 
         public string questionId; 
         public string answer; 
+    }
+
+    [System.Serializable]
+    public class ResumeAnswerViewDto
+    {
+        public string question;   // 서버가 내려주는 질문 본문
+        public string answer;     // 저장된 답변 본문
+    }
+
+    [System.Serializable]
+    public class ResumeDetailDto
+    {
+        public ResumeAnswerViewDto[] answers;
+        public string resumeCreatedAt; // "2025-11-04T15:30:00"
+    }
+
+    // 공통 래퍼(이미 있다면 재사용)
+    [System.Serializable]
+    public class ApiEnvelope<T>
+    {
+        public bool success;
+        public string message;
+        public int code;
+        public T data;
     }
 }

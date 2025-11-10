@@ -13,9 +13,6 @@ public record HeartbeatResponseDto(
     @Schema(description = "면접 ID", example = "1")
     Long interviewId,
 
-    @Schema(description = "사용자 ID", example = "1")
-    Long userId,
-
     @Schema(description = "심박수 (BPM)", example = "72")
     Integer bpm,
 
@@ -32,7 +29,6 @@ public record HeartbeatResponseDto(
     return new HeartbeatResponseDto(
         heartbeat.getId(),
         heartbeat.getInterviewId(),
-        heartbeat.getUserId(),
         heartbeat.getBpm(),
         heartbeat.getMeasuredAt(),
         heartbeat.getReceivedAt(),

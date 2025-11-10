@@ -81,7 +81,7 @@ public class HeartBeatController {
   public ResponseEntity<ApiResult<Void>> saveHeartbeatBatch(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
       @Valid @RequestBody HeartbeatBatchRequestDto request) {
-    heartbeatService.saveHeartbeatBatch(request, userPrincipal.getUserId());
+    heartbeatService.saveHeartbeatBatch(request);
     return ResponseEntity.ok(ApiResult.success(null));
   }
 
