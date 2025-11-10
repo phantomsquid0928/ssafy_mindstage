@@ -217,15 +217,8 @@ public class InterviewServiceImpl implements InterviewService {
     List<InterviewQuestion> allQuestions = interviewQuestionRepository
         .findByInterviewId(interview.getInterviewId());
 
-    // 질문-답변 매핑 생성 (질문 ID -> 답변)
-    Map<Long, String> questionAnswerMap = new HashMap<>();
-    for (InterviewQuestion question : allQuestions) {
-      Optional<Reply> replyOpt = replyRepository
-          .findByInterviewQuestionInterviewQuestionId(question.getInterviewQuestionId());
-      if (replyOpt.isPresent()) {
-        questionAnswerMap.put(question.getInterviewQuestionId(), replyOpt.get().getContent());
-      }
-    }
+    Map<Long, String> questionAnswerMap = buildQuestionAnswerMap(allQuestions);
+
 
     // qna_history 구성 (이전 질문-답변 쌍들 + 현재 질문)
     // 부모 질문들만 포함 (parentQuestionId가 null인 것들)
@@ -420,16 +413,8 @@ public class InterviewServiceImpl implements InterviewService {
     // qna_history 구성 (모든 질문-답변 쌍들)
     List<InterviewQuestion> allQuestions = interviewQuestionRepository
         .findByInterviewId(interview.getInterviewId());
-    
-    // 질문-답변 매핑 생성 (질문 ID -> 답변)
-    Map<Long, String> questionAnswerMap = new HashMap<>();
-    for (InterviewQuestion question : allQuestions) {
-        Optional<Reply> replyOpt = replyRepository
-            .findByInterviewQuestionInterviewQuestionId(question.getInterviewQuestionId());
-        if (replyOpt.isPresent()) {
-            questionAnswerMap.put(question.getInterviewQuestionId(), replyOpt.get().getContent());
-        }
-    }
+
+    Map<Long, String> questionAnswerMap = buildQuestionAnswerMap(allQuestions);
     
     // qna_history 구성 (부모 질문들만 포함)
     List<Map<String, String>> qnaHistory = new ArrayList<>();
@@ -491,7 +476,23 @@ public class InterviewServiceImpl implements InterviewService {
     log.info("[InterviewService] 인터뷰 종료 완료 및 리포트 저장 이벤트 발행 - interviewId={}", 
         interview.getInterviewId());
   }
+  private Map<Long, String> buildQuestionAnswerMap(List<InterviewQuestion> questions) {
+    if (questions.isEmpty()) {
+      return new HashMap<>();
+    }
 
+    List<Long> questionIds = questions.stream()
+        .map(InterviewQuestion::getInterviewQuestionId)
+        .collect(Collectors.toList());
+
+    Map<Long, String> answers = new HashMap<>();
+    replyRepository.findByInterviewQuestionInterviewQuestionIdIn(questionIds)
+        .forEach(reply -> answers.put(
+            reply.getInterviewQuestion().getInterviewQuestionId(),
+            reply.getContent()
+        ));
+    return answers;
+  }
 }
 
 
