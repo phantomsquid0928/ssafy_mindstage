@@ -152,7 +152,7 @@ public class AuthController {
           responseCode = "401",
           description = """
               • 리프레시 토큰이 없습니다.
-              • 유효하지 않은 리프래시 토큰입니다.
+              • 유효하지 않은 리프레시 토큰입니다.
               """,
           content = @Content(
               examples = @ExampleObject(
@@ -163,11 +163,11 @@ public class AuthController {
       @ApiResponse(
           responseCode = "404",
           description = """
-              • 해당 리프래시 토큰을 찾을 수 없습니다.
+              • 해당 리프레시 토큰을 찾을 수 없습니다.
               """,
           content = @Content(
               examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"해당 리프래시 토큰을 찾을 수 없습니다.\"}"
+                  value = "{\"success\": false, \"message\": \"해당 리프레시 토큰을 찾을 수 없습니다.\"}"
               )
           )
       )

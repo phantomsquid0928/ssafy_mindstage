@@ -7,11 +7,11 @@ public class ErrorMessage {
 
   // 401 Unauthorized (인증 실패 / 토큰 문제)
   public static final String UNAUTHORIZED = "인증이 필요합니다.";
-  public static final String REFRESH_TOKEN_NOT_FOUND = "해당 리프래시 토큰을 찾을 수 없습니다.";
+  public static final String REFRESH_TOKEN_NOT_FOUND = "해당 리프레시 토큰을 찾을 수 없습니다.";
   public static final String INVALID_TOKEN = "유효하지 않은 에세스 토큰입니다. 다시 로그인해주세요.";
   public static final String MISSING_TOKEN = "인증 토큰이 필요합니다. 로그인해주세요.";
-  public static final String MISSING_REFRESH_TOKEN = "리프래시 토큰이 없습니다.";
-  public static final String INVALID_REFRESH_TOKEN = "유효하지 않은 리프래시 토큰입니다.";
+  public static final String MISSING_REFRESH_TOKEN = "리프레시 토큰이 없습니다.";
+  public static final String INVALID_REFRESH_TOKEN = "유효하지 않은 리프레시 토큰입니다.";
   public static final String INVALID_PASSWORD = "기존 비밀번호가 일치하지 않습니다.";
   public static final String S3_UPLOAD_TICKET_INVALID = "유효하지 않거나 만료된 파일 업로드 티켓입니다.";
 

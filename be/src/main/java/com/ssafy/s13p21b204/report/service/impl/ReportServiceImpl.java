@@ -148,37 +148,46 @@ public class ReportServiceImpl implements ReportService {
       log.info("[ReportService] 같은 채용공고 인터뷰 조회 완료 - jobPostingId: {}, 인터뷰 수: {}", 
           jobPostingId, sameJobPostingInterviews.size());
       
-      // 각 인터뷰의 리포트 조회 (REPORTED 상태인 것만)
-      List<Report> reports = new ArrayList<>();
-      for (Interview i : sameJobPostingInterviews) {
-        reportRepository.findByInterviewId(i.getInterviewId())
-            .filter(r -> r.getProgressStatus().equals(ProgressStatus.REPORTED))
-            .ifPresent(reports::add);
-      }
-      
-      // scores 평균 계산
-      if (!reports.isEmpty()) {
-        Map<String, List<Integer>> scoresByCategory = new HashMap<>();
+      if (!sameJobPostingInterviews.isEmpty()) {
+        // 모든 인터뷰 ID를 리스트로 추출
+        List<Long> interviewIds = sameJobPostingInterviews.stream()
+            .map(Interview::getInterviewId)
+            .collect(Collectors.toList());
         
-        // 각 리포트의 scores를 카테고리별로 수집
-        for (Report r : reports) {
-          for (Map.Entry<String, Integer> entry : r.getScores().entrySet()) {
-            scoresByCategory.computeIfAbsent(entry.getKey(), k -> new ArrayList<>())
-                .add(entry.getValue());
+        // 한 번의 쿼리로 모든 리포트 조회 (N+1 쿼리 문제 해결)
+        List<Report> allReports = reportRepository.findByInterviewIdIn(interviewIds);
+        log.info("[ReportService] 리포트 일괄 조회 완료 - 인터뷰 수: {}, 리포트 수: {}", 
+            interviewIds.size(), allReports.size());
+        
+        // REPORTED 상태인 리포트만 필터링
+        List<Report> reports = allReports.stream()
+            .filter(r -> r.getProgressStatus().equals(ProgressStatus.REPORTED))
+            .collect(Collectors.toList());
+        
+        // scores 평균 계산
+        if (!reports.isEmpty()) {
+          Map<String, List<Integer>> scoresByCategory = new HashMap<>();
+          
+          // 각 리포트의 scores를 카테고리별로 수집
+          for (Report r : reports) {
+            for (Map.Entry<String, Integer> entry : r.getScores().entrySet()) {
+              scoresByCategory.computeIfAbsent(entry.getKey(), k -> new ArrayList<>())
+                  .add(entry.getValue());
+            }
+          }
+          
+          // 각 카테고리의 평균 계산
+          for (Map.Entry<String, List<Integer>> entry : scoresByCategory.entrySet()) {
+            List<Integer> scores = entry.getValue();
+            int sum = scores.stream().mapToInt(Integer::intValue).sum();
+            int average = sum / scores.size();
+            averageScores.put(entry.getKey(), average);
           }
         }
         
-        // 각 카테고리의 평균 계산
-        for (Map.Entry<String, List<Integer>> entry : scoresByCategory.entrySet()) {
-          List<Integer> scores = entry.getValue();
-          int sum = scores.stream().mapToInt(Integer::intValue).sum();
-          int average = sum / scores.size();
-          averageScores.put(entry.getKey(), average);
-        }
+        log.info("[ReportService] 평균 점수 계산 완료 - 리포트 개수: {}, 평균 점수 항목 수: {}", 
+            reports.size(), averageScores.size());
       }
-      
-      log.info("[ReportService] 평균 점수 계산 완료 - 리포트 개수: {}, 평균 점수 항목 수: {}", 
-          reports.size(), averageScores.size());
     }
 
     log.info("[ReportService] 보고서 조회 완료 - reportId={}", reportId);
@@ -200,42 +209,62 @@ public class ReportServiceImpl implements ReportService {
     List<Interview> interviews = interviewRepository.findByUserId(userId);
     log.info("[ReportService] 사용자 인터뷰 조회 완료 - userId: {}, 인터뷰 수: {}", userId, interviews.size());
     
-    // Step 2: 각 Interview에 대해 Report 조회 및 DTO 변환
-    List<ReportResponseSummaryDto> reportSummaries = new ArrayList<>();
-    
-    for (Interview interview : interviews) {
-      // 각 Interview에 대해 Report 조회 (REPORTED 상태인 것만)
-      reportRepository.findByInterviewId(interview.getInterviewId())
-          .filter(report -> report.getProgressStatus().equals(ProgressStatus.REPORTED))
-          .ifPresent(report -> {
-            // Resume, JobPosting, Company 정보 추출
-            Resume resume = interview.getResume();
-            if (resume == null || resume.getJobPosting() == null) {
-              log.warn("[ReportService] 보고서 목록 조회 실패 - Resume 또는 JobPosting이 null (interviewId: {})", 
-                  interview.getInterviewId());
-              return;
-            }
-            
-            com.ssafy.s13p21b204.jobPosting.entity.JobPosting jobPosting = resume.getJobPosting();
-            if (jobPosting.getCompany() == null) {
-              log.warn("[ReportService] 보고서 목록 조회 실패 - Company가 null (interviewId: {})", 
-                  interview.getInterviewId());
-              return;
-            }
-            
-            // ReportResponseSummaryDto 생성
-            ReportResponseSummaryDto summaryDto = new ReportResponseSummaryDto(
-                report.getReportId(),
-                jobPosting.getCompany().getName(),
-                jobPosting.getPart(),
-                report.getCreatedAt() != null ? report.getCreatedAt() : interview.getCreatedAt()
-            );
-            
-            reportSummaries.add(summaryDto);
-          });
+    if (interviews.isEmpty()) {
+      log.info("[ReportService] 보고서 목록 조회 완료 - 인터뷰가 없어 빈 리스트 반환");
+      return new ArrayList<>();
     }
     
-    // Step 3: 최신순 정렬 (createdAt 기준 내림차순)
+    // Step 2: 모든 인터뷰 ID를 리스트로 추출
+    List<Long> interviewIds = interviews.stream()
+        .map(Interview::getInterviewId)
+        .collect(Collectors.toList());
+    
+    // Step 3: 한 번의 쿼리로 모든 리포트 조회 (N+1 쿼리 문제 해결)
+    List<Report> allReports = reportRepository.findByInterviewIdIn(interviewIds);
+    log.info("[ReportService] 리포트 일괄 조회 완료 - 인터뷰 수: {}, 리포트 수: {}", 
+        interviewIds.size(), allReports.size());
+    
+    // Step 4: REPORTED 상태인 리포트만 필터링하고, interviewId를 키로 하는 Map 생성
+    Map<Long, Report> reportMap = allReports.stream()
+        .filter(report -> report.getProgressStatus().equals(ProgressStatus.REPORTED))
+        .collect(Collectors.toMap(Report::getInterviewId, report -> report));
+    
+    // Step 5: Interview와 Report를 매핑하여 DTO 변환
+    List<ReportResponseSummaryDto> reportSummaries = new ArrayList<>();
+    for (Interview interview : interviews) {
+      Report report = reportMap.get(interview.getInterviewId());
+      if (report == null) {
+        // REPORTED 상태인 리포트가 없으면 건너뜀
+        continue;
+      }
+      
+      // Resume, JobPosting, Company 정보 추출
+      Resume resume = interview.getResume();
+      if (resume == null || resume.getJobPosting() == null) {
+        log.warn("[ReportService] 보고서 목록 조회 실패 - Resume 또는 JobPosting이 null (interviewId: {})", 
+            interview.getInterviewId());
+        continue;
+      }
+      
+      com.ssafy.s13p21b204.jobPosting.entity.JobPosting jobPosting = resume.getJobPosting();
+      if (jobPosting.getCompany() == null) {
+        log.warn("[ReportService] 보고서 목록 조회 실패 - Company가 null (interviewId: {})", 
+            interview.getInterviewId());
+        continue;
+      }
+      
+      // ReportResponseSummaryDto 생성
+      ReportResponseSummaryDto summaryDto = new ReportResponseSummaryDto(
+          report.getReportId(),
+          jobPosting.getCompany().getName(),
+          jobPosting.getPart(),
+          report.getCreatedAt() != null ? report.getCreatedAt() : interview.getCreatedAt()
+      );
+      
+      reportSummaries.add(summaryDto);
+    }
+    
+    // Step 6: 최신순 정렬 (createdAt 기준 내림차순)
     reportSummaries.sort((a, b) -> {
       LocalDateTime aCreatedAt = a.createdAt();
       LocalDateTime bCreatedAt = b.createdAt();
