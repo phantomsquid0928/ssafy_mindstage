@@ -1,7 +1,7 @@
 package com.ssafy.s13p21b204.interview.dto;
 
+import com.ssafy.s13p21b204.global.entity.ProgressStatus;
 import com.ssafy.s13p21b204.interview.entity.Interview;
-import com.ssafy.s13p21b204.interview.entity.Interview.ProgressStatus;
 import java.time.LocalDateTime;
 
 public record InterviewResponseDto(

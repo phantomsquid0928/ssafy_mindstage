@@ -1,13 +1,13 @@
 package com.ssafy.s13p21b204.resume.event;
 
 import com.ssafy.s13p21b204.answer.service.AnswerService;
+import com.ssafy.s13p21b204.global.entity.ProgressStatus;
 import com.ssafy.s13p21b204.global.fastapi.AiClient;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewResponse;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiResumeQAItem;
 import com.ssafy.s13p21b204.global.util.S3Util;
 import com.ssafy.s13p21b204.interview.entity.Interview;
-import com.ssafy.s13p21b204.interview.entity.Interview.ProgressStatus;
 import com.ssafy.s13p21b204.interview.repository.InterviewRepository;
 import com.ssafy.s13p21b204.interview.entity.InterviewQuestion;
 import com.ssafy.s13p21b204.interview.repository.InterviewQuestionRepository;

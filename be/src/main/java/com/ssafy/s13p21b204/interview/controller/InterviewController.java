@@ -7,6 +7,8 @@ import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewResponse;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewResponse;
+import com.ssafy.s13p21b204.interview.dto.InterviewEndRequestDto;
+import com.ssafy.s13p21b204.interview.dto.InterviewEndResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewReplyRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewRequestDto;
@@ -46,146 +48,6 @@ public class InterviewController {
   private final InterviewService interviewService;
   private final AiClient aiClient;
 
-  /**
-   * @deprecated 현재 사용하지 않는 엔드포인트입니다.
-   */
-  @Deprecated(since = "1.0", forRemoval = true)
-  @Hidden
-  @Operation(
-      summary = "면접 시작",
-      description = "자소서 기반으로 면접을 시작합니다."
-  )
-  @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "면접 시작 성공"),
-      @ApiResponse(
-          responseCode = "404",
-          description = """
-              • 자소서가 없습니다.
-              """,
-          content = @Content(
-              examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"자소서가 없습니다.\"}"
-              )
-          )
-      )
-  })
-  @PostMapping("/start")
-  public ResponseEntity<ApiResult<InterviewResponseDto>> start(
-      @Valid @RequestBody InterviewRequestDto requestDto) {
-    return ResponseEntity.ok(ApiResult.success(interviewService.start(requestDto)));
-  }
-
-  /**
-   * @deprecated 현재 사용하지 않는 엔드포인트입니다.
-   */
-  @Deprecated(since = "1.0", forRemoval = true)
-  @Hidden
-  @Operation(
-      summary = "면접 종료",
-      description = "진행 중인 면접을 종료합니다."
-  )
-  @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "면접 종료 성공"),
-      @ApiResponse(
-          responseCode = "404",
-          description = """
-              • 면접이 없습니다.
-              """,
-          content = @Content(
-              examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"면접이 없습니다.\"}"
-              )
-          )
-      )
-  })
-  @PostMapping("/end/{interviewId}")
-  public ResponseEntity<ApiResult<InterviewResponseDto>> end(
-      @PathVariable Long interviewId) {
-    return ResponseEntity.ok(ApiResult.success(interviewService.end(interviewId)));
-  }
-
-
-  /**
-   * @deprecated 현재 사용하지 않는 엔드포인트입니다.
-   */
-  @Deprecated(since = "1.0", forRemoval = true)
-  @Hidden
-  @Operation(
-      summary = "AI 면접 시작(중계)",
-      description = "AI 서버에 면접 시작을 전달하고 응답을 중계합니다."
-  )
-  @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "중계 성공")
-  })
-  @PostMapping("/ai/start")
-  public ResponseEntity<ApiResult<AiInterviewResponse>> aiStart(
-      @Valid @RequestBody AiInterviewInput input
-  ) {
-    return ResponseEntity.ok(ApiResult.success(aiClient.startInterview(input)));
-  }
-
-  /**
-   * @deprecated 현재 사용하지 않는 엔드포인트입니다.
-   */
-  @Deprecated(since = "1.0", forRemoval = true)
-  @Hidden
-  @Operation(
-      summary = "AI 면접 진행 턴(중계)",
-      description = "사용자 오디오/히스토리를 AI 서버로 전달하고 응답을 중계합니다."
-  )
-  @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "중계 성공")
-  })
-  @PostMapping("/ai/turn")
-  public ResponseEntity<ApiResult<AiInterviewResponse>> aiTurn(
-      @Valid @RequestBody AiInterviewInput input
-  ) {
-    return ResponseEntity.ok(ApiResult.success(aiClient.answerInterview(input)));
-  }
-
-  /**
-   * @deprecated 현재 사용하지 않는 엔드포인트입니다.
-   */
-  @Deprecated(since = "1.0", forRemoval = true)
-  @Hidden
-  @Operation(
-      summary = "AI 면접 종료(중계)",
-      description = "면접 종료 정보를 AI 서버로 전달하고 결과를 중계합니다."
-  )
-  @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "중계 성공")
-  })
-  @PostMapping("/ai/end")
-  public ResponseEntity<ApiResult<AiEndInterviewResponse>> aiEnd(
-      @Valid @RequestBody AiEndInterviewInput input
-  ) {
-    return ResponseEntity.ok(ApiResult.success(aiClient.endInterview(input)));
-  }
-
-  /**
-   * @deprecated FastAPI가 동기로 즉시 응답하므로 콜백이 불필요합니다. 워크플로우에서 자동으로 상태를 업데이트합니다.
-   */
-  @Deprecated(since = "1.0", forRemoval = true)
-  @Hidden
-  @Operation(
-      summary = "AI 완료 콜백(질문 생성 완료) - DEPRECATED",
-      description = " 더 이상 사용되지 않습니다. FastAPI가 동기로 즉시 응답하므로 워크플로우에서 자동으로 상태를 업데이트합니다."
-  )
-  @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "상태 전환 성공"),
-      @ApiResponse(
-          responseCode = "404",
-          description = """
-              • 면접이 없습니다.
-              """
-      )
-  })
-  @PostMapping("/ai/ready/{resumeId}")
-  public ResponseEntity<ApiResult<InterviewResponseDto>> aiReady(
-      @PathVariable Long resumeId
-  ) {
-    return ResponseEntity.ok(ApiResult.success(interviewService.markReadyByResumeId(resumeId)));
-  }
 
   @Operation(
       summary = "VR 면접 질문 Presigned URL 조회",
@@ -260,13 +122,6 @@ public class InterviewController {
     return ResponseEntity.ok(ApiResult.success(null));
   }
 
-  @Operation(summary = "(임시) 인터뷰 초기화 엔드 포인트")
-  @PatchMapping("/{interviewId}")
-  public ResponseEntity<ApiResult<Void>> reset(@PathVariable Long interviewId) {
-    interviewService.resetInterview(interviewId);
-    return ResponseEntity.ok(ApiResult.success(null));
-  }
-
   @Operation(
       summary = "인터뷰 오디오 파일 업로드용 Presigned URL 발급",
       description = "인터뷰 오디오 파일(.wav)을 S3에 업로드하기 위한 Presigned URL을 발급합니다. "
@@ -311,5 +166,16 @@ public class InterviewController {
     S3UploadInfo uploadInfo = interviewService.generateInterviewAudioUploadUrl(fileName);
     return ResponseEntity.ok(ApiResult.success(uploadInfo));
   }
-
+  @Operation(
+      summary = "면접 종료 및 리포트 생성",
+      description = "면접을 종료하고 AI 서버에서 리포트를 생성합니다. interviewId를 기반으로 JD, 자소서, QNA 히스토리를 조회하고, Redis 티켓 검증 후 FastAPI에 요청하여 리포트를 생성합니다."
+  )
+  @PostMapping("/interview/end/{interviewId}")
+  public ResponseEntity<ApiResult<Void>> endInterview(
+      @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @RequestBody InterviewEndRequestDto interviewEndRequestDto
+  ) {
+    interviewService.endInterview(userPrincipal.getUserId(), interviewEndRequestDto);
+    return ResponseEntity.ok(ApiResult.success(null));
+  }
 }
