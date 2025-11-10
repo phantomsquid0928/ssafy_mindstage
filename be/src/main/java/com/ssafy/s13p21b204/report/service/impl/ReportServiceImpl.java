@@ -39,24 +39,15 @@ public class ReportServiceImpl implements ReportService {
   public void saveReport(Long interviewId, AiEndInterviewResponse aiEndInterviewResponse) {
     log.info("[ReportService] 보고서 생성 시도 - interviewId={}", interviewId);
     
-    // AiEndInterviewResponse에서 데이터 추출
-    Map<String, Object> result = aiEndInterviewResponse.getResult();
-    if (result == null) {
-      log.warn("[ReportService] FastAPI 응답 result가 null입니다.");
-      throw new IllegalArgumentException("AI 서버 응답이 올바르지 않습니다.");
-    }
-    
     // scores 추출
-    @SuppressWarnings("unchecked")
-    Map<String, Integer> scores = (Map<String, Integer>) result.get("scores");
+    Map<String, Integer> scores = aiEndInterviewResponse.getScores();
     if (scores == null) {
       log.warn("[ReportService] FastAPI 응답 scores가 null입니다.");
       scores = new HashMap<>();
     }
     
     // labels 추출 (Report 엔티티는 List<List<Integer>>이므로 변환 필요)
-    @SuppressWarnings("unchecked")
-    List<Integer> labels = (List<Integer>) result.get("labels");
+    List<Integer> labels = aiEndInterviewResponse.getLabels();
     List<List<Integer>> labelsList = new ArrayList<>();
     if (labels != null && !labels.isEmpty()) {
       // List<Integer>를 List<List<Integer>>로 변환 (각 요소를 리스트로 감싸기)
@@ -66,7 +57,7 @@ public class ReportServiceImpl implements ReportService {
     }
     
     // report 추출
-    String reportText = (String) result.get("report");
+    String reportText = aiEndInterviewResponse.getReport();
     if (reportText == null) {
       log.warn("[ReportService] FastAPI 응답 report가 null입니다.");
       reportText = "";
