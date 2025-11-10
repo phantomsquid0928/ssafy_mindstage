@@ -1,10 +1,9 @@
 package com.ssafy.s13p21b204.interview.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
-import java.util.List;
 
 @Schema(description = "면접 종료 요청 DTO")
 public record InterviewEndRequestDto(
@@ -14,12 +13,12 @@ public record InterviewEndRequestDto(
     Long interviewId,
     
     @Schema(
-        description = "면접 전체 녹화 음성 파일 presigned URL 리스트", 
-        example = "[\"https://s3.amazonaws.com/bucket/audio1.wav?X-Amz-Algorithm=...\", \"https://s3.amazonaws.com/bucket/audio2.wav?X-Amz-Algorithm=...\"]", 
+        description = "면접 전체 녹화 음성 파일 S3 키", 
+        example = "interviews/audio/interview_1_audio.wav", 
         requiredMode = Schema.RequiredMode.REQUIRED
     )
-    @NotEmpty(message = "면접 음성 파일 presigned URL은 최소 1개 이상 필요합니다.")
-    List<String> preflightUrls
+    @NotBlank(message = "면접 음성 파일 S3 키는 필수입니다.")
+    String s3Key
 ) {
 }
 

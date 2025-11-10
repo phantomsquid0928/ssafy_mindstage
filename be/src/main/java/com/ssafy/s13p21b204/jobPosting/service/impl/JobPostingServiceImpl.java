@@ -72,7 +72,7 @@ public class JobPostingServiceImpl implements JobPostingService {
     // 질문 검증
     if (jobPostingRegisterDto.questions() == null || jobPostingRegisterDto.questions().isEmpty()) {
       log.warn("[JobPostingService] 채용 공고 등록 실패 - 질문이 없음");
-      throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.QUESTION_LIST_EMPTY);
+      throw ApiException.of(HttpStatus.UNPROCESSABLE_ENTITY, ErrorMessage.QUESTION_LIST_EMPTY);
     }
 
     JobPosting jobPosting = JobPosting.builder()

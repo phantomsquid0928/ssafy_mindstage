@@ -79,7 +79,7 @@ public class InterviewController {
           )
       ),
       @ApiResponse(
-          responseCode = "400",
+          responseCode = "409",
           description = """
               • 면접을 시작할 수 없는 상태입니다.
               """,
@@ -117,11 +117,21 @@ public class InterviewController {
               • 질문 ID는 필수입니다.
               • 질문 ID는 양수여야 합니다.
               • S3 키는 필수입니다.
-              • 유효하지 않거나 만료된 파일 업로드 티켓입니다.
               """,
           content = @Content(
               examples = @ExampleObject(
                   value = "{\"success\": false, \"message\": \"S3 키는 필수입니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "401",
+          description = """
+              • 유효하지 않거나 만료된 파일 업로드 티켓입니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"유효하지 않거나 만료된 파일 업로드 티켓입니다.\"}"
               )
           )
       ),
@@ -184,11 +194,21 @@ public class InterviewController {
               • 질문 ID는 필수입니다.
               • 질문 ID는 양수여야 합니다.
               • S3 키는 필수입니다.
-              • 유효하지 않거나 만료된 파일 업로드 티켓입니다.
               """,
           content = @Content(
               examples = @ExampleObject(
                   value = "{\"success\": false, \"message\": \"S3 키는 필수입니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "401",
+          description = """
+              • 유효하지 않거나 만료된 파일 업로드 티켓입니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"유효하지 않거나 만료된 파일 업로드 티켓입니다.\"}"
               )
           )
       ),
@@ -280,7 +300,7 @@ public class InterviewController {
   }
   @Operation(
       summary = "면접 종료 및 리포트 생성",
-      description = "면접을 종료하고 AI 서버에서 리포트를 생성합니다. interviewId를 기반으로 JD, 자소서, QNA 히스토리를 조회하고, FastAPI에 요청하여 리포트를 생성합니다. 면접 상태가 IN_PROGRESS일 때만 종료 가능합니다."
+      description = "면접을 종료하고 AI 서버에서 리포트를 생성합니다. interviewId를 기반으로 JD, 자소서, QNA 히스토리를 조회하고, FastAPI에 요청하여 리포트를 생성합니다. 면접 상태가 IN_PROGRESS일 때만 종료 가능합니다. S3 키 리스트를 받아서 Redis 티켓 검증 후 presigned URL로 변환하여 FastAPI에 전달합니다."
   )
   @ApiResponses({
       @ApiResponse(
@@ -292,7 +312,28 @@ public class InterviewController {
           description = """
               • 인터뷰 ID는 필수입니다.
               • 인터뷰 ID는 양수여야 합니다.
-              • 면접 음성 파일 presigned URL은 최소 1개 이상 필요합니다.
+              • 면접 음성 파일 S3 키는 필수입니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"인터뷰 ID는 필수입니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "401",
+          description = """
+              • 유효하지 않거나 만료된 파일 업로드 티켓입니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"유효하지 않거나 만료된 파일 업로드 티켓입니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "409",
+          description = """
               • 면접이 진행 중인 상태가 아닙니다.
               """,
           content = @Content(
