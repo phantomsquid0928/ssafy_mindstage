@@ -75,7 +75,7 @@ async def _ensure_models_loaded() -> Dict[str, Any]:
         logger.info(f"Analysis models loaded in {dur:.3f}s; intent labels={labels_preview}")
     return _MODEL_CACHE
 
-def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]]) -> Tuple[Dict[str, int], List[Dict[str, int]]]:
+def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]]) -> Tuple[Dict[str, int], List[int]]:
     """Synchronous CPU-bound inference logic. Run in thread pool."""
     im = cache["intent_mod"]
     emo = cache["emotion_mod"]
@@ -85,7 +85,7 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
 
     intent_probs_sum = {label_map[i]: 0.0 for i in range(len(label_map))}
     intent_count = 0
-    emotion_labels: List[Dict[str, int]] = []
+    emotion_labels: List[int] = []
 
     for qa in qna_history:
         answer = (qa.get("answer") or "").strip()
@@ -109,7 +109,7 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
                 if sent_results:
                     emo_label_str = sent_results[0].get("pred_label", "uncertain")
                     emo_int = {"uncertain": 0, "positive": 1, "negative": 2}.get(emo_label_str, 0)
-                    emotion_labels.append({sent: emo_int})
+                    emotion_labels.append(emo_int)
             except Exception as e:
                 logger.warning(f"Emotion prediction failed for sentence: {e}")
 
@@ -124,13 +124,13 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
     logger.info(f"Analysis: computed intent scores from {intent_count} sentences; {len(emotion_labels)} emotion labels")
     return scores, emotion_labels
 
-async def compute_intent_scores_and_emotion_labels(qna_history: List[Dict[str, str]]) -> tuple[Dict[str, int], List[Dict[str, int]]]:
+async def compute_intent_scores_and_emotion_labels(qna_history: List[Dict[str, str]]) -> tuple[Dict[str, int], List[int]]:
     """Async entrypoint for computing intent scores and emotion labels.
 
     Returns:
       (scores, labels)
         scores: dict competency -> 0-100 int
-        labels: list of {sentence: emotion_int}
+        labels: list of emotion ints (0=uncertain, 1=positive, 2=negative)
     """
     try:
         cache = await _ensure_models_loaded()
@@ -150,7 +150,7 @@ async def compute_intent_scores_and_emotion_labels(qna_history: List[Dict[str, s
 
 def generate_final_report(
     scores: Dict[str, int],
-    emotion_labels: List[Dict[str, int]],
+    emotion_labels: List[int],
     qna_history: List[Dict[str, str]],
     jd_text: str
 ) -> str:
@@ -166,10 +166,9 @@ def generate_final_report(
         emotion_summary = f"{len(emotion_labels)} sentences analyzed"
         if emotion_labels:
             emo_counts = {"uncertain": 0, "positive": 0, "negative": 0}
-            for item in emotion_labels:
-                for sent, emo_int in item.items():
-                    emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
-                    emo_counts[emo_label] += 1
+            for emo_int in emotion_labels:
+                emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
+                emo_counts[emo_label] += 1
             emotion_summary += f" (positive={emo_counts['positive']}, neutral={emo_counts['uncertain']}, negative={emo_counts['negative']})"
         
         qna_text = "\n".join(
@@ -184,10 +183,9 @@ def generate_final_report(
         
         emo_counts = {"uncertain": 0, "positive": 0, "negative": 0}
         if emotion_labels:
-            for item in emotion_labels:
-                for sent, emo_int in item.items():
-                    emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
-                    emo_counts[emo_label] += 1
+            for emo_int in emotion_labels:
+                emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
+                emo_counts[emo_label] += 1
         
         total_sents = sum(emo_counts.values())
         positive_ratio = emo_counts["positive"] / total_sents if total_sents > 0 else 0
