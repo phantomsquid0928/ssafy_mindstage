@@ -149,24 +149,14 @@ public class AuthController {
           content = @Content(schema = @Schema(implementation = TokenResponseDto.class))
       ),
       @ApiResponse(
-          responseCode = "400",
-          description = """
-              • 리프레시 토큰이 없습니다.
-              """,
-          content = @Content(
-              examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"리프레시 토큰이 없습니다.\"}"
-              )
-          )
-      ),
-      @ApiResponse(
           responseCode = "401",
           description = """
+              • 리프레시 토큰이 없습니다.
               • 유효하지 않은 리프래시 토큰입니다.
               """,
           content = @Content(
               examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"유효하지 않은 리프래시 토큰입니다.\"}"
+                  value = "{\"success\": false, \"message\": \"리프레시 토큰이 없습니다.\"}"
               )
           )
       ),
@@ -186,11 +176,7 @@ public class AuthController {
   public ResponseEntity<ApiResult<TokenResponseDto>> refresh(HttpServletRequest request) {
 
     String refreshToken = CookieUtil.getCookieValue(request, "refreshToken");
-    if (refreshToken == null) {
-      return ResponseEntity.badRequest()
-          .body(ApiResult.fail(400, "리프레시 토큰이 없습니다."));
-    }
-
+    // refreshToken이 null이거나 비어있으면 서비스 레이어에서 UNAUTHORIZED 예외를 던지도록 함
     TokenResponseDto tokenResponse = authService.refreshToken(refreshToken);
     HttpHeaders headers = CookieUtil.createCookie(tokenResponse.accessToken(),
         tokenResponse.refreshToken());
@@ -270,8 +256,18 @@ public class AuthController {
       @ApiResponse(
           responseCode = "400",
           description = """
-              • 기존 비밀번호가 일치하지 않습니다.
               • 요청 파라미터가 올바르지 않습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"요청 파라미터가 올바르지 않습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "401",
+          description = """
+              • 기존 비밀번호가 일치하지 않습니다.
               """,
           content = @Content(
               examples = @ExampleObject(

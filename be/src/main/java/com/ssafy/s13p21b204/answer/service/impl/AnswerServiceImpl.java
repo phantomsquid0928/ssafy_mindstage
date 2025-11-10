@@ -63,7 +63,7 @@ public class AnswerServiceImpl implements AnswerService {
     // 최소 글자수 검증
     if (contentLength < 10) {
       log.warn("[AnswerService] 답변 글자수 부족 - 작성: {}자", contentLength);
-      throw ApiException.of(HttpStatus.BAD_REQUEST, ErrorMessage.ANSWER_TOO_SHORT);
+      throw ApiException.of(HttpStatus.UNPROCESSABLE_ENTITY, ErrorMessage.ANSWER_TOO_SHORT);
     }
     
     // 최대 글자수 검증 (각 질문의 limitCnt 기준)

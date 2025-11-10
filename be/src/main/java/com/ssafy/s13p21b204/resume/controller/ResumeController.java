@@ -50,13 +50,33 @@ public class ResumeController {
               • 채용공고 ID는 양수여야 합니다.
               • 답변은 최소 1개 이상 필요합니다.
               • 답변 내용은 필수입니다.
-              • 답변은 최소 10자 이상 작성해주세요.
               • 답변은 최대 N자까지 작성 가능합니다. (현재: M자) - N은 각 질문의 글자수 제한
-              • 채용공고가 만료되었습니다.
               """,
           content = @Content(
               examples = @ExampleObject(
                   value = "{\"success\": false, \"message\": \"답변은 최대 1000자까지 작성 가능합니다. (현재: 1234자)\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "410",
+          description = """
+              • 채용공고가 만료되었습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"채용공고가 만료되었습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "422",
+          description = """
+              • 답변은 최소 10자 이상 작성해주세요.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"답변은 최소 10자 이상 작성해주세요.\"}"
               )
           )
       ),

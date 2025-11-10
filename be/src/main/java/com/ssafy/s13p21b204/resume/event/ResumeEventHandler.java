@@ -213,7 +213,7 @@ public class ResumeEventHandler {
             if (actualQuestionCount != expectedQuestionCount) {
                 log.error("[ResumeEventHandler] Step 3: 질문 개수 불일치 - interviewId={}, 기대: {}개, 실제: {}개", 
                     interviewId, expectedQuestionCount, actualQuestionCount);
-                throw ApiException.of(HttpStatus.BAD_GATEWAY, 
+                throw ApiException.of(HttpStatus.UNPROCESSABLE_ENTITY, 
                     ErrorMessage.INTERVIEW_QUESTION_COUNT_MISMATCH);
             }
 
@@ -270,7 +270,7 @@ public class ResumeEventHandler {
             } else {
                 log.warn("[ResumeEventHandler] Step 3: FastAPI 응답에 질문이 없음 - interviewId={}", 
                     interviewId);
-                throw ApiException.of(HttpStatus.BAD_GATEWAY, ErrorMessage.INTERVIEW_QUESTIONS_NOT_GENERATED);
+                throw ApiException.of(HttpStatus.CONFLICT, ErrorMessage.INTERVIEW_QUESTIONS_NOT_GENERATED);
             }
 
         } catch (ApiException e) {
@@ -333,7 +333,7 @@ public class ResumeEventHandler {
             
             // Interview 상태를 FAILED로 변경
             markInterviewAsFailed(interviewId);
-            throw ApiException.of(HttpStatus.BAD_GATEWAY, ErrorMessage.S3_FILE_VALIDATION_FAILED);
+            throw ApiException.of(HttpStatus.UNPROCESSABLE_ENTITY, ErrorMessage.S3_FILE_VALIDATION_FAILED);
         }
         
         log.info("[ResumeEventHandler] Step 5: S3 파일 검증 성공 - 모든 질문 파일이 존재함 - interviewId={}", interviewId);
