@@ -18,8 +18,16 @@ import re
 from threading import Lock
 import time
 import logging
+import requests
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+# Normalize credentials and base URL for GMS API gateway
+if os.getenv("GMS_KEY") and not os.getenv("OPENAI_API_KEY"):
+    os.environ["OPENAI_API_KEY"] = os.environ["GMS_KEY"]
+if not os.getenv("OPENAI_API_BASE"):
+    os.environ["OPENAI_API_BASE"] = "https://gms.ssafy.io/gmsapi/api.openai.com/v1"
 
 def _korean_ratio(text: str) -> float:
     """Approximate ratio of Korean Hangul characters in text."""
@@ -30,23 +38,202 @@ def _korean_ratio(text: str) -> float:
 
 # Try importing LangChain; keep module usable even if it's not installed.
 _HAS_LANGCHAIN = True
+_HAS_CHAT = True
 try:
     from langchain.prompts import PromptTemplate
     from langchain.chains import LLMChain
-    # LLM implementations have moved to langchain-community. Try that first,
-    # fall back to the older langchain.llms for backwards compatibility.
+    # Prefer chat models via LangChain for GMS compatibility
     try:
-        from langchain_community.llms import OpenAI
+        # Newer unified initializer
+        from langchain.chat_models import init_chat_model, ChatOpenAI  # type: ignore
     except Exception:
-        from langchain.llms import OpenAI
+        # Provider package fallback (for newer LangChain setups)
+        try:
+            from langchain_openai import ChatOpenAI  # type: ignore
+            init_chat_model = None  # type: ignore
+        except Exception:
+            # Legacy fallback (some versions exposed ChatOpenAI here)
+            try:
+                from langchain.chat_models import ChatOpenAI  # type: ignore
+                init_chat_model = None  # type: ignore
+            except Exception:
+                _HAS_CHAT = False
+    # Keep legacy LLM import available as a last resort (not preferred for GMS)
+    try:
+        from langchain_community.llms import OpenAI  # type: ignore
+    except Exception:
+        try:
+            from langchain.llms import OpenAI  # type: ignore
+        except Exception:
+            OpenAI = None  # type: ignore
 except Exception:
     _HAS_LANGCHAIN = False
+    _HAS_CHAT = False
 
 # --- Singleton caches ---
 _LLAMA_INSTANCE = None
 _LLAMA_LOCK = Lock()
 _OPENAI_LLM = None
 _OPENAI_LOCK = Lock()
+_OPENAI_CHAT = None
+_OPENAI_CHAT_LOCK = Lock()
+
+# --- Optional KoBERT analysis (emotion + intent) ---
+_KOBERT_ENABLE = os.getenv("KOBERT_ANALYSIS", "true").lower() == "true"
+_INTENT_CACHE = {
+    "loaded": False,
+    "model": None,
+    "tokenizer": None,
+    "label_map": None,
+}
+_INTENT_LOCK = Lock()
+
+def _safe_analyze_emotion(text: str) -> Dict[str, Any] | None:
+    """Analyze sentiment (positive/neutral/negative) using KoBERT emotion model.
+
+    Returns a dict like {label: str, probs: {positive: float, neutral: float, negative: float}}
+    or None on failure/disabled.
+    """
+    if not _KOBERT_ENABLE or not text:
+        try:
+            logger.info(
+                f"KoBERT emotion skipped: enabled={_KOBERT_ENABLE}, has_text={bool(text)}"
+            )
+        except Exception:
+            pass
+        return None
+    try:
+        # Lazy import to avoid startup cost when disabled
+        from . import emotion_model as emo
+        # Use sentence splitter for better stability
+        sents = emo.split_sentences(text) if hasattr(emo, "split_sentences") else [text]
+        t_emo = time.perf_counter()
+        sent_results, para = emo.predict_sentences(sents)  # type: ignore
+        dur_emo = time.perf_counter() - t_emo
+        if not para:
+            # Fallback: aggregate from first result
+            res = sent_results[0] if sent_results else None
+            if not res:
+                return None
+            # map labels (uncertain -> neutral)
+            probs = res.get("probs", {})
+            out = {
+                "label": "neutral" if res.get("pred_label") in ("uncertain", "neutral") else res.get("pred_label"),
+                "probs": {
+                    "positive": float(probs.get("positive", 0.0)),
+                    "neutral": float(probs.get("uncertain", probs.get("neutral", 0.0))),
+                    "negative": float(probs.get("negative", 0.0)),
+                },
+            }
+            try:
+                lp = out["probs"]
+                logger.info(
+                    f"KoBERT emotion took {dur_emo:.3f}s: label={out['label']} (pos={lp.get('positive',0):.2f}, neu={lp.get('neutral',0):.2f}, neg={lp.get('negative',0):.2f})"
+                )
+            except Exception:
+                pass
+            return out
+        # Paragraph summary path
+        plabel = para.get("paragraph_pred_label")
+        probs = para.get("paragraph_probs", {})
+        out = {
+            "label": "neutral" if plabel in ("uncertain", "neutral") else plabel,
+            "probs": {
+                "positive": float(probs.get("positive", 0.0)),
+                "neutral": float(probs.get("uncertain", probs.get("neutral", 0.0))),
+                "negative": float(probs.get("negative", 0.0)),
+            },
+        }
+        try:
+            lp = out["probs"]
+            logger.info(
+                f"KoBERT emotion took {dur_emo:.3f}s: label={out['label']} (pos={lp.get('positive',0):.2f}, neu={lp.get('neutral',0):.2f}, neg={lp.get('negative',0):.2f})"
+            )
+        except Exception:
+            pass
+        return out
+    except Exception as e:
+        logger.warning(f"KoBERT emotion analysis failed: {e}")
+        return None
+
+def _ensure_intent_loaded():
+    if _INTENT_CACHE["loaded"]:
+        return
+    with _INTENT_LOCK:
+        if _INTENT_CACHE["loaded"]:
+            return
+        try:
+            from . import intent_model as im
+            # Default paths in repo
+            repo_root = Path(__file__).resolve().parents[2]
+            model_path = os.getenv(
+                "INTENT_MODEL_PATH",
+                str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_quantized.pt"),
+            )
+            label_map_path = os.getenv(
+                "INTENT_LABEL_MAP_PATH",
+                str(repo_root / "ai" / "v1_code" / "using_custom_models" / "label_map.txt"),
+            )
+            t_load = time.perf_counter()
+            tokenizer = im.get_tokenizer()  # type: ignore
+            model, label_map = im.load_quantized_model(model_path, label_map_path)  # type: ignore
+            load_dur = time.perf_counter() - t_load
+            _INTENT_CACHE.update({
+                "loaded": True,
+                "model": model,
+                "tokenizer": tokenizer,
+                "label_map": label_map,
+            })
+            try:
+                labels_preview = list(label_map.values()) if isinstance(label_map, dict) else label_map
+            except Exception:
+                labels_preview = "<unknown labels>"
+            logger.info(f"KoBERT intent model loaded for question generation in {load_dur:.3f}s; labels={labels_preview}")
+        except Exception as e:
+            logger.warning(f"KoBERT intent model load failed: {e}")
+            _INTENT_CACHE["loaded"] = False
+
+def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
+    """Analyze intent distribution using KoBERT intent model.
+
+    Returns a dict like {top_label: str, confidence: float, probs: {label: score, ...}}
+    or None on failure/disabled.
+    """
+    if not _KOBERT_ENABLE or not text:
+        try:
+            logger.info(
+                f"KoBERT intent skipped: enabled={_KOBERT_ENABLE}, has_text={bool(text)}"
+            )
+        except Exception:
+            pass
+        return None
+    try:
+        _ensure_intent_loaded()
+        if not _INTENT_CACHE["loaded"]:
+            return None
+        im = __import__(__name__.replace("question_model", "intent_model"), fromlist=['*'])
+        model = _INTENT_CACHE["model"]
+        tok = _INTENT_CACHE["tokenizer"]
+        label_map = _INTENT_CACHE["label_map"]
+        # Use the whole answer as one unit
+        t_int = time.perf_counter()
+        pred_label, conf, probs = im.predict_intent(model, tok, text, label_map)  # type: ignore
+        dur_int = time.perf_counter() - t_int
+        # Build normalized probability map
+        probs_map = {label_map[i]: float(probs[i]) for i in range(len(probs))}
+        out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map}
+        try:
+            top3 = sorted(probs_map.items(), key=lambda x: x[1], reverse=True)[:3]
+            logger.info(
+                f"KoBERT intent took {dur_int:.3f}s: top={pred_label} conf={float(conf):.2f}; top3="
+                + ", ".join(f"{k}={v:.2f}" for k, v in top3)
+            )
+        except Exception:
+            pass
+        return out
+    except Exception as e:
+        logger.warning(f"KoBERT intent analysis failed: {e}")
+        return None
 
 def _get_llama_instance():
     """Lazily initialize and cache a llama-cpp Llama instance."""
@@ -197,9 +384,84 @@ def _get_openai_llm():
         if not _HAS_LANGCHAIN:
             return None
         t0 = time.perf_counter()
-        _OPENAI_LLM = OpenAI(temperature=0.3)
-        logger.info(f"Initialized OpenAI LangChain LLM in {time.perf_counter() - t0:.3f}s")
+        # Use GMS API gateway for OpenAI calls (legacy LLM path - not preferred)
+        if OpenAI is None:
+            logger.warning("Legacy OpenAI LLM class unavailable; prefer chat model path")
+            return None
+        openai_api_base = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
+        _OPENAI_LLM = OpenAI(temperature=0.3, openai_api_base=openai_api_base)
+        logger.info(f"Initialized legacy OpenAI LLM with base URL {openai_api_base} in {time.perf_counter() - t0:.3f}s")
         return _OPENAI_LLM
+
+def _get_openai_chat():
+    """Lazily initialize and cache a LangChain Chat model configured for GMS.
+
+    Uses init_chat_model('gpt-4o-mini', model_provider='openai') when available,
+    otherwise falls back to ChatOpenAI with openai_api_base configured.
+    """
+    global _OPENAI_CHAT
+    if _OPENAI_CHAT is not None:
+        return _OPENAI_CHAT
+    if not _HAS_LANGCHAIN or not _HAS_CHAT:
+        return None
+    with _OPENAI_CHAT_LOCK:
+        if _OPENAI_CHAT is not None:
+            return _OPENAI_CHAT
+        model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        base_url = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
+        t0 = time.perf_counter()
+        try:
+            # Prefer ChatOpenAI path unless explicitly opting into init_chat_model
+            use_init = os.getenv("USE_INIT_CHAT_MODEL", "false").lower() == "true"
+            if use_init and 'init_chat_model' in globals() and callable(init_chat_model):  # type: ignore
+                try:
+                    _OPENAI_CHAT = init_chat_model(model_name, model_provider="openai")  # type: ignore
+                    logger.info(f"Initialized chat model via init_chat_model: {model_name}")
+                    return _OPENAI_CHAT
+                except Exception as e:
+                    logger.warning(f"init_chat_model failed, falling back to ChatOpenAI: {e}")
+            # Fall back to ChatOpenAI; prefer provider signature (base_url, api_key)
+            api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
+            try:
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, base_url=base_url, api_key=api_key)  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}")
+            except Exception:
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, openai_api_base=base_url)  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}")
+        except Exception as e:
+            logger.warning(f"Failed to initialize chat model: {e}")
+            _OPENAI_CHAT = None
+        finally:
+            logger.info(f"Chat model init took {time.perf_counter() - t0:.3f}s")
+        return _OPENAI_CHAT
+
+def _chat_completion_via_gms(messages: List[Dict[str, str]], temperature: float = 0.3) -> str:
+    """Directly call GMS chat completions endpoint as a fallback when LangChain chat isn't available."""
+    api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
+    if not api_key:
+        raise RuntimeError("GMS/OpenAI API key not configured")
+    base_url = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
+    model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    url = f"{base_url}/chat/completions"
+    t0 = time.perf_counter()
+    resp = requests.post(
+        url,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": model_name,
+            "messages": messages,
+            "temperature": temperature,
+        },
+        timeout=(5, 45),
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+    logger.info(f"GMS chat completion took {time.perf_counter() - t0:.3f}s")
+    return content
 
 
 def _flatten_resume(resume: List[Dict[str, Any]]) -> str:
@@ -361,12 +623,25 @@ def determine_interviewer_type(question: str, jd: str, qna_history: List[Dict[st
             history_text = f"Last answer: {last_qa.get('answer', '')}"
 
     template = PromptTemplate(input_variables=["question", "jd", "history"], template=prompt)
-    llm = OpenAI(temperature=0.1)
-    chain = LLMChain(llm=llm, prompt=template)
+    llm = _get_openai_chat()
+    if llm is not None:
+        chain = LLMChain(llm=llm, prompt=template)
+        try:
+            result = chain.run(question=question, jd=jd, history=history_text)
+            return int(result.strip())
+        except Exception:
+            pass
+    # Fallback: direct GMS chat
     try:
-        result = chain.run(question=question, jd=jd, history=history_text)
-        return int(result.strip())
-    except:
+        system = "You are to output only a single digit (0 or 1) based on the instruction."
+        user = template.template.format(question=question, jd=jd, history=history_text)  # type: ignore
+        out = _chat_completion_via_gms([
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ], temperature=0.1)
+        return int(out.strip())
+    except Exception as e:
+        logger.warning(f"Interviewer type via GMS fallback failed: {e}")
         return 1  # Default to friendly on error
 
 def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 3) -> List[str]:
@@ -397,6 +672,31 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         resume_text = str(resume_text)[:max_input_chars]
         qna_text = str(qna_text)[:max_input_chars]
 
+    # Augment prompt with latest answer KoBERT analysis (emotion/intent)
+    kobert_hint = ""
+    try:
+        last_answer = ""
+        if isinstance(qna, list) and qna:
+            last_answer = (qna[-1].get("answer") or "").strip()
+        emo = _safe_analyze_emotion(last_answer)
+        inten = _safe_analyze_intent(last_answer)
+        if emo or inten:
+            parts = ["KoBERT analysis of last answer:"]
+            if emo:
+                ep = emo.get("probs", {})
+                parts.append(
+                    f"- Emotion: {emo.get('label','unknown')} (pos={ep.get('positive',0):.2f}, neu={ep.get('neutral',0):.2f}, neg={ep.get('negative',0):.2f})"
+                )
+            if inten:
+                tops = inten.get("top_label", "?")
+                parts.append(f"- Intent top: {tops}, confidence={inten.get('confidence',0):.2f}")
+                # Include compact intent distribution
+                dist = ", ".join(f"{k}={v:.2f}" for k, v in list(inten.get("probs", {}).items())[:5])
+                parts.append(f"- Intent distribution: {dist}")
+            kobert_hint = "\n" + "\n".join(parts) + "\n"
+    except Exception as e:
+        logger.debug(f"Failed to prepare KoBERT hint: {e}")
+
     prompt = (
         "You are an experienced technical interviewer.\n"
         "Given the job description, candidate resume snippets, and prior Q&A,\n"
@@ -405,11 +705,12 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         "Job description:\n{jd}\n\n"
         "Resume snippets:\n{resume}\n\n"
         "Previous Q&A:\n{qna}\n\n"
+        "{kobert}"
         "Produce {n} questions.\n"
         "use korean."
     )
 
-    rendered = prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text)
+    rendered = prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text, kobert=kobert_hint)
 
     # If the environment requests a local LLM, use a local GGUF model via llama-cpp
     use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
@@ -480,15 +781,27 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     if not use_local and _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
             template = PromptTemplate(input_variables=["input"], template="{input}")
-            llm = _get_openai_llm()
-            chain = LLMChain(llm=llm, prompt=template)
-            t_openai = time.perf_counter()
-            resp = chain.run(rendered)
-            logger.info(f"OpenAI generation took {time.perf_counter() - t_openai:.3f}s")
-            questions = _parse_numbered_list(resp)
-            # Ensure we have at most n_questions
-            questions = questions[:n_questions]
-            return questions
+            llm = _get_openai_chat()
+            if llm is not None:
+                chain = LLMChain(llm=llm, prompt=template)
+                t_openai = time.perf_counter()
+                resp = chain.run(rendered)
+                logger.info(f"OpenAI chat generation took {time.perf_counter() - t_openai:.3f}s")
+                questions = _parse_numbered_list(resp)
+                return questions[:n_questions]
+            # Direct GMS fallback
+            system_prompt = (
+                "당신은 경험 많은 기술 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
+                "규칙:\n- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
+                "- 한 줄에 한 개의 질문만 작성합니다.\n- 서론/결론/설명/면책 조항/날짜 언급은 금지합니다.\n- 각 질문은 물음표로 끝냅니다."
+            )
+            user_prompt = rendered
+            resp_text = _chat_completion_via_gms([
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ], temperature=0.7)
+            questions = _parse_numbered_list(resp_text)
+            return questions[:n_questions]
         except Exception as e:
             # fallback to deterministic generator on any failure
             logger.warning(f"LangChain/LLM generation failed: {e}")

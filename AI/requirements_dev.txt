@@ -1,0 +1,23 @@
+# Development dependencies
+# Install with: pip install -r requirements.txt -r requirements_dev.txt
+
+# Testing & Debugging
+pytest==7.4.0
+llama-cpp-python
+compressed-tensors
+accelerate
+bitsandbytes>=0.39.0
+optimum
+
+# Jupyter & Interactive Development
+jupyterlab
+notebook
+jupyterlab_widgets
+ipywidgets
+
+pandas
+matplotlib
+seaborn
+
+# All production dependencies
+-r requirements.txt

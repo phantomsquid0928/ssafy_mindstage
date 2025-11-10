@@ -15,6 +15,7 @@ from pathlib import Path
 from datetime import datetime
 import time
 import logging
+from threading import Lock
 
 logger = logging.getLogger(__name__)
 try:
@@ -24,19 +25,197 @@ except Exception:
     FPDF = None
     _HAS_FPDF = False
 
-# Try importing LangChain (same pattern as question_model.py)
+# Try importing LangChain (prefer chat models for GMS)
 _HAS_LANGCHAIN = True
+_HAS_CHAT = True
 try:
     from langchain.prompts import PromptTemplate
     from langchain.chains import LLMChain
-    # LLM implementations moved to langchain-community. Prefer that import
-    # but fall back to langchain.llms for compatibility.
     try:
-        from langchain_community.llms import OpenAI
+        from langchain.chat_models import init_chat_model, ChatOpenAI
     except Exception:
-        from langchain.llms import OpenAI
+        try:
+            from langchain.chat_models import ChatOpenAI  # type: ignore
+            init_chat_model = None  # type: ignore
+        except Exception:
+            _HAS_CHAT = False
+    # Keep legacy LLM import for fallback if needed
+    try:
+        from langchain_community.llms import OpenAI  # type: ignore
+    except Exception:
+        try:
+            from langchain.llms import OpenAI  # type: ignore
+        except Exception:
+            OpenAI = None  # type: ignore
 except Exception:
     _HAS_LANGCHAIN = False
+    _HAS_CHAT = False
+
+_OPENAI_CHAT = None
+from threading import Lock as _Lock
+_OPENAI_CHAT_LOCK = _Lock()
+
+# Optional KoBERT analysis
+_KOBERT_ENABLE = os.getenv("KOBERT_ANALYSIS", "true").lower() == "true"
+_INTENT_CACHE = {"loaded": False, "model": None, "tokenizer": None, "label_map": None}
+_INTENT_LOCK: Lock = Lock()
+
+def _ensure_intent_loaded():
+    if _INTENT_CACHE["loaded"]:
+        return
+    with _INTENT_LOCK:
+        if _INTENT_CACHE["loaded"]:
+            return
+        try:
+            from . import intent_model as im
+            repo_root = Path(__file__).resolve().parents[2]
+            model_path = os.getenv(
+                "INTENT_MODEL_PATH",
+                str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_quantized.pt"),
+            )
+            label_map_path = os.getenv(
+                "INTENT_LABEL_MAP_PATH",
+                str(repo_root / "ai" / "v1_code" / "using_custom_models" / "label_map.txt"),
+            )
+            t_load = time.perf_counter()
+            tokenizer = im.get_tokenizer()  # type: ignore
+            model, label_map = im.load_quantized_model(model_path, label_map_path)  # type: ignore
+            load_dur = time.perf_counter() - t_load
+            _INTENT_CACHE.update({"loaded": True, "model": model, "tokenizer": tokenizer, "label_map": label_map})
+            try:
+                labels_preview = list(label_map.values()) if isinstance(label_map, dict) else label_map
+            except Exception:
+                labels_preview = "<unknown labels>"
+            logger.info(f"KoBERT intent model loaded for reporting in {load_dur:.3f}s; labels={labels_preview}")
+        except Exception as e:
+            logger.warning(f"KoBERT intent model load failed: {e}")
+            _INTENT_CACHE["loaded"] = False
+
+def _safe_analyze_emotion(text: str) -> Dict[str, Any] | None:
+    if not _KOBERT_ENABLE or not text:
+        try:
+            logger.info(
+                f"KoBERT emotion skipped: enabled={_KOBERT_ENABLE}, has_text={bool(text)}"
+            )
+        except Exception:
+            pass
+        return None
+    try:
+        from . import emotion_model as emo
+        sents = emo.split_sentences(text) if hasattr(emo, "split_sentences") else [text]
+        t_emo = time.perf_counter()
+        sent_results, para = emo.predict_sentences(sents)  # type: ignore
+        dur_emo = time.perf_counter() - t_emo
+        if not para:
+            res = sent_results[0] if sent_results else None
+            if not res:
+                return None
+            probs = res.get("probs", {})
+            out = {
+                "label": "neutral" if res.get("pred_label") in ("uncertain", "neutral") else res.get("pred_label"),
+                "probs": {
+                    "positive": float(probs.get("positive", 0.0)),
+                    "neutral": float(probs.get("uncertain", probs.get("neutral", 0.0))),
+                    "negative": float(probs.get("negative", 0.0)),
+                },
+            }
+            try:
+                lp = out["probs"]
+                logger.info(
+                    f"KoBERT emotion took {dur_emo:.3f}s: label={out['label']} (pos={lp.get('positive',0):.2f}, neu={lp.get('neutral',0):.2f}, neg={lp.get('negative',0):.2f})"
+                )
+            except Exception:
+                pass
+            return out
+        plabel = para.get("paragraph_pred_label")
+        probs = para.get("paragraph_probs", {})
+        out = {
+            "label": "neutral" if plabel in ("uncertain", "neutral") else plabel,
+            "probs": {
+                "positive": float(probs.get("positive", 0.0)),
+                "neutral": float(probs.get("uncertain", probs.get("neutral", 0.0))),
+                "negative": float(probs.get("negative", 0.0)),
+            },
+        }
+        try:
+            lp = out["probs"]
+            logger.info(
+                f"KoBERT emotion took {dur_emo:.3f}s: label={out['label']} (pos={lp.get('positive',0):.2f}, neu={lp.get('neutral',0):.2f}, neg={lp.get('negative',0):.2f})"
+            )
+        except Exception:
+            pass
+        return out
+    except Exception as e:
+        logger.warning(f"KoBERT emotion analysis failed: {e}")
+        return None
+
+def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
+    if not _KOBERT_ENABLE or not text:
+        try:
+            logger.info(
+                f"KoBERT intent skipped: enabled={_KOBERT_ENABLE}, has_text={bool(text)}"
+            )
+        except Exception:
+            pass
+        return None
+    try:
+        _ensure_intent_loaded()
+        if not _INTENT_CACHE["loaded"]:
+            return None
+        im = __import__(__name__.replace("report_model", "intent_model"), fromlist=['*'])
+        model = _INTENT_CACHE["model"]
+        tok = _INTENT_CACHE["tokenizer"]
+        label_map = _INTENT_CACHE["label_map"]
+        t_int = time.perf_counter()
+        pred_label, conf, probs = im.predict_intent(model, tok, text, label_map)  # type: ignore
+        dur_int = time.perf_counter() - t_int
+        probs_map = {label_map[i]: float(probs[i]) for i in range(len(probs))}
+        out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map}
+        try:
+            top3 = sorted(probs_map.items(), key=lambda x: x[1], reverse=True)[:3]
+            logger.info(
+                f"KoBERT intent took {dur_int:.3f}s: top={pred_label} conf={float(conf):.2f}; top3="
+                + ", ".join(f"{k}={v:.2f}" for k, v in top3)
+            )
+        except Exception:
+            pass
+        return out
+    except Exception as e:
+        logger.warning(f"KoBERT intent analysis failed: {e}")
+        return None
+
+def _get_openai_chat():
+    global _OPENAI_CHAT
+    if _OPENAI_CHAT is not None:
+        return _OPENAI_CHAT
+    if not _HAS_LANGCHAIN or not _HAS_CHAT:
+        return None
+    with _OPENAI_CHAT_LOCK:
+        if _OPENAI_CHAT is not None:
+            return _OPENAI_CHAT
+        model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        base_url = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
+        try:
+            use_init = os.getenv("USE_INIT_CHAT_MODEL", "false").lower() == "true"
+            if use_init and 'init_chat_model' in globals() and callable(init_chat_model):  # type: ignore
+                try:
+                    _OPENAI_CHAT = init_chat_model(model_name, model_provider="openai")  # type: ignore
+                    logger.info(f"Initialized chat model via init_chat_model: {model_name}")
+                    return _OPENAI_CHAT
+                except Exception as e:
+                    logger.warning(f"init_chat_model failed, falling back to ChatOpenAI: {e}")
+            # Prefer provider signature when available
+            api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
+            try:
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, base_url=base_url, api_key=api_key)  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}")
+            except Exception:
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, openai_api_base=base_url)  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}")
+        except Exception as e:
+            logger.warning(f"Failed to initialize chat model: {e}")
+            _OPENAI_CHAT = None
+        return _OPENAI_CHAT
 
 def _mock_audio_analysis(wav_path: str) -> Dict[str, Any]:
     """
@@ -84,6 +263,11 @@ def generate_interview_report(
     
     Returns: Path to generated PDF report
     """
+    # Timings collection
+    timings_enabled = os.getenv("INCLUDE_TIMINGS", "true").lower() == "true"
+    t_start = time.perf_counter()
+    timings: Dict[str, Any] = {"per_item": []}
+
     # Extract context
     jd_text = context.get("jd", "")
     resume = context.get("resume", [])
@@ -95,14 +279,16 @@ def generate_interview_report(
         # Get mock audio analysis (replace with real model later)
         t_audio = time.perf_counter()
         audio_analysis = _mock_audio_analysis(audio_file)
-        logger.info(f"Audio analysis (mock) for item {i+1} took {time.perf_counter() - t_audio:.3f}s")
+        audio_dur = time.perf_counter() - t_audio
+        logger.info(f"Audio analysis (mock) for item {i+1} took {audio_dur:.3f}s")
         
-        # Prepare analysis prompt
+        # Prepare analysis prompt (include KoBERT text analysis)
         analysis_prompt = (
             "You are an expert interview assessor. Analyze this interview response:\n"
             "Question: {question}\n"
             "Answer: {answer}\n\n"
             "Audio Analysis:\n{audio_insights}\n\n"
+            "KoBERT Text Analysis:\n{kobert_text}\n\n"
             "Job Description Context:\n{jd}\n\n"
             "Provide a detailed assessment of:\n"
             "1. Answer relevance and completeness\n"
@@ -115,6 +301,16 @@ def generate_interview_report(
 
         # Get response analysis (either from local HF model, LangChain or mock)
         use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
+        kobert_text = None
+        t_kobert = time.perf_counter()
+        try:
+            kobert_text = _format_kobert_text(qa["answer"]) if qa.get("answer") else "(no text analysis)"
+        except Exception:
+            kobert_text = "(no text analysis)"
+        kobert_dur = time.perf_counter() - t_kobert
+        if kobert_text:
+            logger.info(f"KoBERT text analysis for item {i+1} took {kobert_dur:.3f}s")
+
         if use_local:
             try:
                 from transformers import pipeline
@@ -132,12 +328,14 @@ def generate_interview_report(
                     question=qa["question"],
                     answer=qa["answer"],
                     audio_insights=_format_audio_insights(audio_analysis),
+                    kobert_text=kobert_text,
                     jd=jd_text
                 )
                 t_llm = time.perf_counter()
                 out = gen(prompt_text, max_length=512, do_sample=True, temperature=0.7, num_return_sequences=1)
                 analysis = out[0]["generated_text"]
-                logger.info(f"Local transformers analysis took {time.perf_counter() - t_llm:.3f}s")
+                llm_dur = time.perf_counter() - t_llm
+                logger.info(f"Local transformers analysis took {llm_dur:.3f}s")
             except Exception as e:
                 logger.warning(f"Local LLM analysis failed or transformers not available: {e}")
                 analysis = "Analysis currently unavailable"
@@ -147,16 +345,20 @@ def generate_interview_report(
                     input_variables=["question", "answer", "audio_insights", "jd"],
                     template=analysis_prompt
                 )
-                llm = OpenAI(temperature=0.3)
+                llm = _get_openai_chat()
+                if llm is None:
+                    raise RuntimeError("Chat model unavailable")
                 chain = LLMChain(llm=llm, prompt=template)
                 t_openai = time.perf_counter()
                 analysis = chain.run({
                     "question": qa["question"],
                     "answer": qa["answer"],
                     "audio_insights": _format_audio_insights(audio_analysis),
+                    "kobert_text": kobert_text,
                     "jd": jd_text
                 })
-                logger.info(f"OpenAI analysis took {time.perf_counter() - t_openai:.3f}s")
+                llm_dur = time.perf_counter() - t_openai
+                logger.info(f"OpenAI analysis took {llm_dur:.3f}s")
             except Exception as e:
                 logger.warning(f"LLM analysis failed: {e}")
                 analysis = "Analysis currently unavailable"
@@ -169,7 +371,16 @@ def generate_interview_report(
                 f"3. Technical Accuracy: Demonstrates good understanding\n"
                 f"4. Improvement Areas: Could provide more specific examples\n"
             )
-        
+            llm_dur = 0.0
+
+        if timings_enabled:
+            timings["per_item"].append({
+                "index": i + 1,
+                "audio_s": round(audio_dur, 4),
+                "kobert_s": round(kobert_dur, 4),
+                "llm_s": round(llm_dur if 'llm_dur' in locals() else 0.0, 4),
+            })
+
         detailed_analysis.append({
             "qa": qa,
             "audio_analysis": audio_analysis,
@@ -209,7 +420,8 @@ def generate_interview_report(
             t_llm2 = time.perf_counter()
             out = gen(prompt_text, max_length=512, do_sample=True, temperature=0.7, num_return_sequences=1)
             overall_evaluation = out[0]["generated_text"]
-            logger.info(f"Local transformers overall evaluation took {time.perf_counter() - t_llm2:.3f}s")
+            overall_llm_dur = time.perf_counter() - t_llm2
+            logger.info(f"Local transformers overall evaluation took {overall_llm_dur:.3f}s")
         except Exception as e:
             logger.warning(f"Local LLM overall evaluation failed or transformers not available: {e}")
             overall_evaluation = "Overall evaluation currently unavailable"
@@ -219,7 +431,9 @@ def generate_interview_report(
                 input_variables=["jd", "detailed_results"],
                 template=overall_prompt
             )
-            llm = OpenAI(temperature=0.3)
+            llm = _get_openai_chat()
+            if llm is None:
+                raise RuntimeError("Chat model unavailable")
             chain = LLMChain(llm=llm, prompt=template)
             t_openai2 = time.perf_counter()
             overall_evaluation = chain.run({
@@ -229,7 +443,8 @@ def generate_interview_report(
                     for i, a in enumerate(detailed_analysis)
                 )
             })
-            logger.info(f"OpenAI overall evaluation took {time.perf_counter() - t_openai2:.3f}s")
+            overall_llm_dur = time.perf_counter() - t_openai2
+            logger.info(f"OpenAI overall evaluation took {overall_llm_dur:.3f}s")
         except Exception as e:
             logger.warning(f"LLM evaluation failed: {e}")
             overall_evaluation = "Overall evaluation currently unavailable"
@@ -243,14 +458,23 @@ def generate_interview_report(
             "4. Role Fit: Good match for technical requirements\n"
             "5. Recommendations: Ready for next stage with minor preparation\n"
         )
+        overall_llm_dur = 0.0
 
     # If no output_path is provided, return a structured JSON result instead of writing files
+    total_dur = time.perf_counter() - t_start
+    if timings_enabled:
+        timings["overall_llm_s"] = round(locals().get("overall_llm_dur", 0.0), 4)
+        timings["total_s"] = round(total_dur, 4)
+
     if output_path is None:
-        return {
+        result: Dict[str, Any] = {
             "generated_at": datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
             "overall_evaluation": overall_evaluation,
             "details": detailed_analysis,
         }
+        if timings_enabled:
+            result["timings"] = timings
+        return result
 
     # Generate PDF report (or fallback to plain text if fpdf is unavailable)
     if _HAS_FPDF:
@@ -290,7 +514,11 @@ def generate_interview_report(
         # Save the PDF
         t_pdf = time.perf_counter()
         pdf.output(output_path)
-        logger.info(f"PDF report written to {output_path} in {time.perf_counter() - t_pdf:.3f}s")
+        pdf_dur = time.perf_counter() - t_pdf
+        logger.info(f"PDF report written to {output_path} in {pdf_dur:.3f}s")
+        if timings_enabled:
+            timings["pdf_write_s"] = round(pdf_dur, 4)
+            timings["total_s"] = round(total_dur, 4)
         return output_path
     else:
         # Fallback: write a plain-text report so callers still receive an artifact
@@ -307,5 +535,29 @@ def generate_interview_report(
                 f.write(f"Q: {analysis['qa']['question']}\n")
                 f.write(f"A: {analysis['qa']['answer']}\n")
                 f.write(analysis['assessment'] + "\n\n")
-        logger.info(f"Text report written to {txt_path} in {time.perf_counter() - t_txt:.3f}s")
+        txt_dur = time.perf_counter() - t_txt
+        logger.info(f"Text report written to {txt_path} in {txt_dur:.3f}s")
+        if timings_enabled:
+            timings["text_write_s"] = round(txt_dur, 4)
+            timings["total_s"] = round(total_dur, 4)
         return txt_path
+
+def _format_kobert_text(answer_text: str) -> str:
+    """Build a compact textual summary from KoBERT emotion + intent for prompts."""
+    if not answer_text:
+        return "(no answer)"
+    emo = _safe_analyze_emotion(answer_text)
+    inten = _safe_analyze_intent(answer_text)
+    parts: List[str] = []
+    if emo:
+        ep = emo.get("probs", {})
+        parts.append(
+            f"Emotion: {emo.get('label','unknown')} (pos={ep.get('positive',0):.2f}, neu={ep.get('neutral',0):.2f}, neg={ep.get('negative',0):.2f})"
+        )
+    if inten:
+        parts.append(f"Intent top: {inten.get('top_label','?')} conf={inten.get('confidence',0):.2f}")
+        # include top-3 intents
+        dist_items = sorted(inten.get("probs", {}).items(), key=lambda x: x[1], reverse=True)[:3]
+        if dist_items:
+            parts.append("Intent dist: " + ", ".join(f"{k}={v:.2f}" for k, v in dist_items))
+    return "\n".join(parts) if parts else "(no KoBERT analysis)"
