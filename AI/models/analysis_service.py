@@ -121,10 +121,9 @@ def generate_final_report(
         emotion_summary = f"{len(emotion_labels)} sentences analyzed"
         if emotion_labels:
             emo_counts = {"uncertain": 0, "positive": 0, "negative": 0}
-            for item in emotion_labels:
-                for sent, emo_int in item.items():
-                    emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
-                    emo_counts[emo_label] += 1
+            for emo_int in emotion_labels:
+                emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
+                emo_counts[emo_label] += 1
             emotion_summary += f" (positive={emo_counts['positive']}, neutral={emo_counts['uncertain']}, negative={emo_counts['negative']})"
         
         qna_text = "\n".join(
@@ -139,10 +138,9 @@ def generate_final_report(
         
         emo_counts = {"uncertain": 0, "positive": 0, "negative": 0}
         if emotion_labels:
-            for item in emotion_labels:
-                for sent, emo_int in item.items():
-                    emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
-                    emo_counts[emo_label] += 1
+            for emo_int in emotion_labels:
+                emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
+                emo_counts[emo_label] += 1
         
         total_sents = sum(emo_counts.values())
         positive_ratio = emo_counts["positive"] / total_sents if total_sents > 0 else 0
