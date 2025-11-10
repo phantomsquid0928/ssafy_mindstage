@@ -13,13 +13,13 @@ import os
 
 logger = logging.getLogger(__name__)
 
-def compute_intent_scores_and_emotion_labels(qna_history: List[Dict[str, str]]) -> tuple[Dict[str, int], List[Dict[str, int]]]:
+def compute_intent_scores_and_emotion_labels(qna_history: List[Dict[str, str]]) -> tuple[Dict[str, int], List[int]]:
     """
     Analyze all answers in qna_history.
     
     Returns:
       scores: dict mapping each of 5 competencies to an averaged integer score (0-100 scale)
-      labels: list of dicts, one per sentence, mapping sentence text to emotion int (0=uncertain, 1=positive, 2=negative)
+      labels: list of emotion ints, one per sentence (0=uncertain, 1=positive, 2=negative)
     """
     try:
         from . import intent_model as im
@@ -72,7 +72,7 @@ def compute_intent_scores_and_emotion_labels(qna_history: List[Dict[str, str]]) 
                         emo_label_str = sent_results[0].get("pred_label", "uncertain")
                         # Map to int: uncertain=0, positive=1, negative=2
                         emo_int = {"uncertain": 0, "positive": 1, "negative": 2}.get(emo_label_str, 0)
-                        emotion_labels.append({sent: emo_int})
+                        emotion_labels.append(emo_int)
                 except Exception as e:
                     logger.warning(f"Emotion prediction failed for sentence: {e}")
         
@@ -105,7 +105,7 @@ def compute_intent_scores_and_emotion_labels(qna_history: List[Dict[str, str]]) 
 
 def generate_final_report(
     scores: Dict[str, int],
-    emotion_labels: List[Dict[str, int]],
+    emotion_labels: List[int],
     qna_history: List[Dict[str, str]],
     jd_text: str
 ) -> str:
@@ -121,10 +121,9 @@ def generate_final_report(
         emotion_summary = f"{len(emotion_labels)} sentences analyzed"
         if emotion_labels:
             emo_counts = {"uncertain": 0, "positive": 0, "negative": 0}
-            for item in emotion_labels:
-                for sent, emo_int in item.items():
-                    emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
-                    emo_counts[emo_label] += 1
+            for emo_int in emotion_labels:
+                emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
+                emo_counts[emo_label] += 1
             emotion_summary += f" (positive={emo_counts['positive']}, neutral={emo_counts['uncertain']}, negative={emo_counts['negative']})"
         
         qna_text = "\n".join(
@@ -139,10 +138,9 @@ def generate_final_report(
         
         emo_counts = {"uncertain": 0, "positive": 0, "negative": 0}
         if emotion_labels:
-            for item in emotion_labels:
-                for sent, emo_int in item.items():
-                    emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
-                    emo_counts[emo_label] += 1
+            for emo_int in emotion_labels:
+                emo_label = {0: "uncertain", 1: "positive", 2: "negative"}.get(emo_int, "uncertain")
+                emo_counts[emo_label] += 1
         
         total_sents = sum(emo_counts.values())
         positive_ratio = emo_counts["positive"] / total_sents if total_sents > 0 else 0
