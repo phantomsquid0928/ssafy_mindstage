@@ -85,44 +85,5 @@ public class HeartBeatController {
     return ResponseEntity.ok(ApiResult.success(null));
   }
 
-  @Operation(
-      summary = "면접 심박수 데이터 조회",
-      description = "특정 면접의 모든 심박수 데이터를 시간순으로 조회합니다."
-  )
-  @ApiResponses({
-      @ApiResponse(
-          responseCode = "200",
-          description = "면접 심박수 데이터 조회 성공"
-      ),
-      @ApiResponse(
-          responseCode = "403",
-          description = """
-              • 접근 권한이 없습니다.
-              """,
-          content = @Content(
-              examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"접근 권한이 없습니다.\"}"
-              )
-          )
-      ),
-      @ApiResponse(
-          responseCode = "404",
-          description = """
-              • 존재하지 않는 면접입니다.
-              """,
-          content = @Content(
-              examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"존재하지 않는 면접입니다.\"}"
-              )
-          )
-      )
-  })
-  @GetMapping("/interview/{interviewId}")
-  public ResponseEntity<ApiResult<List<HeartbeatResponseDto>>> getInterviewHeartbeats(
-      @AuthenticationPrincipal UserPrincipal userPrincipal,
-      @PathVariable Long interviewId) {
-    return ResponseEntity.ok(ApiResult.success(
-        heartbeatService.getInterviewHeartbeats(interviewId, userPrincipal.getUserId())));
-  }
 }
 

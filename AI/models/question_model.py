@@ -770,6 +770,28 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         # Logging should never break generation; ignore any logging errors
         pass
 
+    # --- Debug/logging: help diagnose repeated-question issues in real tests ---
+    try:
+        qna_len = len(qna) if isinstance(qna, list) else 0
+        logger.info(
+            "QG: prompt prepared (n=%s, jd_chars=%s, resume_chars=%s, qna_pairs=%s, qna_chars=%s)",
+            n_questions, len(jd_text), len(str(resume_text)), qna_len, len(str(qna_text))
+        )
+        # Optional full prompt logging (guarded by env var)
+        if os.getenv("LOG_QUESTION_PROMPT", "false").lower() == "true":
+            # Truncate extremely large prompts to avoid log blowup
+            max_log = int(os.getenv("LOG_QUESTION_PROMPT_MAX_CHARS", "4000"))
+            to_log = rendered if len(rendered) <= max_log else (rendered[:max_log] + "\n...[truncated]...")
+            logger.info("QG Prompt:\n%s", to_log)
+        else:
+            # Always provide a small QnA preview to verify it is included
+            qna_preview = str(qna_text)[:500].replace("\n", " ")
+            logger.info("QG: QnA preview (first 500 chars): %r%s",
+                        qna_preview, " ..." if len(str(qna_text)) > 500 else "")
+    except Exception:
+        # Logging should never break generation; ignore any logging errors
+        pass
+
     # If the environment requests a local LLM, use a local GGUF model via llama-cpp
     use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
     if use_local:
