@@ -1,5 +1,6 @@
 package com.ssafy.s13p21b204.report.dto;
 
+import com.ssafy.s13p21b204.report.entity.QnaItem;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import java.util.Map;
@@ -18,8 +19,10 @@ public record ReportResponseDetailDto(
     @Schema(description = "같은 채용공고에 지원한 다른 지원자들의 평균 점수", example = "{\"의사소통\": 78, \"진실성\": 82, \"적응성\": 75, \"대인관계\": 80, \"팀워크\": 79}")
     Map<String, Integer> averageScores,
     
-    @Schema(description = "각 답변에 대한 평가 (2: 부정, 1: 긍정, 0: 중립)", example = "[1, 0, 2, 0, 1]")
-    List<Integer> labels
+    @Schema(description = "면접 중 질의응답 리스트 (각 QnaItem은 question, answer, labels를 포함하며, 각 answer에 대응하는 labels 리스트가 매핑됨)", 
+        example = "[{\"question\": \"자기소개를 해주세요.\", \"answer\": \"안녕하세요. 저는...\", \"labels\": [1]}, {\"question\": \"강점은?\"," +
+            " \"answer\": \"저의 강점은...\", \"labels\": [0]}]")
+    List<QnaItem> qnaList
 ) {
 
 }

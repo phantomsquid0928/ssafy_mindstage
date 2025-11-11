@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -34,7 +35,7 @@ public class InterviewStatusService {
     log.info("[InterviewStatusService] 면접 상태 NOT_STARTED 전환 완료 - interviewId={}", interviewId);
   }
 
-  @Transactional
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void markFailed(Long interviewId) {
     log.info("[InterviewStatusService] 면접 상태 FAILED 전환 시도 - interviewId={}", interviewId);
     Interview interview = interviewRepository.findById(interviewId)
