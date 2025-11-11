@@ -28,6 +28,8 @@ public interface ReportRepository extends MongoRepository<Report, String> {
   /**
    * ID로 리포트 조회 (삭제되지 않은 데이터만)
    * 기본 findById를 오버라이드하여 삭제된 데이터는 조회되지 않도록 함
+   * 주의: 이 메서드는 status != 'DELETED' && deletedAt == null 조건으로 필터링하므로,
+   * 삭제된 리포트는 조회되지 않습니다. 삭제된 리포트도 조회하려면 findByIdIncludingDeleted()를 사용하세요.
    * @param reportId 리포트 ID
    * @return 리포트 (삭제되지 않은 경우만)
    */
@@ -37,6 +39,8 @@ public interface ReportRepository extends MongoRepository<Report, String> {
   /**
    * 모든 리포트 조회 (삭제되지 않은 데이터만)
    * 기본 findAll을 오버라이드하여 삭제된 데이터는 조회되지 않도록 함
+   * 주의: 이 메서드는 status != 'DELETED' && deletedAt == null 조건으로 필터링하므로,
+   * 삭제된 리포트는 조회되지 않습니다.
    * @return 삭제되지 않은 모든 리포트 리스트
    */
   @Query("{ 'status': { $ne: 'DELETED' }, 'deletedAt': null }")
