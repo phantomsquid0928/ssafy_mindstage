@@ -38,15 +38,12 @@ public class Report {
   @Builder.Default
   private Map<String, Integer> scores = new HashMap<>();
 
-  @Builder.Default
-  private List<List<Integer>> labels = new ArrayList<>();
-
   private String report;
 
-  // 면접 Q&A 리스트 (질문과 답변 텍스트 원문 저장)
-  // MongoDB는 도큐먼트이므로 Map 리스트로 저장
+  // 면접 Q&A 리스트 (질문, 답변, 평가 라벨 포함)
+  // label: 2(부정), 1(긍정), 0(중립)
   @Builder.Default
-  private List<Map<String, String>> qnaList = new ArrayList<>();
+  private List<QnaItem> qnaList = new ArrayList<>();
 
   @Builder.Default
   private Status status = Status.ACTIVE;

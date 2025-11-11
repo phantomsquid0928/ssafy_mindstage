@@ -14,6 +14,7 @@ import com.ssafy.s13p21b204.interview.repository.InterviewRepository;
 import com.ssafy.s13p21b204.interview.repository.ReplyRepository;
 import com.ssafy.s13p21b204.report.dto.ReportResponseDetailDto;
 import com.ssafy.s13p21b204.report.dto.ReportResponseSummaryDto;
+import com.ssafy.s13p21b204.report.entity.QnaItem;
 import com.ssafy.s13p21b204.report.entity.Report;
 import com.ssafy.s13p21b204.report.repository.ReportRepository;
 import com.ssafy.s13p21b204.report.service.ReportService;
@@ -30,6 +31,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -56,7 +58,7 @@ public class ReportServiceImpl implements ReportService {
     }
     
     // Q&A 리스트 수집 (부모 질문만 포함, 생성 순서대로 정렬)
-    List<Map<String, String>> qnaList = collectQnaList(interviewId);
+    List<QnaItem> qnaList = collectQnaList(interviewId);
     log.info("[ReportService] Q&A 리스트 수집 완료 - interviewId: {}, Q&A 개수: {}", interviewId, qnaList.size());
     
     // CREATING 상태로 리포트 생성
@@ -64,7 +66,6 @@ public class ReportServiceImpl implements ReportService {
         .interviewId(interviewId)
         .progressStatus(ProgressStatus.CREATING)
         .scores(new HashMap<>())
-        .labels(new ArrayList<>())
         .report("")
         .qnaList(qnaList)
         .build();
@@ -93,23 +94,28 @@ public class ReportServiceImpl implements ReportService {
       scores = new HashMap<>();
     }
     
-    // qnaList 개수 확인 (각 answer마다 하나의 label이 필요)
-    List<Map<String, String>> qnaList = report.getQnaList() != null ? report.getQnaList() : new ArrayList<>();
+    // qnaList 가져오기 (각 항목에 label을 추가할 예정)
+    List<QnaItem> qnaList = report.getQnaList() != null 
+        ? new ArrayList<>(report.getQnaList()) 
+        : new ArrayList<>();
     int qnaCount = qnaList.size();
     log.info("[ReportService] qnaList 개수: {}", qnaCount);
     
-    // labels 추출 및 qnaList 개수와 매핑
-    List<Integer> labels = aiEndInterviewResponse.getLabels();
-    List<List<Integer>> labelsList = new ArrayList<>();
+    // labels 추출 및 qnaList의 각 항목에 label 추가
+    List<Integer> labelsFromApi = aiEndInterviewResponse.getLabels();
     
-    if (labels == null || labels.isEmpty()) {
-      log.warn("[ReportService] FastAPI 응답 labels가 null이거나 비어있습니다. qnaList 개수만큼 기본값(0)으로 채웁니다.");
-      // qnaList 개수만큼 기본값(0: 중립)으로 채움
-      for (int i = 0; i < qnaCount; i++) {
-        labelsList.add(List.of(0));
-      }
+    if (labelsFromApi == null || labelsFromApi.isEmpty()) {
+      log.warn("[ReportService] FastAPI 응답 labels가 null이거나 비어있습니다. qnaList의 각 항목에 기본값(0)을 설정합니다.");
+      // qnaList의 각 항목에 기본값(0: 중립) 설정 (새로운 리스트로 재구성)
+      qnaList = qnaList.stream()
+          .map(item -> QnaItem.builder()
+              .question(item.getQuestion())
+              .answer(item.getAnswer())
+              .labels(List.of(0))
+              .build())
+          .collect(Collectors.toList());
     } else {
-      int labelsCount = labels.size();
+      int labelsCount = labelsFromApi.size();
       log.info("[ReportService] FastAPI 응답 labels 개수: {}", labelsCount);
       
       if (labelsCount != qnaCount) {
@@ -117,17 +123,28 @@ public class ReportServiceImpl implements ReportService {
             labelsCount, qnaCount);
       }
       
-      // qnaList 개수만큼 labels 매핑 (부족한 경우 기본값 0으로 채움)
+      // qnaList의 각 항목에 label 추가 (부족한 경우 기본값 0으로 채움)
+      List<QnaItem> updatedQnaList = new ArrayList<>();
       for (int i = 0; i < qnaCount; i++) {
+        QnaItem qnaItem = qnaList.get(i);
+        Integer label;
         if (i < labelsCount) {
           // labels가 있는 경우 해당 label 사용
-          labelsList.add(List.of(labels.get(i)));
+          label = labelsFromApi.get(i);
         } else {
           // labels가 부족한 경우 기본값(0: 중립)으로 채움
           log.warn("[ReportService] label이 부족하여 기본값(0)을 사용합니다. index: {}", i);
-          labelsList.add(List.of(0));
+          label = 0;
         }
+        
+        QnaItem updatedItem = QnaItem.builder()
+            .question(qnaItem.getQuestion())
+            .answer(qnaItem.getAnswer())
+            .labels(List.of(label))
+            .build();
+        updatedQnaList.add(updatedItem);
       }
+      qnaList = updatedQnaList;
       
       // labels가 더 많은 경우 경고만 출력 (앞부분만 사용)
       if (labelsCount > qnaCount) {
@@ -136,7 +153,7 @@ public class ReportServiceImpl implements ReportService {
       }
     }
     
-    log.info("[ReportService] 최종 labelsList 개수: {} (각 answer에 하나씩 매핑)", labelsList.size());
+    log.info("[ReportService] qnaList에 label 추가 완료 - 총 {}개 항목 (각 answer에 하나씩 매핑)", qnaList.size());
     
     // report 추출
     String reportText = aiEndInterviewResponse.getReport();
@@ -151,9 +168,8 @@ public class ReportServiceImpl implements ReportService {
         .interviewId(interviewId)
         .progressStatus(ProgressStatus.COMPLETED)
         .scores(scores != null ? new HashMap<>(scores) : new HashMap<>())
-        .labels(labelsList)
         .report(reportText)
-        .qnaList(qnaList) // 위에서 확인한 qnaList 사용
+        .qnaList(qnaList) // label이 포함된 qnaList 사용
         .status(report.getStatus())
         .createdAt(report.getCreatedAt())
         .deletedAt(report.getDeletedAt())
@@ -176,6 +192,38 @@ public class ReportServiceImpl implements ReportService {
   }
 
   @Override
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public void markReportAsFailed(Long interviewId) {
+    log.info("[ReportService] 리포트 실패 처리 시도 - interviewId={}", interviewId);
+    
+    // 기존 리포트 조회
+    Optional<Report> reportOpt = reportRepository.findByInterviewId(interviewId);
+    if (reportOpt.isEmpty()) {
+      log.warn("[ReportService] 리포트가 존재하지 않아 실패 처리 불가 - interviewId={}", interviewId);
+      return;
+    }
+    
+    Report report = reportOpt.get();
+    
+    // 리포트를 FAILED 상태로 변경
+    Report failedReport = Report.builder()
+        .reportId(report.getReportId())
+        .interviewId(interviewId)
+        .progressStatus(ProgressStatus.FAILED)
+        .scores(report.getScores() != null ? new HashMap<>(report.getScores()) : new HashMap<>())
+        .report(report.getReport() != null ? report.getReport() : "")
+        .qnaList(report.getQnaList() != null ? new ArrayList<>(report.getQnaList()) : new ArrayList<>())
+        .status(report.getStatus())
+        .createdAt(report.getCreatedAt())
+        .deletedAt(report.getDeletedAt())
+        .build();
+    
+    reportRepository.save(failedReport);
+    log.info("[ReportService] 리포트 실패 처리 완료 (FAILED 상태) - reportId={}, interviewId={}", 
+        failedReport.getReportId(), interviewId);
+  }
+
+  @Override
   public void saveReport(Long interviewId, AiEndInterviewResponse aiEndInterviewResponse) {
     // 하위 호환성을 위한 메서드 (내부적으로 createReport + updateReport 호출)
     log.info("[ReportService] saveReport 호출 (하위 호환성) - interviewId={}", interviewId);
@@ -186,9 +234,9 @@ public class ReportServiceImpl implements ReportService {
   /**
    * 면접 Q&A 리스트 수집 (부모 질문만 포함, 생성 순서대로 정렬)
    * @param interviewId 면접 ID
-   * @return Q&A 리스트 (Map 리스트, 각 Map은 "question"과 "answer" 키를 가짐)
+   * @return Q&A 리스트 (QnaItem 리스트)
    */
-  private List<Map<String, String>> collectQnaList(Long interviewId) {
+  private List<QnaItem> collectQnaList(Long interviewId) {
     // 모든 질문 조회
     List<InterviewQuestion> allQuestions = interviewQuestionRepository.findByInterviewId(interviewId);
     
@@ -214,13 +262,15 @@ public class ReportServiceImpl implements ReportService {
             (existing, replacement) -> existing // 중복 시 기존 값 유지
         ));
     
-    // Q&A 리스트 구성
-    List<Map<String, String>> qnaList = new ArrayList<>();
+    // Q&A 리스트 구성 (label은 나중에 추가되므로 빈 리스트로 설정)
+    List<QnaItem> qnaList = new ArrayList<>();
     for (InterviewQuestion question : parentQuestions) {
-      Map<String, String> qaPair = new HashMap<>();
-      qaPair.put("question", question.getContent());
-      qaPair.put("answer", answerMap.getOrDefault(question.getInterviewQuestionId(), ""));
-      qnaList.add(qaPair);
+      QnaItem qnaItem = QnaItem.builder()
+          .question(question.getContent())
+          .answer(answerMap.getOrDefault(question.getInterviewQuestionId(), ""))
+          .labels(new ArrayList<>()) // label은 FastAPI 응답 후 추가됨
+          .build();
+      qnaList.add(qnaItem);
     }
     
     return qnaList;
@@ -273,21 +323,14 @@ public class ReportServiceImpl implements ReportService {
       log.info("[ReportService] 심박수 데이터 조회 완료 - 개수: {}", heartbeats.size());
     }
 
-    // Step 5: Labels 변환 (List<List<Integer>>에서 첫 번째 요소만 추출하여 List<Integer>로 변환)
-    List<Integer> labels = report.getLabels().stream()
-        .filter(labelList -> !labelList.isEmpty())
-        .map(labelList -> labelList.get(0))
-        .collect(Collectors.toList());
+    // Step 5: qnaList 조회 (각 QnaItem에 labels 리스트가 포함되어 있음)
+    // 각 answer에 대응하는 labels 리스트가 QnaItem에 매핑되어 있음
+    List<QnaItem> qnaList = report.getQnaList() != null 
+        ? new ArrayList<>(report.getQnaList()) 
+        : new ArrayList<>();
     
-    // qnaList와 labels 개수 확인
-    List<Map<String, String>> qnaList = report.getQnaList() != null ? report.getQnaList() : new ArrayList<>();
-    if (labels.size() != qnaList.size()) {
-      log.warn("[ReportService] labels 개수({})와 qnaList 개수({})가 일치하지 않습니다. reportId: {}", 
-          labels.size(), qnaList.size(), reportId);
-    } else {
-      log.info("[ReportService] labels 개수({})와 qnaList 개수({})가 일치합니다. reportId: {}", 
-          labels.size(), qnaList.size(), reportId);
-    }
+    log.info("[ReportService] qnaList 개수: {} (각 QnaItem에 question, answer, labels 리스트 포함)", 
+        qnaList.size());
 
     // Step 6: Average Scores 계산 (같은 jobPostingId를 가진 모든 인터뷰의 REPORTED 상태인 리포트들의 scores 평균)
     HashMap<String, Integer> averageScores = new HashMap<>();
@@ -347,7 +390,6 @@ public class ReportServiceImpl implements ReportService {
         heartbeats,
         report.getScores(),
         averageScores,
-        labels,
         qnaList
     );
   }
