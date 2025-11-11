@@ -459,7 +459,7 @@ public class ReportServiceImpl implements ReportService {
     
     // Step 4: REPORTED 상태인 리포트만 필터링하고, interviewId를 키로 하는 Map 생성
     Map<Long, Report> reportMap = allReports.stream()
-        .filter(report -> report.getProgressStatus().equals(ProgressStatus.REPORTED))
+        .filter(report -> report.getProgressStatus().equals(ProgressStatus.COMPLETED))
         .collect(Collectors.toMap(Report::getInterviewId, report -> report));
     
     // Step 5: Interview와 Report를 매핑하여 DTO 변환
