@@ -110,6 +110,7 @@ public class ReportServiceImpl implements ReportService {
       qnaList = qnaList.stream()
           .map(item -> QnaItem.builder()
               .question(item.getQuestion())
+              .relatedQuestion(item.getRelatedQuestion())
               .answer(item.getAnswer())
               .labels(List.of(0))
               .build())
@@ -139,6 +140,7 @@ public class ReportServiceImpl implements ReportService {
         
         QnaItem updatedItem = QnaItem.builder()
             .question(qnaItem.getQuestion())
+            .relatedQuestion(qnaItem.getRelatedQuestion())
             .answer(qnaItem.getAnswer())
             .labels(List.of(label))
             .build();
@@ -232,12 +234,14 @@ public class ReportServiceImpl implements ReportService {
   }
 
   /**
-   * 면접 Q&A 리스트 수집 (부모 질문만 포함, 생성 순서대로 정렬)
+   * 면접 Q&A 리스트 수집 (부모 질문 + 꼬리질문 포함, 생성 순서대로 정렬)
+   * 일반 질문: question 필드에 질문 내용 저장
+   * 꼬리질문: relatedQuestion 필드에 질문 내용 저장, question은 null
    * @param interviewId 면접 ID
    * @return Q&A 리스트 (QnaItem 리스트)
    */
   private List<QnaItem> collectQnaList(Long interviewId) {
-    // 모든 질문 조회
+    // 모든 질문 조회 (부모 질문 + 꼬리질문)
     List<InterviewQuestion> allQuestions = interviewQuestionRepository.findByInterviewId(interviewId);
     
     // 부모 질문만 필터링 (parentQuestionId가 null인 것들)
@@ -246,13 +250,26 @@ public class ReportServiceImpl implements ReportService {
         .sorted(Comparator.comparing(InterviewQuestion::getCreatedAt)) // 생성 순서대로 정렬
         .collect(Collectors.toList());
     
-    // 모든 부모 질문 ID 수집
-    List<Long> parentQuestionIds = parentQuestions.stream()
+    // 꼬리질문만 필터링 (parentQuestionId가 null이 아닌 것들)
+    List<InterviewQuestion> childQuestions = allQuestions.stream()
+        .filter(question -> question.getParentQuestionId() != null)
+        .sorted(Comparator.comparing(InterviewQuestion::getCreatedAt)) // 생성 순서대로 정렬
+        .collect(Collectors.toList());
+    
+    // 부모 질문 ID -> 꼬리질문 리스트 매핑 생성
+    Map<Long, List<InterviewQuestion>> parentToChildrenMap = new HashMap<>();
+    for (InterviewQuestion childQuestion : childQuestions) {
+      Long parentId = childQuestion.getParentQuestionId().getInterviewQuestionId();
+      parentToChildrenMap.computeIfAbsent(parentId, k -> new ArrayList<>()).add(childQuestion);
+    }
+    
+    // 모든 질문 ID 수집 (부모 + 꼬리질문)
+    List<Long> allQuestionIds = allQuestions.stream()
         .map(InterviewQuestion::getInterviewQuestionId)
         .collect(Collectors.toList());
     
     // 한 번의 쿼리로 모든 답변 조회 (N+1 쿼리 문제 방지)
-    List<Reply> replies = replyRepository.findByInterviewQuestionInterviewQuestionIdIn(parentQuestionIds);
+    List<Reply> replies = replyRepository.findByInterviewQuestionInterviewQuestionIdIn(allQuestionIds);
     
     // 질문 ID -> 답변 매핑 생성
     Map<Long, String> answerMap = replies.stream()
@@ -264,13 +281,35 @@ public class ReportServiceImpl implements ReportService {
     
     // Q&A 리스트 구성 (label은 나중에 추가되므로 빈 리스트로 설정)
     List<QnaItem> qnaList = new ArrayList<>();
-    for (InterviewQuestion question : parentQuestions) {
-      QnaItem qnaItem = QnaItem.builder()
-          .question(question.getContent())
-          .answer(answerMap.getOrDefault(question.getInterviewQuestionId(), ""))
+    
+    // 부모 질문 먼저 추가
+    for (InterviewQuestion parentQuestion : parentQuestions) {
+      // 부모 질문 추가 (question 필드에 질문 내용 저장, relatedQuestion은 null)
+      QnaItem parentQnaItem = QnaItem.builder()
+          .question(parentQuestion.getContent())
+          .relatedQuestion(null)
+          .answer(answerMap.getOrDefault(parentQuestion.getInterviewQuestionId(), ""))
           .labels(new ArrayList<>()) // label은 FastAPI 응답 후 추가됨
           .build();
-      qnaList.add(qnaItem);
+      qnaList.add(parentQnaItem);
+      
+      // 해당 부모 질문의 꼬리질문들 추가 (부모 질문 바로 아래에 순서대로)
+      List<InterviewQuestion> children = parentToChildrenMap.get(parentQuestion.getInterviewQuestionId());
+      if (children != null && !children.isEmpty()) {
+        // 꼬리질문들을 생성 순서대로 정렬
+        children.sort(Comparator.comparing(InterviewQuestion::getCreatedAt));
+        
+        for (InterviewQuestion childQuestion : children) {
+          // 꼬리질문 추가 (relatedQuestion 필드에 질문 내용 저장, question은 null)
+          QnaItem childQnaItem = QnaItem.builder()
+              .question(null)
+              .relatedQuestion(childQuestion.getContent())
+              .answer(answerMap.getOrDefault(childQuestion.getInterviewQuestionId(), ""))
+              .labels(new ArrayList<>()) // label은 FastAPI 응답 후 추가됨
+              .build();
+          qnaList.add(childQnaItem);
+        }
+      }
     }
     
     return qnaList;
@@ -329,7 +368,7 @@ public class ReportServiceImpl implements ReportService {
         ? new ArrayList<>(report.getQnaList()) 
         : new ArrayList<>();
     
-    log.info("[ReportService] qnaList 개수: {} (각 QnaItem에 question, answer, labels 리스트 포함)", 
+    log.info("[ReportService] qnaList 개수: {} (각 QnaItem에 question 또는 relatedQuestion, answer, labels 리스트 포함)", 
         qnaList.size());
 
     // Step 6: Average Scores 계산 (같은 jobPostingId를 가진 모든 인터뷰의 REPORTED 상태인 리포트들의 scores 평균)
