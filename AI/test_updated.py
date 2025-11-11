@@ -16,6 +16,8 @@ from datetime import datetime
 import json
 from pathlib import Path
 import logging
+import asyncio
+from functools import partial
 import time
 import pytesseract
 from PIL import Image
@@ -37,6 +39,11 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+# Control URL error behavior via env:
+# - If true: invalid presigned URLs raise exceptions (strict)
+# - If false: log warnings and continue (lenient)
+STRICT_PRESIGNED_URL_ERRORS = os.getenv("STRICT_PRESIGNED_URL_ERRORS", "false").lower() == "true"
 
 # Set up GMS API base URL for OpenAI-compatible endpoints
 # GMS_KEY (same as OPENAI_API_KEY) is required for authentication
@@ -419,6 +426,13 @@ async def _handle_stt_if_provided(latest_wav_file_url: Optional[str]) -> str:
             f.write(response.content)
         # Transcribe with GMS Whisper API
         return await _transcribe_with_gms_whisper(local_wav)
+    except Exception as e:
+        msg = f"STT: failed to process presigned URL {latest_wav_file_url}: {e}"
+        if STRICT_PRESIGNED_URL_ERRORS:
+            logger.error(msg)
+            raise
+        logger.warning(msg + "; omitting STT for this request")
+        return ""
     finally:
         if local_wav and os.path.exists(local_wav):
             os.remove(local_wav)
@@ -484,7 +498,11 @@ async def _generate_and_upload_tts_for_questions(questions: List[str], upload_ur
                 resp.raise_for_status()
             logger.info(f"Uploaded TTS for question {idx+1} in {time.perf_counter() - up0:.3f}s")
         except Exception as e:
-            logger.exception(f"Failed to upload TTS for question {idx+1}: {e}")
+            # Either raise or warn depending on strictness
+            if STRICT_PRESIGNED_URL_ERRORS:
+                logger.error(f"TTS upload failed for Q{idx+1}: {e}")
+                raise
+            logger.warning(f"TTS upload skipped for Q{idx+1} due to error: {e}", exc_info=True)
         finally:
             # Only remove temp file if not in debug mode
             if not TTS_DEBUG_KEEP_LATEST and tts_file and os.path.exists(tts_file):
@@ -493,6 +511,16 @@ async def _generate_and_upload_tts_for_questions(questions: List[str], upload_ur
 def _generate_talker_types(n: int) -> List[int]:
     import random
     return [random.randint(0, 1) for _ in range(n)]
+
+# --- Async helper for potentially blocking question generation ---
+async def generate_questions_async(context: Dict[str, Any], n_questions: int):
+    """Run synchronous generate_questions_from_context in a thread to avoid blocking event loop.
+
+    The underlying function can perform network I/O (LLM API) or heavy local inference.
+    Offloading prevents event loop starvation under concurrency.
+    """
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, partial(generate_questions_from_context, context, n_questions=n_questions))
 
 @app.post("/api/v1/interview/start", response_model=InterviewResponse)
 async def s1(input_data: InterviewInput):
@@ -512,13 +540,25 @@ async def s1(input_data: InterviewInput):
         jd_text = ""
         if input_data.jd_presigned_url:
             logger.info("S1: Extracting JD text from pre-signed URL")
-            jd_text = await _extract_jd_text_from_presigned_url(input_data.jd_presigned_url)
-            logger.info(f"S1: Extracted JD text ({len(jd_text)} chars)")
+            try:
+                jd_text = await _extract_jd_text_from_presigned_url(input_data.jd_presigned_url)
+                logger.info(f"S1: Extracted JD text ({len(jd_text)} chars)")
+            except Exception as e:
+                if STRICT_PRESIGNED_URL_ERRORS:
+                    logger.error(f"S1: JD OCR failed: {e}")
+                    raise
+                jd_text = ""
+                logger.warning(f"S1: JD OCR failed (url may be invalid); proceeding without JD. Error: {e}")
         else:
             logger.warning("S1: No JD pre-signed URL provided, proceeding without JD context")
         
         # Handle STT if wav file provided (non-initial stage)
         converted_text = await _handle_stt_if_provided(input_data.latest_wav_file_url)
+        if converted_text:
+            preview = converted_text[:160].replace('\n', ' ')
+            logger.info(f"S1: STT converted_text len={len(converted_text)} preview={preview!r}{' ...' if len(converted_text)>160 else ''}")
+        else:
+            logger.info("S1: No STT converted_text received (empty or not provided)")
         
         # Merge STT result into the last QnA item if it has no answer yet
         qna_history = _merge_stt_into_qna(input_data.qna_history, converted_text, "S1")
@@ -532,7 +572,7 @@ async def s1(input_data: InterviewInput):
         
         # Generate next question(s)
         start_llm = time.perf_counter()
-        questions = generate_questions_from_context(context, n_questions=n_questions)
+        questions = await generate_questions_async(context, n_questions=n_questions)
         logger.info(f"LLM: generated {len(questions)} question(s) in {time.perf_counter() - start_llm:.3f}s")
         for q in questions:
             logger.info(f"Generated question: {q}")
@@ -574,6 +614,11 @@ async def s2(input_data: InterviewInput):
         
         # Handle STT if wav file provided
         converted_text = await _handle_stt_if_provided(input_data.latest_wav_file_url)
+        if converted_text:
+            preview = converted_text[:160].replace('\n', ' ')
+            logger.info(f"S2: STT converted_text len={len(converted_text)} preview={preview!r}{' ...' if len(converted_text)>160 else ''}")
+        else:
+            logger.info("S2: No STT converted_text received (empty or not provided)")
         
         # Merge STT result into the last QnA item if it has no answer yet
         qna_history = _merge_stt_into_qna(input_data.qna_history, converted_text, "S2")
@@ -587,7 +632,7 @@ async def s2(input_data: InterviewInput):
         
         # Generate next question(s)
         start_llm = time.perf_counter()
-        questions = generate_questions_from_context(context, n_questions=n_questions)
+        questions = await generate_questions_async(context, n_questions=n_questions)
         logger.info(f"LLM: generated {len(questions)} question(s) in {time.perf_counter() - start_llm:.3f}s")
         for q in questions:
             logger.info(f"Generated question: {q}")
@@ -622,8 +667,15 @@ async def s3(input_data: EndInterviewInput):
     try:
         # Extract JD text from pre-signed URL (OCR)
         logger.info("S3: Extracting JD text from pre-signed URL")
-        jd_text = await _extract_jd_text_from_presigned_url(input_data.jd_presigned_url)
-        logger.info(f"S3: Extracted JD text ({len(jd_text)} chars)")
+        try:
+            jd_text = await _extract_jd_text_from_presigned_url(input_data.jd_presigned_url)
+            logger.info(f"S3: Extracted JD text ({len(jd_text)} chars)")
+        except Exception as e:
+            if STRICT_PRESIGNED_URL_ERRORS:
+                logger.error(f"S3: JD OCR failed: {e}")
+                raise
+            jd_text = ""
+            logger.warning(f"S3: JD OCR failed (url may be invalid); proceeding without JD. Error: {e}")
         
         # Compute intent scores and emotion labels from all Q&A answers
         logger.info("S3: Computing intent scores and emotion labels")
@@ -694,8 +746,11 @@ async def transcribe_audio(req: STTOnlyRequest):
         converted_text = await _handle_stt_if_provided(req.stt_url)
         return STTOnlyResponse(status="success", converted_text=converted_text)
     except Exception as e:
-        logger.exception(f"STT-only endpoint failed: {e}")
-        raise HTTPException(status_code=500, detail=f"STT failed: {str(e)}")
+        if STRICT_PRESIGNED_URL_ERRORS:
+            logger.error(f"STT-only: failed to process URL {req.stt_url}: {e}")
+            raise HTTPException(status_code=500, detail=f"STT failed: {str(e)}")
+        logger.warning(f"STT-only: failed to process URL {req.stt_url}: {e}; returning empty transcription")
+        return STTOnlyResponse(status="success", converted_text="")
 
 # --- Debug endpoints to inspect latest generated TTS files ---
 @app.get("/debug/tts")
