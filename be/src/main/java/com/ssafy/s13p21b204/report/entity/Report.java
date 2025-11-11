@@ -43,6 +43,11 @@ public class Report {
 
   private String report;
 
+  // 면접 Q&A 리스트 (질문과 답변 텍스트 원문 저장)
+  // MongoDB는 도큐먼트이므로 Map 리스트로 저장
+  @Builder.Default
+  private List<Map<String, String>> qnaList = new ArrayList<>();
+
   @Builder.Default
   private Status status = Status.ACTIVE;
 

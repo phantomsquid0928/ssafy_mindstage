@@ -19,7 +19,10 @@ public record ReportResponseDetailDto(
     Map<String, Integer> averageScores,
     
     @Schema(description = "각 답변에 대한 평가 (2: 부정, 1: 긍정, 0: 중립)", example = "[1, 0, 2, 0, 1]")
-    List<Integer> labels
+    List<Integer> labels,
+    
+    @Schema(description = "면접 중 질의응답 리스트", example = "[{\"question\": \"자기소개를 해주세요.\", \"answer\": \"안녕하세요. 저는 한재...\"}, ...]")
+    List<Map<String, String>> qnaList
 ) {
 
 }

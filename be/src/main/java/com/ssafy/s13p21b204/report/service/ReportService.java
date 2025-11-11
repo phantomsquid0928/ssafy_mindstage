@@ -7,6 +7,13 @@ import java.util.List;
 
 public interface ReportService {
 
+  // CREATING 상태로 리포트 생성
+  void createReport(Long interviewId);
+
+  // FastAPI 응답을 받아 리포트 업데이트 (COMPLETED 상태로 변경)
+  void updateReport(Long interviewId, AiEndInterviewResponse aiEndInterviewResponse);
+
+  // 기존 메서드 (하위 호환성을 위해 유지, 내부적으로 createReport + updateReport 호출)
   void saveReport(Long interviewId, AiEndInterviewResponse aiEndInterviewResponse);
 
   ReportResponseDetailDto getReport(Long userId,String reportId);

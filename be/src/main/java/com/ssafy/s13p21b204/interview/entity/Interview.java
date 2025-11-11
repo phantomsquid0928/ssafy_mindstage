@@ -72,4 +72,8 @@ public class Interview {
         this.progressStatus = ProgressStatus.FAILED;
     }
 
+    public void markAsReported() {
+        this.progressStatus = ProgressStatus.REPORTED;
+    }
+
 }
