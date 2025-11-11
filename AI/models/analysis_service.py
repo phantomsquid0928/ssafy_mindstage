@@ -213,7 +213,14 @@ def generate_final_report(
         else:
             emotion_note = "감정적으로 중립적이고 안정적인 답변."
         
-        scoring_criteria = """
+        # Separate system and user prompts for clarity
+        system_prompt = """당신은 NCS(국가직무능력표준) 기반 면접 평가 전문가입니다.
+
+**평가 원칙:**
+- 객관적이고 공정한 평가를 수행합니다
+- 표준화된 1-5점 척도 기준을 일관되게 적용합니다
+- 데이터(점수, 감정 분석, 답변 내용)를 종합하여 판단합니다
+
 **표준화된 평가 기준 (1-5점 척도):**
 
 각 역량 점수는 0-100점 스케일을 1-5점으로 변환하여 해석합니다:
@@ -256,13 +263,9 @@ def generate_final_report(
 - 4점: 실무 중심 기술 활용 명확, 지식→적용→성과의 논리 흐름
 - 3점: 관련 경험 있음, 깊이 부족, 실무보단 이론 중심
 - 2점: 기술·지식 나열, 응용력 부족, 표면적 이해
-- 1점: 직무 관련성 없음, 단순 흥미 수준, 업무 이해도 결여
-"""
+- 1점: 직무 관련성 없음, 단순 흥미 수준, 업무 이해도 결여"""
         
-        prompt = f"""
-당신은 전문 면접 평가자입니다. 다음 표준화된 평가 기준과 데이터를 바탕으로 종합적인 면접 평가 보고서를 한국어로 작성하세요.
-
-{scoring_criteria}
+        user_prompt = f"""다음 면접 데이터를 바탕으로 종합적인 평가 보고서를 한국어로 작성하세요.
 
 **지원자의 NCS 역량 점수 (0-100 스케일):**
 {scores_text}
@@ -307,21 +310,25 @@ def generate_final_report(
    - 다음 단계 진행 여부 (합격/보류/불합격 수준 제안)
    - 구체적 개선 방향 또는 추가 면접 필요 여부
 
-전문적이고 건설적인 톤으로 작성하되, 표준 평가 기준의 구체적 표현을 활용하세요.
-"""
+전문적이고 건설적인 톤으로 작성하되, 표준 평가 기준의 구체적 표현을 활용하세요."""
         
-        # Try using LLM (ChatOpenAI or fallback)
-        from langchain.prompts import PromptTemplate
-        from langchain.chains import LLMChain
+        # Use modern SystemMessage/HumanMessage pattern
         try:
+            from langchain_core.messages import SystemMessage, HumanMessage
             from . import question_model as qm
+            
             llm = qm._get_openai_chat()
             if llm is None:
                 raise RuntimeError("Chat model unavailable")
-            template = PromptTemplate(input_variables=["prompt"], template="{prompt}")
-            chain = LLMChain(llm=llm, prompt=template)
-            report = chain.run(prompt=prompt)
-            logger.info("Generated final report using LLM")
+            
+            messages = [
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=user_prompt)
+            ]
+            
+            response = llm.invoke(messages)
+            report = response.content
+            logger.info("Generated final report using LLM with separated prompts")
             return report
         except Exception as e:
             logger.warning(f"LLM report generation failed, using fallback: {e}")
