@@ -66,36 +66,6 @@ public class HeartbeatServiceimpl implements HeartbeatService {
     log.info("[HeartbeatService] 심박수 데이터 배치 저장 완료");
   }
 
-  /**
-   * 특정 면접의 모든 심박수 데이터 조회
-   */
-  @Override
-  @Transactional(readOnly = true)
-  public List<HeartbeatResponseDto> getInterviewHeartbeats(Long interviewId, Long userId) {
-    log.info("[HeartbeatService] 심박수 데이터 조회 시도");
-    
-    // 면접 세션 검증
-    Interview interview = interviewRepository.findById(interviewId)
-        .orElseThrow(() -> {
-          log.warn("[HeartbeatService] 심박수 데이터 조회 실패 - 존재하지 않는 면접");
-          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
-        });
-
-    // 본인 면접인지 확인
-    if (!interview.getResume().getUserId().equals(userId)) {
-      log.warn("[HeartbeatService] 심박수 데이터 조회 실패 - 권한 없음");
-      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
-    }
-
-    List<Heartbeat> heartbeats = heartbeatRepository
-        .findByInterviewIdOrderByMeasuredAtAsc(interviewId);
-
-    log.info("[HeartbeatService] 심박수 데이터 조회 완료");
-
-    return heartbeats.stream()
-        .map(HeartbeatResponseDto::from)
-        .collect(Collectors.toList());
-  }
 
   /**
    * 심박수 상태 분석

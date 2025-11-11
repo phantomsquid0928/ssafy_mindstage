@@ -1,12 +1,20 @@
 """Report generation model.
 
-This module provides functions to generate interview reports by analyzing:
-1. Question-Answer content
-2. Audio responses (tone, confidence, speech patterns)
-3. Overall interview performance
+⚠️ OBSOLETE: This module is no longer used in the current codebase.
+              Replaced by analysis_service.py for final report generation.
 
-The implementation uses LangChain + LLM for analysis and report generation.
-Audio analysis is currently mocked but designed to be replaced with actual model.
+Original purpose:
+- Generate detailed per-question interview reports
+- Combine text and audio analysis
+- Support PDF/text output
+
+Current replacement: models/analysis_service.py
+- Provides aggregate NCS competency scoring
+- Generates comprehensive final reports with standardized criteria
+- Async-safe for FastAPI endpoints
+
+This file is kept for reference only and may be removed in future cleanup.
+Last used: Prior to feature/ai branch
 """
 
 from typing import Dict, Any, List
@@ -207,10 +215,10 @@ def _get_openai_chat():
             # Prefer provider signature when available
             api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
             try:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, base_url=base_url, api_key=api_key)  # type: ignore
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, base_url=base_url, api_key=api_key)  # type: ignore
                 logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}")
             except Exception:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, openai_api_base=base_url)  # type: ignore
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, openai_api_base=base_url)  # type: ignore
                 logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}")
         except Exception as e:
             logger.warning(f"Failed to initialize chat model: {e}")

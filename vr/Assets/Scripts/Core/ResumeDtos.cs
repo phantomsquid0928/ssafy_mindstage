@@ -44,6 +44,7 @@ namespace App.Core
         public string modifiedAt;   // ISO string
         public bool hasQuestionSet; // 세트 상태 배지
         public string interviewId;
+        public string progressStatus; // CREATING/NOT_STARTED/IN_PROGRESS/COMPLETED/REPORTED/FAILED
     }
 
     [System.Serializable]

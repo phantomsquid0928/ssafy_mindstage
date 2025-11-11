@@ -389,7 +389,7 @@ def _get_openai_llm():
             logger.warning("Legacy OpenAI LLM class unavailable; prefer chat model path")
             return None
         openai_api_base = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
-        _OPENAI_LLM = OpenAI(temperature=0.3, openai_api_base=openai_api_base)
+        _OPENAI_LLM = OpenAI(openai_api_base=openai_api_base)
         logger.info(f"Initialized legacy OpenAI LLM with base URL {openai_api_base} in {time.perf_counter() - t0:.3f}s")
         return _OPENAI_LLM
 
@@ -421,13 +421,23 @@ def _get_openai_chat():
                 except Exception as e:
                     logger.warning(f"init_chat_model failed, falling back to ChatOpenAI: {e}")
             # Fall back to ChatOpenAI; prefer provider signature (base_url, api_key)
+            # Note: GPT-5+ models via GMS only accept default temperature (1)
             api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
             try:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, base_url=base_url, api_key=api_key)  # type: ignore
-                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}")
+                _OPENAI_CHAT = ChatOpenAI(
+                    model=model_name, 
+                    base_url=base_url, 
+                    api_key=api_key,
+                    temperature=1
+                )  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}, temperature=1")
             except Exception:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, openai_api_base=base_url)  # type: ignore
-                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}")
+                _OPENAI_CHAT = ChatOpenAI(
+                    model=model_name, 
+                    openai_api_base=base_url,
+                    temperature=1
+                )  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}, temperature=1")
         except Exception as e:
             logger.warning(f"Failed to initialize chat model: {e}")
             _OPENAI_CHAT = None
@@ -435,7 +445,7 @@ def _get_openai_chat():
             logger.info(f"Chat model init took {time.perf_counter() - t0:.3f}s")
         return _OPENAI_CHAT
 
-def _chat_completion_via_gms(messages: List[Dict[str, str]], temperature: float = 0.3) -> str:
+def _chat_completion_via_gms(messages: List[Dict[str, str]]) -> str:
     """Directly call GMS chat completions endpoint as a fallback when LangChain chat isn't available."""
     api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
     if not api_key:
@@ -453,7 +463,6 @@ def _chat_completion_via_gms(messages: List[Dict[str, str]], temperature: float 
         json={
             "model": model_name,
             "messages": messages,
-            "temperature": temperature,
         },
         timeout=(5, 45),
     )
@@ -638,7 +647,7 @@ def determine_interviewer_type(question: str, jd: str, qna_history: List[Dict[st
         out = _chat_completion_via_gms([
             {"role": "system", "content": system},
             {"role": "user", "content": user},
-        ], temperature=0.1)
+        ])
         return int(out.strip())
     except Exception as e:
         logger.warning(f"Interviewer type via GMS fallback failed: {e}")
@@ -697,31 +706,71 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     except Exception as e:
         logger.debug(f"Failed to prepare KoBERT hint: {e}")
 
-    prompt = (
-        "You are an experienced technical interviewer conducting NCS (National Competency Standards) based interviews.\n"
-        "Given the job description, candidate resume snippets, and prior Q&A,\n"
-        "generate {n} concise, relevant interview questions tailored to the role and candidate.\n\n"
-        "IMPORTANT: Ensure questions cover diverse NCS competency areas:\n"
+    # Separate system and user prompts for clarity
+    system_prompt = (
+        "You are an experienced technical interviewer conducting NCS (National Competency Standards) based interviews. "
+        "Your role is to generate concise, relevant interview questions in Korean tailored to each candidate. "
+        "Always produce questions as a numbered list (1., 2., 3., etc.) with one question per line. "
+        "Each question must end with a question mark (?).\n\n"
+        "Core Principles:\n"
+        "- Ensure questions cover diverse NCS competency areas (avoid focusing on just one)\n"
+        "- Match question difficulty to the seniority level indicated in the job description\n"
+        "- Use behavioral (past experience) and situational (hypothetical scenario) formats\n"
+        "- Questions must be in Korean only\n\n"
+        "NCS Competency Areas:\n"
         "1. Job_Competency (직무수행능력): Technical skills, job-specific knowledge, problem-solving in work context\n"
         "2. Communication (의사소통능력): Verbal/written communication, presentation, active listening, clarity\n"
         "3. Teamwork_Leadership (팀워크 및 리더십): Collaboration, conflict resolution, leading teams, mentoring\n"
         "4. Integrity (도덕성/윤리성): Ethics, honesty, responsibility, workplace values, professionalism\n"
-        "5. Adaptability (적응력/유연성): Handling change, learning new skills, stress management, flexibility\n\n"
-        "Strategy:\n"
-        "- Distribute questions across different competency areas (avoid focusing on just one area)\n"
-        "- Consider which competencies haven't been covered yet in the Q&A history\n"
-        "- Match question difficulty to the seniority level in the JD\n"
-        "- Use behavioral (past experience) and situational (hypothetical scenario) formats\n\n"
-        "Job description:\n{jd}\n\n"
-        "Resume snippets:\n{resume}\n\n"
+        "5. Adaptability (적응력/유연성): Handling change, learning new skills, stress management, flexibility"
+    )
+    
+    user_prompt = (
+        "Generate {n} interview questions based on the following context:\n\n"
+        "Job Description:\n{jd}\n\n"
+        "Resume Snippets:\n{resume}\n\n"
         "Previous Q&A:\n{qna}\n\n"
         "{kobert}"
-        "Produce {n} questions in Korean as a numbered list.\n"
-        "Each question should clearly target one of the 5 NCS competencies above, but do not label them in question.\n"
-        "Ensure questions are diverse and non-repetitive.\n"
+        "CRITICAL Requirements:\n"
+        "1. The candidate's MOST RECENT answer is at the END of Previous Q&A above\n"
+        "2. BUILD DIRECTLY on their latest response (probe deeper or shift competency areas)\n"
+        "3. USE their specific examples/details as springboard (reference actual technologies, situations, outcomes)\n"
+        "4. NEVER repeat similar topics already covered in previous questions\n"
+        "5. AVOID asking about the same competency area consecutively (vary NCS competencies)\n\n"
+        "Before generating each question:\n"
+        "- What specific details did they mention in their last answer?\n"
+        "- Which NCS competency areas have NOT been explored yet?\n"
+        "- How can I dig deeper or pivot based on their response?\n\n"
+        "Output {n} questions in Korean as a numbered list. Each question should target one of the 5 NCS competencies.\n"
+        "IMPORTANT: Do NOT include competency labels (like '의사소통능력', 'Communication', etc.) at the end of questions. "
+        "Questions should be clean without any category tags or labels in parentheses."
     )
 
-    rendered = prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text, kobert=kobert_hint)
+    # Format the user prompt with actual data
+    formatted_user = user_prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text, kobert=kobert_hint)
+
+    # --- Debug/logging: help diagnose repeated-question issues in real tests ---
+    try:
+        qna_len = len(qna) if isinstance(qna, list) else 0
+        logger.info(
+            "QG: prompt prepared (n=%s, jd_chars=%s, resume_chars=%s, qna_pairs=%s, qna_chars=%s)",
+            n_questions, len(jd_text), len(str(resume_text)), qna_len, len(str(qna_text))
+        )
+        # Optional full prompt logging (guarded by env var)
+        if os.getenv("LOG_QUESTION_PROMPT", "false").lower() == "true":
+            # Truncate extremely large prompts to avoid log blowup
+            max_log = int(os.getenv("LOG_QUESTION_PROMPT_MAX_CHARS", "4000"))
+            full_prompt = f"[System]\n{system_prompt}\n\n[User]\n{formatted_user}"
+            to_log = full_prompt if len(full_prompt) <= max_log else (full_prompt[:max_log] + "\n...[truncated]...")
+            logger.info("QG Prompt:\n%s", to_log)
+        else:
+            # Always provide a small QnA preview to verify it is included
+            qna_preview = str(qna_text)[:500].replace("\n", " ")
+            logger.info("QG: QnA preview (first 500 chars): %r%s",
+                        qna_preview, " ..." if len(str(qna_text)) > 500 else "")
+    except Exception:
+        # Logging should never break generation; ignore any logging errors
+        pass
 
     # If the environment requests a local LLM, use a local GGUF model via llama-cpp
     use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
@@ -799,28 +848,25 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     # Only use OpenAI/LangChain if not in local LLM mode
     if not use_local and _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
-            template = PromptTemplate(input_variables=["input"], template="{input}")
+            # Use system/user message structure for chat models
+            from langchain_core.messages import SystemMessage, HumanMessage
             llm = _get_openai_chat()
             if llm is not None:
-                chain = LLMChain(llm=llm, prompt=template)
+                messages = [
+                    SystemMessage(content=system_prompt),
+                    HumanMessage(content=formatted_user)
+                ]
                 t_openai = time.perf_counter()
-                resp = chain.run(rendered)
+                response = llm.invoke(messages)
+                resp_text = response.content if hasattr(response, 'content') else str(response)
                 logger.info(f"OpenAI chat generation took {time.perf_counter() - t_openai:.3f}s")
-                questions = _parse_numbered_list(resp)
+                questions = _parse_numbered_list(resp_text)
                 return questions[:n_questions]
-            # Direct GMS fallback
-            system_prompt = (
-                "당신은 경험 많은 NCS(국가직무능력표준) 기반 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
-                "규칙:\n- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
-                "- 한 줄에 한 개의 질문만 작성합니다.\n- 서론/결론/설명/면책 조항/날짜 언급은 금지합니다.\n"
-                "- 각 질문은 물음표로 끝냅니다.\n"
-                "- 5가지 NCS 역량(직무수행능력, 의사소통능력, 팀워크/리더십, 도덕성/윤리성, 적응력/유연성)을 고르게 다루세요."
-            )
-            user_prompt = rendered
+            # Direct GMS fallback using the structured prompts we already created
             resp_text = _chat_completion_via_gms([
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ], temperature=0.7)
+                {"role": "user", "content": formatted_user},
+            ])
             questions = _parse_numbered_list(resp_text)
             return questions[:n_questions]
         except Exception as e:
