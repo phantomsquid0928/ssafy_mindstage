@@ -91,6 +91,7 @@ public class ResumeListController : MonoBehaviour
             var tCompany = row.Find("Company")?.GetComponent<TMPro.TMP_Text>();
             var tJob = row.Find("Job")?.GetComponent<TMPro.TMP_Text>();
             var tMod = row.Find("Modified")?.GetComponent<TMPro.TMP_Text>();
+            var tBadge = row.Find("Badge")?.GetComponent<TMPro.TMP_Text>();
             var btnOpen = row.Find("BtnOpen")?.GetComponent<Button>();
             var btnDel = row.Find("BtnDelete")?.GetComponent<Button>();
 
@@ -98,8 +99,9 @@ public class ResumeListController : MonoBehaviour
             if (tCompany) tCompany.text = it.companyName ?? "-";
             if (tJob) tJob.text = it.jobName ?? "-";
             if (tMod) tMod.text = FormatDate(it.modifiedAt);
+            if (tBadge) tBadge.text = MapProgressBadge(it.progressStatus);
 
-            
+
             if (btnOpen != null)
             {
                 btnOpen.onClick.RemoveAllListeners();
@@ -137,5 +139,19 @@ public class ResumeListController : MonoBehaviour
         if (_navigating) return Task.CompletedTask;
         _navigating = true;
         return SceneLoader.LoadSingleAsync(SceneIds.ResumeEdit);
+    }
+
+    static string MapProgressBadge(string s)
+    {
+        switch ((s ?? "").ToUpperInvariant())
+        {
+            case "CREATING": return "질문 생성 중";
+            case "NOT_STARTED": return "면접 가능";
+            case "IN_PROGRESS": return "면접 진행 중";
+            case "COMPLETED": return "레포트 생성 중";
+            case "REPORTED": return "레포트 완료";
+            case "FAILED": return "생성 실패";
+            default: return "-";
+        }
     }
 }

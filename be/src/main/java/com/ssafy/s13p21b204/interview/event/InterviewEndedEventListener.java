@@ -18,7 +18,7 @@ public class InterviewEndedEventListener {
 
     /**
      * 면접 종료 이벤트 처리
-     * 트랜잭션 커밋 후 비동기로 리포트 저장
+     * 트랜잭션 커밋 후 비동기로 리포트 업데이트
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Async("interviewWorkflowExecutor")
@@ -27,11 +27,11 @@ public class InterviewEndedEventListener {
             event.interviewId());
         
         try {
-            reportService.saveReport(event.interviewId(), event.aiEndInterviewResponse());
-            log.info("[InterviewEndedEventListener] 리포트 저장 완료 - interviewId={}", 
+            reportService.updateReport(event.interviewId(), event.aiEndInterviewResponse());
+            log.info("[InterviewEndedEventListener] 리포트 업데이트 완료 - interviewId={}", 
                 event.interviewId());
         } catch (Exception e) {
-            log.error("[InterviewEndedEventListener] 리포트 저장 실패 - interviewId={}, error={}", 
+            log.error("[InterviewEndedEventListener] 리포트 업데이트 실패 - interviewId={}, error={}", 
                 event.interviewId(), e.getMessage(), e);
         }
     }

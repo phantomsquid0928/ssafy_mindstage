@@ -41,6 +41,7 @@ namespace App.Presentation.Interview
             foreach (var it in list.OrderByDescending(x => x.modifiedAt))
             {
                 var go = Instantiate(rowPrefab, listRoot);
+
                 // 자식 텍스트 바인딩 (TableRow_Resume 구조에 맞춰서)
                 var tCompany = go.transform.Find("Company")?.GetComponent<TMP_Text>();
                 var tJob = go.transform.Find("Job")?.GetComponent<TMP_Text>();
@@ -53,14 +54,15 @@ namespace App.Presentation.Interview
                 if (tModified) tModified.text = TryPrettyDate(it.modifiedAt);
 
                 // interviewId가 NULL이면 선택 불가
-                bool interactable = !string.IsNullOrEmpty(it.interviewId);
-                if (btnSelect) btnSelect.interactable = interactable;
-                if (btnText) btnText.text = interactable ? "선택" : "선택 불가";
+                bool selectable = string.Equals(it.progressStatus, "NOT_STARTED", StringComparison.OrdinalIgnoreCase);
+                if (btnSelect) btnSelect.interactable = selectable;
+                if (btnText) btnText.text = selectable ? "선택" : "선택 불가";
 
                 if (btnSelect)
                 {
                     btnSelect.onClick.AddListener(() =>
                     {
+                        if (!selectable) return;
                         var summary =
 $@"{it.companyName} | {it.jobName}
 {TryPrettyDate(it.modifiedAt)}

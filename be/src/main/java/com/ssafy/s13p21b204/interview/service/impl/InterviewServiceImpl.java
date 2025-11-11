@@ -26,7 +26,9 @@ import com.ssafy.s13p21b204.interview.repository.InterviewRepository;
 import com.ssafy.s13p21b204.interview.repository.ReplyRepository;
 import com.ssafy.s13p21b204.interview.service.InterviewService;
 import com.ssafy.s13p21b204.jobPosting.entity.JobPosting;
+import com.ssafy.s13p21b204.report.service.ReportService;
 import com.ssafy.s13p21b204.resume.entity.Resume;
+import com.ssafy.s13p21b204.resume.event.InterviewStatusService;
 import com.ssafy.s13p21b204.resume.repository.ResumeRepository;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -54,6 +56,8 @@ public class InterviewServiceImpl implements InterviewService {
   private final AiClient aiClient;
   private final S3Util s3Util;
   private final ApplicationEventPublisher eventPublisher;
+  private final ReportService reportService;
+  private final InterviewStatusService interviewStatusService;
 
 
   @Override
@@ -473,23 +477,53 @@ public class InterviewServiceImpl implements InterviewService {
     log.info("[InterviewService] FastAPI end 요청 준비 완료 - resumeQA 개수: {}, qnaHistory 개수: {}, preflightUrl: {}",
         resumeQA.size(), qnaHistory.size(), s3Key);
     
-    // FastAPI end 엔드포인트 호출
-    AiEndInterviewResponse response = aiClient.endInterview(aiInput);
-    log.info("[InterviewService] FastAPI end 응답 수신 - status: {}", response.getStatus());
-    
     // 면접 상태를 COMPLETED로 변경
     interview.complete();
     interviewRepository.save(interview);
     log.info("[InterviewService] 인터뷰 상태 변경 완료 - COMPLETED (interviewId: {})", 
         interview.getInterviewId());
     
-    // 이벤트 발행 (트랜잭션 커밋 후 리스너가 비동기로 리포트 저장)
-    eventPublisher.publishEvent(
-        new InterviewEndedEvent(interview.getInterviewId(), response)
-    );
-    
-    log.info("[InterviewService] 인터뷰 종료 완료 및 리포트 저장 이벤트 발행 - interviewId={}", 
+    // 리포트를 CREATING 상태로 생성
+    reportService.createReport(interview.getInterviewId());
+    log.info("[InterviewService] 리포트 생성 완료 (CREATING 상태) - interviewId: {}", 
         interview.getInterviewId());
+    
+    // FastAPI end 엔드포인트 호출 (에러 처리 포함)
+    try {
+      AiEndInterviewResponse response = aiClient.endInterview(aiInput);
+      log.info("[InterviewService] FastAPI end 응답 수신 - status: {}", response.getStatus());
+      
+      // 이벤트 발행 (트랜잭션 커밋 후 리스너가 비동기로 리포트 업데이트)
+      eventPublisher.publishEvent(
+          new InterviewEndedEvent(interview.getInterviewId(), response)
+      );
+      
+      log.info("[InterviewService] 인터뷰 종료 완료 및 리포트 업데이트 이벤트 발행 - interviewId={}", 
+          interview.getInterviewId());
+    } catch (Exception e) {
+      // FastAPI 호출 실패 시 인터뷰와 리포트를 FAILED 상태로 변경
+      // 별도 트랜잭션(REQUIRES_NEW)으로 실행하여 부모 트랜잭션 롤백과 무관하게 저장
+      log.error("[InterviewService] FastAPI end 호출 실패 - interviewId: {}, error: {}", 
+          interview.getInterviewId(), e.getMessage(), e);
+      
+      try {
+        // 인터뷰 상태를 FAILED로 변경 (별도 트랜잭션)
+        interviewStatusService.markFailed(interview.getInterviewId());
+        
+        // 리포트 상태를 FAILED로 변경 (별도 트랜잭션)
+        reportService.markReportAsFailed(interview.getInterviewId());
+        
+        log.info("[InterviewService] 인터뷰 및 리포트 실패 처리 완료 - interviewId: {}", 
+            interview.getInterviewId());
+      } catch (Exception statusChangeException) {
+        // 상태 변경 실패는 로그만 남기고 원본 예외를 던짐 (상태 변경 실패는 치명적이지 않음)
+        log.error("[InterviewService] 상태 변경 실패 처리 중 오류 발생 - interviewId: {}, error: {}", 
+            interview.getInterviewId(), statusChangeException.getMessage(), statusChangeException);
+      }
+      
+      // 원본 예외를 다시 던져서 컨트롤러에서 처리할 수 있도록 함
+      throw e;
+    }
   }
 
 }

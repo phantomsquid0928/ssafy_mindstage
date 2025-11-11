@@ -12,8 +12,4 @@ public interface HeartbeatService {
    */
   void saveHeartbeatBatch(HeartbeatBatchRequestDto request);
 
-  /**
-   * 특정 면접의 모든 심박수 데이터 조회
-   */
-  List<HeartbeatResponseDto> getInterviewHeartbeats(Long interviewId, Long userId);
 }

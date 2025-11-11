@@ -14,6 +14,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AiEndInterviewInput {
 
+    @JsonProperty("jd_presigned_url")
     private String jd;
     private List<AiResumeQAItem> resume;
 
