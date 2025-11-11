@@ -10,6 +10,8 @@ import lombok.NoArgsConstructor;
 /**
  * 면접 Q&A 항목 (질문, 답변, 평가 라벨)
  * Report 엔티티의 qnaList에서 사용
+ * 일반 질문: question 필드 사용
+ * 꼬리질문: relatedQuestion 필드 사용
  */
 @Getter
 @Builder
@@ -18,9 +20,14 @@ import lombok.NoArgsConstructor;
 public class QnaItem {
 
   /**
-   * 면접 질문 내용
+   * 면접 질문 내용 (일반 질문인 경우 사용)
    */
   private String question;
+
+  /**
+   * 꼬리질문 내용 (꼬리질문인 경우 사용)
+   */
+  private String relatedQuestion;
 
   /**
    * 면접 답변 내용
