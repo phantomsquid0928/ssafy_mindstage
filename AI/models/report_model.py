@@ -213,13 +213,23 @@ def _get_openai_chat():
                 except Exception as e:
                     logger.warning(f"init_chat_model failed, falling back to ChatOpenAI: {e}")
             # Prefer provider signature when available
+            # Note: GPT-5+ models via GMS only accept default temperature (1)
             api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
             try:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, base_url=base_url, api_key=api_key)  # type: ignore
-                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}")
+                _OPENAI_CHAT = ChatOpenAI(
+                    model=model_name, 
+                    base_url=base_url, 
+                    api_key=api_key,
+                    temperature=1
+                )  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}, temperature=1")
             except Exception:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, openai_api_base=base_url)  # type: ignore
-                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}")
+                _OPENAI_CHAT = ChatOpenAI(
+                    model=model_name, 
+                    openai_api_base=base_url,
+                    temperature=1
+                )  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}, temperature=1")
         except Exception as e:
             logger.warning(f"Failed to initialize chat model: {e}")
             _OPENAI_CHAT = None
@@ -356,7 +366,7 @@ def generate_interview_report(
         elif _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
             try:
                 # Use system/user prompt structure for chat models
-                from langchain.schema import SystemMessage, HumanMessage
+                from langchain_core.messages import SystemMessage, HumanMessage
                 llm = _get_openai_chat()
                 if llm is None:
                     raise RuntimeError("Chat model unavailable")
@@ -375,7 +385,7 @@ def generate_interview_report(
                 ]
                 
                 t_openai = time.perf_counter()
-                response = llm(messages)
+                response = llm.invoke(messages)
                 analysis = response.content if hasattr(response, 'content') else str(response)
                 llm_dur = time.perf_counter() - t_openai
                 logger.info(f"OpenAI analysis took {llm_dur:.3f}s")
@@ -455,7 +465,7 @@ def generate_interview_report(
     elif _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
             # Use system/user prompt structure for chat models
-            from langchain.schema import SystemMessage, HumanMessage
+            from langchain_core.messages import SystemMessage, HumanMessage
             llm = _get_openai_chat()
             if llm is None:
                 raise RuntimeError("Chat model unavailable")
@@ -474,7 +484,7 @@ def generate_interview_report(
             ]
             
             t_openai2 = time.perf_counter()
-            response = llm(messages)
+            response = llm.invoke(messages)
             overall_evaluation = response.content if hasattr(response, 'content') else str(response)
             overall_llm_dur = time.perf_counter() - t_openai2
             logger.info(f"OpenAI overall evaluation took {overall_llm_dur:.3f}s")

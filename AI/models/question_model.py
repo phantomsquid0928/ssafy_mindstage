@@ -421,13 +421,24 @@ def _get_openai_chat():
                 except Exception as e:
                     logger.warning(f"init_chat_model failed, falling back to ChatOpenAI: {e}")
             # Fall back to ChatOpenAI; prefer provider signature (base_url, api_key)
+            # Note: GPT-5+ models via GMS only accept default temperature (1) or no temperature parameter
+            # We explicitly set temperature=1 to match GMS requirements
             api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
             try:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, base_url=base_url, api_key=api_key)  # type: ignore
-                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}")
+                _OPENAI_CHAT = ChatOpenAI(
+                    model=model_name, 
+                    base_url=base_url, 
+                    api_key=api_key,
+                    temperature=1
+                )  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}, temperature=1")
             except Exception:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, openai_api_base=base_url)  # type: ignore
-                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}")
+                _OPENAI_CHAT = ChatOpenAI(
+                    model=model_name, 
+                    openai_api_base=base_url,
+                    temperature=1
+                )  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}, temperature=1")
         except Exception as e:
             logger.warning(f"Failed to initialize chat model: {e}")
             _OPENAI_CHAT = None
@@ -837,7 +848,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     if not use_local and _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
             # Use system/user message structure for chat models
-            from langchain.schema import SystemMessage, HumanMessage
+            from langchain_core.messages import SystemMessage, HumanMessage
             llm = _get_openai_chat()
             if llm is not None:
                 messages = [
@@ -845,7 +856,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                     HumanMessage(content=formatted_user)
                 ]
                 t_openai = time.perf_counter()
-                response = llm(messages)
+                response = llm.invoke(messages)
                 resp_text = response.content if hasattr(response, 'content') else str(response)
                 logger.info(f"OpenAI chat generation took {time.perf_counter() - t_openai:.3f}s")
                 questions = _parse_numbered_list(resp_text)
