@@ -478,4 +478,42 @@ public class ReportServiceImpl implements ReportService {
     log.info("[ReportService] 보고서 목록 조회 완료 - userId: {}, 리포트 수: {}", userId, reportSummaries.size());
     return reportSummaries;
   }
+
+  @Override
+  @Transactional
+  public void deleteReport(Long userId, String reportId) {
+    log.info("[ReportService] 보고서 삭제 시도 - reportId={}, userId={}", reportId, userId);
+    
+    // Step 1: Report 조회
+    Report report = reportRepository.findById(reportId).orElseThrow(() -> {
+      log.warn("[ReportService] 보고서 삭제 실패 - 보고서 없음 (reportId: {})", reportId);
+      return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.REPORT_NOT_FOUND);
+    });
+
+    // Step 2: Interview 조회 및 권한 확인
+    Interview interview = interviewRepository.findByIdWithResume(report.getInterviewId())
+        .orElseThrow(() -> {
+          log.warn("[ReportService] 인터뷰 조회 실패 - interviewId={}", report.getInterviewId());
+          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
+        });
+
+    Resume resume = interview.getResume();
+    if (resume == null || !resume.getUserId().equals(userId)) {
+      log.warn("[ReportService] 보고서 삭제 실패 - 접근 권한 없음 (reportId: {}, userId: {})", reportId, userId);
+      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    }
+
+    // Step 3: 이미 삭제된 경우 확인
+    if (report.isDeleted()) {
+      log.warn("[ReportService] 보고서 삭제 실패 - 이미 삭제됨 (reportId: {})", reportId);
+      throw ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.REPORT_NOT_FOUND);
+    }
+
+    // Step 4: 소프트 딜리트 수행
+    report.markDeleted();
+    reportRepository.save(report);
+    
+    log.info("[ReportService] 보고서 삭제 완료 - reportId={}, interviewId={}", 
+        reportId, report.getInterviewId());
+  }
 }

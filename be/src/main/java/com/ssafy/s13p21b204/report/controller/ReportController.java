@@ -16,6 +16,7 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -124,6 +125,51 @@ public class ReportController {
   public ResponseEntity<ApiResult<List<ReportResponseSummaryDto>>> getMe(
       @AuthenticationPrincipal UserPrincipal userPrincipal) {
     return ResponseEntity.ok(ApiResult.success(reportService.getReports(userPrincipal.getUserId())));
+  }
+
+  @Operation(
+      summary = "리포트 삭제",
+      description = "본인이 작성한 면접 리포트를 삭제합니다. 소프트 딜리트 방식으로 실제 데이터는 유지되며, 삭제된 리포트는 조회되지 않습니다."
+  )
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "리포트 삭제 성공",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": true, \"message\": \"리포트가 삭제되었습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "403",
+          description = "접근 권한이 없습니다.",
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"접근 권한이 없습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "404",
+          description = """
+              • 레포트가 없습니다.
+              • 면접이 없습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"레포트가 없습니다.\"}"
+              )
+          )
+      )
+  })
+  @DeleteMapping("/{reportId}")
+  public ResponseEntity<ApiResult<Void>> deleteReport(
+      @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @Parameter(description = "레포트 ID", example = "507f1f77bcf86cd799439011", required = true)
+      @PathVariable String reportId) {
+    reportService.deleteReport(userPrincipal.getUserId(), reportId);
+    return ResponseEntity.ok(ApiResult.success(null));
   }
 
 }
