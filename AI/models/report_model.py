@@ -1,12 +1,20 @@
 """Report generation model.
 
-This module provides functions to generate interview reports by analyzing:
-1. Question-Answer content
-2. Audio responses (tone, confidence, speech patterns)
-3. Overall interview performance
+⚠️ OBSOLETE: This module is no longer used in the current codebase.
+              Replaced by analysis_service.py for final report generation.
 
-The implementation uses LangChain + LLM for analysis and report generation.
-Audio analysis is currently mocked but designed to be replaced with actual model.
+Original purpose:
+- Generate detailed per-question interview reports
+- Combine text and audio analysis
+- Support PDF/text output
+
+Current replacement: models/analysis_service.py
+- Provides aggregate NCS competency scoring
+- Generates comprehensive final reports with standardized criteria
+- Async-safe for FastAPI endpoints
+
+This file is kept for reference only and may be removed in future cleanup.
+Last used: Prior to feature/ai_criterion branch
 """
 
 from typing import Dict, Any, List
