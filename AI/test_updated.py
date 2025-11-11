@@ -72,7 +72,6 @@ if os.getenv("USE_LOCAL_LLM", "false").lower() == "true":
 import sys
 sys.path.append(str(Path(__file__).parent))
 from models.question_model import generate_questions_from_context
-from models.report_model import generate_interview_report as generate_report
 from models.analysis_service import compute_intent_scores_and_emotion_labels, generate_final_report
 
 # Request/Response Models

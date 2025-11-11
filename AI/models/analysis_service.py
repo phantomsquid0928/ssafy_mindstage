@@ -208,8 +208,14 @@ def generate_final_report(
         else:
             emotion_note = "감정적으로 중립적이고 안정적인 답변."
         
-        prompt = f"""
-당신은 전문 면접 평가자입니다. 다음 데이터를 바탕으로 종합적인 면접 평가 보고서를 한국어로 작성하세요.
+        # Separate system and user prompts for clarity
+        system_prompt = (
+            "당신은 NCS(국가직무능력표준) 기반 면접 평가 전문가입니다. "
+            "역량 점수, 감정 분석, 직무 설명을 종합하여 전문적이고 건설적인 면접 평가 보고서를 한국어로 작성합니다. "
+            "평가는 객관적이고 구체적이어야 하며, 실행 가능한 피드백을 제공해야 합니다."
+        )
+        
+        user_prompt = f"""다음 데이터를 바탕으로 종합적인 면접 평가 보고서를 작성하세요:
 
 **NCS 역량 점수 (0-100):**
 {scores_text}
@@ -237,21 +243,24 @@ def generate_final_report(
 3. **개선 영역**: 낮은 점수를 받은 역량과 보완이 필요한 부분
 4. **직무 적합성**: JD와 역량 점수를 고려한 적합도
 5. **최종 추천**: 다음 단계 진행 여부 및 구체적 제안
-
-전문적이고 건설적인 톤으로 작성하세요.
 """
         
-        # Try using LLM (ChatOpenAI or fallback)
-        from langchain.prompts import PromptTemplate
-        from langchain.chains import LLMChain
+        # Try using LLM with proper message structure
         try:
             from . import question_model as qm
             llm = qm._get_openai_chat()
             if llm is None:
                 raise RuntimeError("Chat model unavailable")
-            template = PromptTemplate(input_variables=["prompt"], template="{prompt}")
-            chain = LLMChain(llm=llm, prompt=template)
-            report = chain.run(prompt=prompt)
+            
+            # Use chat message format
+            from langchain.schema import SystemMessage, HumanMessage
+            messages = [
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=user_prompt)
+            ]
+            
+            response = llm(messages)
+            report = response.content if hasattr(response, 'content') else str(response)
             logger.info("Generated final report using LLM")
             return report
         except Exception as e:
