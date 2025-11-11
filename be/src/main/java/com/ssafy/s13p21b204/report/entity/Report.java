@@ -53,4 +53,34 @@ public class Report {
 
   private LocalDateTime deletedAt;
 
+  /**
+   * 소프트 딜리트 - Report를 삭제 상태로 표시
+   * status를 DELETED로 변경하고 deletedAt을 현재 시간으로 설정
+   * 두 필드를 항상 함께 업데이트하여 일관성 유지
+   */
+  public void markDeleted() {
+    this.status = Status.DELETED;
+    this.deletedAt = LocalDateTime.now();
+  }
+
+  /**
+   * 삭제 여부 확인
+   * status가 DELETED이거나 deletedAt이 null이 아니면 삭제된 것으로 간주
+   * 주의: markDeleted() 메서드를 통해서만 삭제 상태를 변경해야 두 필드의 일관성이 보장됨
+   * @return 삭제된 경우 true, 그렇지 않으면 false
+   */
+  public boolean isDeleted() {
+    return this.status == Status.DELETED || this.deletedAt != null;
+  }
+
+  /**
+   * 삭제 취소 - Report를 다시 활성화
+   * status를 ACTIVE로 변경하고 deletedAt을 null로 설정
+   * 두 필드를 항상 함께 업데이트하여 일관성 유지
+   */
+  public void restore() {
+    this.status = Status.ACTIVE;
+    this.deletedAt = null;
+  }
+
 }

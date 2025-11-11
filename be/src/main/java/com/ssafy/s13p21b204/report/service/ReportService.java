@@ -22,4 +22,11 @@ public interface ReportService {
   ReportResponseDetailDto getReport(Long userId,String reportId);
 
   List<ReportResponseSummaryDto> getReports(Long userId);
+
+  /**
+   * 리포트 삭제 (소프트 딜리트)
+   * @param userId 사용자 ID
+   * @param reportId 리포트 ID
+   */
+  void deleteReport(Long userId, String reportId);
 }

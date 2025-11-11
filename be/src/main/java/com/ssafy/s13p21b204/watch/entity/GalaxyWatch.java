@@ -29,7 +29,7 @@ public class GalaxyWatch {
   @Column(nullable = false)
   private String modelName;
 
-  @Column(nullable = false)
+  @Column(nullable = false, unique = true)
   private String uuid;
 
   public void changeModel(String modelName, String uuid) {
