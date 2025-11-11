@@ -207,10 +207,10 @@ def _get_openai_chat():
             # Prefer provider signature when available
             api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
             try:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, base_url=base_url, api_key=api_key)  # type: ignore
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, base_url=base_url, api_key=api_key)  # type: ignore
                 logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}")
             except Exception:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, temperature=0.3, openai_api_base=base_url)  # type: ignore
+                _OPENAI_CHAT = ChatOpenAI(model=model_name, openai_api_base=base_url)  # type: ignore
                 logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}")
         except Exception as e:
             logger.warning(f"Failed to initialize chat model: {e}")
@@ -282,21 +282,26 @@ def generate_interview_report(
         audio_dur = time.perf_counter() - t_audio
         logger.info(f"Audio analysis (mock) for item {i+1} took {audio_dur:.3f}s")
         
-        # Prepare analysis prompt (include KoBERT text analysis)
-        analysis_prompt = (
-            "You are an expert interview assessor. Analyze this interview response:\n"
-            "Question: {question}\n"
+        # Prepare analysis prompt with clear system/user separation
+        system_prompt = (
+            "You are an expert interview assessor specializing in NCS (National Competency Standards) based interviews. "
+            "Your role is to provide professional, balanced, and constructive assessments of interview responses. "
+            "Always respond in Korean. "
+            "Focus on: answer relevance, communication clarity, technical accuracy, and specific improvement suggestions."
+        )
+        
+        user_prompt = (
+            "Analyze this interview response:\n\n"
+            "Question: {question}\n\n"
             "Answer: {answer}\n\n"
             "Audio Analysis:\n{audio_insights}\n\n"
             "KoBERT Text Analysis:\n{kobert_text}\n\n"
             "Job Description Context:\n{jd}\n\n"
-            "Provide a detailed assessment of:\n"
+            "Provide a detailed assessment covering:\n"
             "1. Answer relevance and completeness\n"
             "2. Communication clarity\n"
             "3. Technical accuracy\n"
-            "4. Areas for improvement\n"
-            "Keep the analysis professional and constructive."
-            "use korean."
+            "4. Areas for improvement"
         )
 
         # Get response analysis (either from local HF model, LangChain or mock)
@@ -324,7 +329,8 @@ def generate_interview_report(
                     torch_dtype=torch.float32,  # Avoid dynamic features
                     config={'use_cache': True}
                 )
-                prompt_text = analysis_prompt.format(
+                # Local model doesn't support chat format; combine prompts
+                combined_prompt = f"{system_prompt}\n\n{user_prompt}".format(
                     question=qa["question"],
                     answer=qa["answer"],
                     audio_insights=_format_audio_insights(audio_analysis),
@@ -332,7 +338,7 @@ def generate_interview_report(
                     jd=jd_text
                 )
                 t_llm = time.perf_counter()
-                out = gen(prompt_text, max_length=512, do_sample=True, temperature=0.7, num_return_sequences=1)
+                out = gen(combined_prompt, max_length=512, do_sample=True, num_return_sequences=1)
                 analysis = out[0]["generated_text"]
                 llm_dur = time.perf_counter() - t_llm
                 logger.info(f"Local transformers analysis took {llm_dur:.3f}s")
@@ -341,22 +347,28 @@ def generate_interview_report(
                 analysis = "Analysis currently unavailable"
         elif _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
             try:
-                template = PromptTemplate(
-                    input_variables=["question", "answer", "audio_insights", "jd"],
-                    template=analysis_prompt
-                )
+                # Use system/user prompt structure for chat models
+                from langchain.schema import SystemMessage, HumanMessage
                 llm = _get_openai_chat()
                 if llm is None:
                     raise RuntimeError("Chat model unavailable")
-                chain = LLMChain(llm=llm, prompt=template)
+                
+                formatted_user = user_prompt.format(
+                    question=qa["question"],
+                    answer=qa["answer"],
+                    audio_insights=_format_audio_insights(audio_analysis),
+                    kobert_text=kobert_text,
+                    jd=jd_text
+                )
+                
+                messages = [
+                    SystemMessage(content=system_prompt),
+                    HumanMessage(content=formatted_user)
+                ]
+                
                 t_openai = time.perf_counter()
-                analysis = chain.run({
-                    "question": qa["question"],
-                    "answer": qa["answer"],
-                    "audio_insights": _format_audio_insights(audio_analysis),
-                    "kobert_text": kobert_text,
-                    "jd": jd_text
-                })
+                response = llm(messages)
+                analysis = response.content if hasattr(response, 'content') else str(response)
                 llm_dur = time.perf_counter() - t_openai
                 logger.info(f"OpenAI analysis took {llm_dur:.3f}s")
             except Exception as e:
@@ -387,9 +399,16 @@ def generate_interview_report(
             "assessment": analysis
         })
 
-    # Generate overall evaluation prompt
-    overall_prompt = (
-        "You are an expert interview assessor. Based on the following interview data:\n"
+    # Generate overall evaluation prompt with clear system/user separation
+    overall_system_prompt = (
+        "You are an expert interview assessor specializing in comprehensive candidate evaluations. "
+        "Provide professional, balanced, and actionable assessments based on complete interview data. "
+        "Always respond in Korean. "
+        "Your evaluation must be thorough yet concise, focusing on actionable insights."
+    )
+    
+    overall_user_prompt = (
+        "Based on the following interview data:\n\n"
         "Job Description:\n{jd}\n\n"
         "Interview Performance:\n{detailed_results}\n\n"
         "Provide a comprehensive evaluation including:\n"
@@ -397,8 +416,7 @@ def generate_interview_report(
         "2. Key strengths demonstrated\n"
         "3. Areas for improvement\n"
         "4. Fit for the role\n"
-        "5. Specific recommendations\n"
-        "Be professional, balanced, and constructive in your assessment."
+        "5. Specific recommendations"
     )
 
     # Get overall evaluation
@@ -411,14 +429,15 @@ def generate_interview_report(
             model_name = os.getenv("LOCAL_LLM_MODEL", "gpt2")
             device = 0 if torch.cuda.is_available() else -1
             gen = pipeline("text-generation", model=model_name, device=device)
-            prompt_text = overall_prompt.format(
+            # Local model doesn't support chat format; combine prompts
+            combined_overall = f"{overall_system_prompt}\n\n{overall_user_prompt}".format(
                 jd=jd_text,
                 detailed_results="\n\n".join(
                     f"Q{i+1}: {a['assessment']}" for i, a in enumerate(detailed_analysis)
                 )
             )
             t_llm2 = time.perf_counter()
-            out = gen(prompt_text, max_length=512, do_sample=True, temperature=0.7, num_return_sequences=1)
+            out = gen(combined_overall, max_length=512, do_sample=True, num_return_sequences=1)
             overall_evaluation = out[0]["generated_text"]
             overall_llm_dur = time.perf_counter() - t_llm2
             logger.info(f"Local transformers overall evaluation took {overall_llm_dur:.3f}s")
@@ -427,22 +446,28 @@ def generate_interview_report(
             overall_evaluation = "Overall evaluation currently unavailable"
     elif _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
-            template = PromptTemplate(
-                input_variables=["jd", "detailed_results"],
-                template=overall_prompt
-            )
+            # Use system/user prompt structure for chat models
+            from langchain.schema import SystemMessage, HumanMessage
             llm = _get_openai_chat()
             if llm is None:
                 raise RuntimeError("Chat model unavailable")
-            chain = LLMChain(llm=llm, prompt=template)
-            t_openai2 = time.perf_counter()
-            overall_evaluation = chain.run({
-                "jd": jd_text,
-                "detailed_results": "\n\n".join(
+            
+            formatted_overall_user = overall_user_prompt.format(
+                jd=jd_text,
+                detailed_results="\n\n".join(
                     f"Q{i+1}: {a['assessment']}" 
                     for i, a in enumerate(detailed_analysis)
                 )
-            })
+            )
+            
+            messages = [
+                SystemMessage(content=overall_system_prompt),
+                HumanMessage(content=formatted_overall_user)
+            ]
+            
+            t_openai2 = time.perf_counter()
+            response = llm(messages)
+            overall_evaluation = response.content if hasattr(response, 'content') else str(response)
             overall_llm_dur = time.perf_counter() - t_openai2
             logger.info(f"OpenAI overall evaluation took {overall_llm_dur:.3f}s")
         except Exception as e:
