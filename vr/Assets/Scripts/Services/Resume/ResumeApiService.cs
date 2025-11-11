@@ -51,7 +51,8 @@ public class ResumeApiService : IResumeService
             jobName = x.part,
             modifiedAt = x.createdAt,     // 생성일을 표시 컬럼에 사용
             hasQuestionSet = true,
-            interviewId = x.interviewId > 0 ? x.interviewId.ToString() : null
+            interviewId = x.interviewId > 0 ? x.interviewId.ToString() : null,
+            progressStatus = x.progressStatus
         })
         .ToArray();
 
@@ -147,6 +148,7 @@ public class ResumeApiService : IResumeService
         public string part;
         public string createdAt; // ISO-8601
         public int interviewId;
+        public string progressStatus; // CREATING/NOT_STARTED/IN_PROGRESS/COMPLETED/REPORTED/FAILED
     }
 
     [Serializable]
