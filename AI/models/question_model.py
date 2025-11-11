@@ -421,13 +421,23 @@ def _get_openai_chat():
                 except Exception as e:
                     logger.warning(f"init_chat_model failed, falling back to ChatOpenAI: {e}")
             # Fall back to ChatOpenAI; prefer provider signature (base_url, api_key)
+            # Note: GPT-5+ models via GMS only accept default temperature (1)
             api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
             try:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, base_url=base_url, api_key=api_key)  # type: ignore
-                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}")
+                _OPENAI_CHAT = ChatOpenAI(
+                    model=model_name, 
+                    base_url=base_url, 
+                    api_key=api_key,
+                    temperature=1
+                )  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (provider) model: {model_name} with base {base_url}, temperature=1")
             except Exception:
-                _OPENAI_CHAT = ChatOpenAI(model=model_name, openai_api_base=base_url)  # type: ignore
-                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}")
+                _OPENAI_CHAT = ChatOpenAI(
+                    model=model_name, 
+                    openai_api_base=base_url,
+                    temperature=1
+                )  # type: ignore
+                logger.info(f"Initialized ChatOpenAI (legacy) model: {model_name} with base {base_url}, temperature=1")
         except Exception as e:
             logger.warning(f"Failed to initialize chat model: {e}")
             _OPENAI_CHAT = None
@@ -731,7 +741,9 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         "- What specific details did they mention in their last answer?\n"
         "- Which NCS competency areas have NOT been explored yet?\n"
         "- How can I dig deeper or pivot based on their response?\n\n"
-        "Output {n} questions in Korean as a numbered list. Each question should target one of the 5 NCS competencies."
+        "Output {n} questions in Korean as a numbered list. Each question should target one of the 5 NCS competencies.\n"
+        "IMPORTANT: Do NOT include competency labels (like '의사소통능력', 'Communication', etc.) at the end of questions. "
+        "Questions should be clean without any category tags or labels in parentheses."
     )
 
     # Format the user prompt with actual data
@@ -750,28 +762,6 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
             max_log = int(os.getenv("LOG_QUESTION_PROMPT_MAX_CHARS", "4000"))
             full_prompt = f"[System]\n{system_prompt}\n\n[User]\n{formatted_user}"
             to_log = full_prompt if len(full_prompt) <= max_log else (full_prompt[:max_log] + "\n...[truncated]...")
-            logger.info("QG Prompt:\n%s", to_log)
-        else:
-            # Always provide a small QnA preview to verify it is included
-            qna_preview = str(qna_text)[:500].replace("\n", " ")
-            logger.info("QG: QnA preview (first 500 chars): %r%s",
-                        qna_preview, " ..." if len(str(qna_text)) > 500 else "")
-    except Exception:
-        # Logging should never break generation; ignore any logging errors
-        pass
-
-    # --- Debug/logging: help diagnose repeated-question issues in real tests ---
-    try:
-        qna_len = len(qna) if isinstance(qna, list) else 0
-        logger.info(
-            "QG: prompt prepared (n=%s, jd_chars=%s, resume_chars=%s, qna_pairs=%s, qna_chars=%s)",
-            n_questions, len(jd_text), len(str(resume_text)), qna_len, len(str(qna_text))
-        )
-        # Optional full prompt logging (guarded by env var)
-        if os.getenv("LOG_QUESTION_PROMPT", "false").lower() == "true":
-            # Truncate extremely large prompts to avoid log blowup
-            max_log = int(os.getenv("LOG_QUESTION_PROMPT_MAX_CHARS", "4000"))
-            to_log = rendered if len(rendered) <= max_log else (rendered[:max_log] + "\n...[truncated]...")
             logger.info("QG Prompt:\n%s", to_log)
         else:
             # Always provide a small QnA preview to verify it is included
@@ -859,7 +849,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     if not use_local and _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
             # Use system/user message structure for chat models
-            from langchain.schema import SystemMessage, HumanMessage
+            from langchain_core.messages import SystemMessage, HumanMessage
             llm = _get_openai_chat()
             if llm is not None:
                 messages = [
@@ -867,7 +857,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                     HumanMessage(content=formatted_user)
                 ]
                 t_openai = time.perf_counter()
-                response = llm(messages)
+                response = llm.invoke(messages)
                 resp_text = response.content if hasattr(response, 'content') else str(response)
                 logger.info(f"OpenAI chat generation took {time.perf_counter() - t_openai:.3f}s")
                 questions = _parse_numbered_list(resp_text)
