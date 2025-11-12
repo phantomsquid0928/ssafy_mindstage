@@ -742,7 +742,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         "3. USE their specific examples/details as springboard (reference actual technologies, situations, outcomes)\n"
         "4. NEVER repeat similar topics already covered in previous questions\n"
         "5. AVOID asking about the same competency area consecutively (vary NCS competencies)\n\n"
-
+        "6. Each question MUST be within 150 words while including critical details\n"
         "Before generating each question:\n"
         "- What specific details did they mention in their last answer?\n"
         "- Which NCS competency areas have NOT been explored yet?\n"
