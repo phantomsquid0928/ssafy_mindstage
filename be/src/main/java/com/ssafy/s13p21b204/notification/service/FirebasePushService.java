@@ -1,0 +1,59 @@
+package com.ssafy.s13p21b204.notification.service;
+
+import com.google.firebase.messaging.FirebaseMessaging;
+import com.google.firebase.messaging.Message;
+import com.ssafy.s13p21b204.global.exception.ApiException;
+import com.ssafy.s13p21b204.global.redis.RedisDao;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class FirebasePushService {
+
+  private final RedisDao redisDao;
+  private final FirebaseMessaging firebaseMessaging;
+
+  private static final String FCM_KEY_PREFIX = "fcm:user:"; // fcm:user:{userId}
+
+  public void saveToken(Long userId, String token) {
+    String key = FCM_KEY_PREFIX + userId;
+    redisDao.setFcmToken(key, token);
+    log.info("[FCM] 토큰 저장 완료 - userId={}", userId);
+  }
+
+  public String getToken(Long userId) {
+    return redisDao.getFcmToken(FCM_KEY_PREFIX + userId);
+  }
+
+  public void sendHealthRequest(Long userId, Long interviewId, Integer durationSec) {
+    String token = getToken(userId);
+    if (token == null || token.isBlank()) {
+      throw new IllegalStateException("해당 유저의 FCM 토큰이 없습니다. userId=" + userId);
+    }
+
+    Message.Builder builder = Message.builder()
+        .setToken(token)
+        .putData("action", "request_health_data")
+        .putData("interviewId", String.valueOf(interviewId));
+
+    if (durationSec != null && durationSec > 0) {
+      builder.putData("durationSec", String.valueOf(durationSec));
+    }
+
+    Message message = builder.build();
+
+    try {
+      String response = firebaseMessaging.send(message);
+      log.info("[FCM] 건강데이터 요청 푸시 전송 완료 - userId={}, response={}", userId, response);
+    } catch (Exception e) {
+      log.error("[FCM] 건강데이터 요청 푸시 전송 실패 - userId={}", userId, e);
+      throw ApiException.of(HttpStatus.INTERNAL_SERVER_ERROR, "FCM 전송에 실패했습니다.");
+    }
+  }
+}
+
+

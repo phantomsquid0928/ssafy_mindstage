@@ -128,5 +128,36 @@ public class RedisDao {
   public void flushAll() {
     redisTemplate.getConnectionFactory().getConnection().serverCommands().flushAll();
   }
+
+  // ============================================
+  // 5. FCM Token 관리
+  // ============================================
+
+  /**
+   * FCM 토큰 저장
+   * @param key 키 (예: fcm:user:{userId})
+   * @param token 디바이스 FCM 토큰
+   */
+  public void setFcmToken(String key, String token) {
+    redisTemplate.opsForValue().set(key, token);
+  }
+
+  /**
+   * FCM 토큰 조회
+   * @param key 키 (예: fcm:user:{userId})
+   * @return 저장된 토큰 (없으면 null)
+   */
+  public String getFcmToken(String key) {
+    return redisTemplate.opsForValue().get(key);
+  }
+
+  /**
+   * FCM 토큰 삭제
+   * @param key 키 (예: fcm:user:{userId})
+   * @return 삭제 성공 여부
+   */
+  public boolean deleteFcmToken(String key) {
+    return Boolean.TRUE.equals(redisTemplate.delete(key));
+  }
 }
 
