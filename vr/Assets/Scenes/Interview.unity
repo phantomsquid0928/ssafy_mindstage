@@ -18658,7 +18658,7 @@ MonoBehaviour:
   xrCamera: {fileID: 0}
   targetDistance: 2
   heightOffset: -0.05
-  yawDeadZone: 14
+  yawDeadZone: 18
   moveLerp: 6
   rotLerp: 8
   yawOnly: 1

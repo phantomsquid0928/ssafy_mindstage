@@ -70,6 +70,21 @@ namespace App.Presentation.Interview
 
         bool _stopRequested;
 
+        [System.Serializable]
+        class EndInterviewReq
+        {
+            public int interviewId;
+            public string s3Key;
+        }
+
+        bool _endPosted = false;
+        int _interviewId;
+
+        readonly List<float> _fullSamples = new();
+        int _fullRate = 0;
+        int _fullChannels = 0;
+        bool _fullInit = false;
+
         void Start()
         {
             //_tts = ServiceHub.Resolve<ITtsProvider>();
@@ -211,6 +226,8 @@ namespace App.Presentation.Interview
                     continue;
                 }
 
+                AccumulateForFull(ac);
+
                 // 로컬 저장만 수행
                 _state = InterviewState.Uploading;
                 hudText.text = "저장 중...";
@@ -276,6 +293,8 @@ namespace App.Presentation.Interview
                             var rac = mic.StopRecord(recordingTailSeconds);
                             if (rac == null) throw new Exception("Follow-up recording failed.");
 
+                            AccumulateForFull(rac);
+
                             // 저장 + 업로드 + 서버 등록(※ rqid 사용)
                             _state = InterviewState.Uploading;
                             var rwav = mic.ToWavBytes(rac);
@@ -323,8 +342,17 @@ namespace App.Presentation.Interview
                 await Task.Delay(400);
             }
 
+            // 모든 문항 처리 완료
+            string fullKey = null;
+            try { fullKey = await UploadFullInterviewIfAnyAsync(); }
+            catch (Exception ex) { Debug.LogWarning($"[Interview] Full upload failed: {ex.Message}"); }
+
+            // 면접 종료 알림(합본 S3Key 동봉)
+            hudText.text = "면접 종료. 전체 답변 전송 중...";
+            await PostEndInterviewAsync(fullKey);
+
             // 세션 종료 후 이동 (임시: 이력서 목록)
-            await SceneLoader.LoadSingleAsync(SceneIds.ResumeList);
+            await SceneLoader.LoadSingleAsync(SceneIds.ResultsList);
         }
 
         // presigned 응답 DTO
@@ -333,6 +361,8 @@ namespace App.Presentation.Interview
 
         async Task<PresignedItem[]> FetchPresignedQuestionUrls(int interviewId)
         {
+            _interviewId = interviewId;
+
             string path = $"/api/Interview/{interviewId}/questions/presigned-urls";
             var url = App.Infra.HttpClientBase.BaseUrl + path;
 
@@ -347,8 +377,6 @@ namespace App.Presentation.Interview
 
             return env.data;
         }
-
-
 
         async Task<AudioClip> DownloadWavClip(string url)
         {
@@ -621,13 +649,19 @@ namespace App.Presentation.Interview
         // 서버에 “이 질문의 답변이 s3Key로 업로드됨” 등록
         async Task NotifyAnswerUploadedAsync(int questionId, string s3Key)
         {
-            string path = $"/api/Interview/{questionId}";
+            string path = "/api/Interview/related";
             var url = App.Infra.HttpClientBase.BaseUrl + path;
 
-            var body = JsonUtility.ToJson(new PostBody { questionId = questionId, s3Key = s3Key });
-            var (status, text, result, error) = await App.Infra.HttpClientBase.PostJsonAuto(url, body, auth: true);
+            var body = JsonUtility.ToJson(new RelatedReq { questionId = questionId, s3Key = s3Key });
+            Debug.Log($"[Interview] FOLLOW-UP REGISTER → {body}");
+
+            var (status, text, result, error) =
+                await App.Infra.HttpClientBase.PostJsonAuto(url, body, auth: true);
+
             if (result != UnityWebRequest.Result.Success || status >= 400)
-                throw new Exception($"ANSWER POST {status} {error}\n{text}");
+                throw new Exception($"FOLLOW-UP REGISTER POST {status} {error}\n{text}");
+
+            Debug.Log($"[Interview] FOLLOW-UP REGISTER OK ← {status}");
         }
 
         [Serializable] class PostBody { public int questionId; public string s3Key; }
@@ -666,6 +700,84 @@ namespace App.Presentation.Interview
             if (showRetry) retry = async () => { await SceneLoader.LoadSingleAsync(SceneIds.Interview); };
 
             fatalModal.Open(title, detail, goBack, "면접 준비로", retry, "다시 시도");
+        }
+
+        async System.Threading.Tasks.Task PostEndInterviewAsync(string fullS3Key)
+        {
+            if (_endPosted || _interviewId <= 0) return;
+
+            try
+            {
+                var path = "/api/Interview/end";
+                var url = App.Infra.HttpClientBase.BaseUrl + path;
+                var body = JsonUtility.ToJson(new EndInterviewReq { interviewId = _interviewId, s3Key = fullS3Key });
+
+                Debug.Log($"[Interview] END POST → body={body}");
+                var (status, text, result, error) = await App.Infra.HttpClientBase.PostJsonAuto(url, body, auth: true);
+
+                if (result != UnityWebRequest.Result.Success || status >= 400)
+                    Debug.LogWarning($"[Interview] END RESP ← {status} {error}\n{text}");
+                else
+                {
+                    Debug.Log($"[Interview] END OK ← {status} {text}");
+                    _endPosted = true;
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogWarning($"[Interview] END POST failed: {ex.Message}");
+            }
+        }
+
+
+        void AccumulateForFull(AudioClip clip, float gapSeconds = 0.25f)
+        {
+            if (clip == null) return;
+
+            if (!_fullInit)
+            {
+                _fullRate = clip.frequency;
+                _fullChannels = clip.channels;
+                _fullInit = true;
+            }
+
+            // 샘플 추출
+            var frameCount = clip.samples;
+            var tmp = new float[frameCount * clip.channels];
+            clip.GetData(tmp, 0);
+            _fullSamples.AddRange(tmp);
+
+            // 구간 사이 약간의 무음(선택)
+            if (gapSeconds > 0f && _fullRate > 0 && _fullChannels > 0)
+            {
+                int gap = Mathf.RoundToInt(gapSeconds * _fullRate * _fullChannels);
+                for (int i = 0; i < gap; i++) _fullSamples.Add(0f);
+            }
+        }
+
+        byte[] BuildFullInterviewWavBytes()
+        {
+            if (!_fullInit || _fullSamples.Count == 0) return null;
+
+            int frames = _fullSamples.Count / _fullChannels;
+            var clip = AudioClip.Create("InterviewFull", frames, _fullChannels, _fullRate, false);
+            clip.SetData(_fullSamples.ToArray(), 0);
+
+            return mic.ToWavBytes(clip);
+        }
+
+        async Task<string> UploadFullInterviewIfAnyAsync()
+        {
+            var bytes = BuildFullInterviewWavBytes();
+            if (bytes == null) return null;
+
+            var baseName = $"{_session.sessionId}_interview_full";
+            SaveWav(bytes, baseName);
+
+            var (putUrl, s3Key) = await RequestUploadPresignAsync(baseName + ".wav");
+            await UploadBytesToPresignedAsync(putUrl, bytes, "audio/wav");
+            Debug.Log($"[Interview] Full interview uploaded: key={s3Key}");
+            return s3Key;
         }
 
 

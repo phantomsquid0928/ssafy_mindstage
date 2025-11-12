@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using App.Core;
 using App.Infra;
+using App.Services;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -45,34 +46,67 @@ public class ResultsListController : MonoBehaviour
     async Task LoadCompanies()
     {
         _companies = await _lookup.GetCompaniesAsync();
-        ddCompany.options = _companies.Select(c => new TMP_Dropdown.OptionData(c.name)).ToList();
-        ddCompany.value = _companies.Length > 0 ? 0 : -1;
+
+        var opts = new List<TMP_Dropdown.OptionData>();
+        opts.Add(new TMP_Dropdown.OptionData("전체"));
+        opts.AddRange(_companies.Select(c => new TMP_Dropdown.OptionData(c.name)));
+
+        ddCompany.options = opts;
+        ddCompany.value = 0; // 전체
         ddCompany.RefreshShownValue();
 
         ddCompany.onValueChanged.AddListener(async _ => {
-            var sel = _companies.ElementAtOrDefault(ddCompany.value)?.id;
-            await LoadJobs(sel);
+            await LoadJobs(SelectedCompanyId()); // 아래 헬퍼 사용
         });
 
-        await LoadJobs(_companies.ElementAtOrDefault(0)?.id);
+        await LoadJobs(SelectedCompanyId());
     }
 
     async Task LoadJobs(string companyId)
     {
         ddJob.options.Clear();
-        if (string.IsNullOrEmpty(companyId)) return;
+
+        if (string.IsNullOrEmpty(companyId))
+        {
+            _jobs = Array.Empty<JobRole>();
+            ddJob.options = new List<TMP_Dropdown.OptionData> { new TMP_Dropdown.OptionData("전체") };
+            ddJob.value = 0;
+            ddJob.RefreshShownValue();
+            return;
+        }
+
         _jobs = await _lookup.GetJobsAsync(companyId);
-        ddJob.options = _jobs.Select(j => new TMP_Dropdown.OptionData(j.name)).ToList();
-        ddJob.value = _jobs.Length > 0 ? 0 : -1;
+
+        var jobOpts = new List<TMP_Dropdown.OptionData>();
+        jobOpts.Add(new TMP_Dropdown.OptionData("전체"));
+        jobOpts.AddRange(_jobs.Select(j => new TMP_Dropdown.OptionData(j.name)));
+
+        ddJob.options = jobOpts;
+        ddJob.value = 0; // 전체
         ddJob.RefreshShownValue();
     }
 
     async Task Reload()
     {
-        var companyId = _companies?.ElementAtOrDefault(ddCompany.value)?.id;
-        var jobId = _jobs?.ElementAtOrDefault(ddJob.value)?.id;
-        _items = await _reports.GetListAsync(companyId, jobId) ?? Array.Empty<ReportListItem>();
+        var companyId = SelectedCompanyId();
+        var jobId = SelectedJobId();
+
+        _items = await _reports.GetListAsync(companyId, jobId);
         BuildTable(_items);
+    }
+
+    string SelectedCompanyId()
+    {
+        // 0 = 전체
+        if (ddCompany.value <= 0) return null;
+        return _companies?.ElementAtOrDefault(ddCompany.value - 1)?.id;
+    }
+
+    string SelectedJobId()
+    {
+        // 0 = 전체
+        if (ddJob.value <= 0) return null;
+        return _jobs?.ElementAtOrDefault(ddJob.value - 1)?.id;
     }
 
     void BuildTable(ReportListItem[] items)
@@ -85,26 +119,29 @@ public class ResultsListController : MonoBehaviour
             var row = Instantiate(rowPrefab, tableContent).transform;
             row.Find("Company")?.GetComponent<TMP_Text>()?.SetText(it.companyName ?? "");
             row.Find("Job")?.GetComponent<TMP_Text>()?.SetText(it.jobName ?? "");
-            row.Find("Date")?.GetComponent<TMP_Text>()?.SetText(it.interviewedAt ?? "");
+            row.Find("Date")?.GetComponent<TMP_Text>()?.SetText(it.createdAt ?? "");
 
             var tBadge = row.Find("Badge")?.GetComponent<TMP_Text>();
             if (tBadge)
             {
-                tBadge.text = it.isGenerated ? "생성됨" : "생성중";
-                tBadge.color = it.isGenerated ? new Color(0.1f, 0.6f, 0.2f) : new Color(0.6f, 0.4f, 0.1f);
+                tBadge.text = "생성됨";
+                tBadge.color = new Color(0.1f, 0.6f, 0.2f);
             }
 
-            row.Find("BtnDetail")?.GetComponent<Button>()?.onClick.AddListener(() => OnDetail(it.id));
+            row.Find("BtnDetail")?.GetComponent<Button>()?.onClick.AddListener(() => OnDetail(it));
             row.Find("BtnDelete")?.GetComponent<Button>()?.onClick.AddListener(() => _ = OnDelete(it.id));
         }
     }
 
-    async void OnDetail(string id)
+    async void OnDetail(ReportListItem item)
     {
         if (_busyNav) return; _busyNav = true;
         try
         {
-            PlayerPrefs.SetString("report.detail.id", id);
+            PlayerPrefs.SetString("report.detail.id", item.id);
+            PlayerPrefs.SetString("report.detail.company", item.companyName ?? "");
+            PlayerPrefs.SetString("report.detail.job", item.jobName ?? "");
+            PlayerPrefs.SetString("report.detail.datetime", item.createdAt ?? "");
             PlayerPrefs.Save();
             await SceneLoader.LoadSingleAsync(SceneIds.ReportDetail);
         }
