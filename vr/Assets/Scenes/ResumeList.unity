@@ -3387,6 +3387,11 @@ PrefabInstance:
       propertyPath: m_AnchorMax.y
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 3954153217654498807, guid: 275d399e11d5ef34fb098704feeafe3e,
+        type: 3}
+      propertyPath: m_AnchorMin.y
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 4559914595165067209, guid: 275d399e11d5ef34fb098704feeafe3e,
         type: 3}
       propertyPath: m_Pivot.x
@@ -3486,6 +3491,11 @@ PrefabInstance:
         type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5288246838372167685, guid: 275d399e11d5ef34fb098704feeafe3e,
+        type: 3}
+      propertyPath: m_Spacing
+      value: 30
       objectReference: {fileID: 0}
     - target: {fileID: 8254463612442190593, guid: 275d399e11d5ef34fb098704feeafe3e,
         type: 3}
