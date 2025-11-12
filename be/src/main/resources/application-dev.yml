@@ -41,6 +41,17 @@ logging:
   file:
     name: ${SPRING_LOG_PATH:/var/log/spring/app-dev.log}
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "prometheus,health,info,metrics"
+    endpoint:
+      metrics:
+        enabled: true
+      prometheus:
+        enabled: true
+
 ai:
   fastapi:
     base-url: ${AI_FASTAPI_BASE_URL:http://localhost:8000}
