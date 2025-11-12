@@ -38,7 +38,7 @@ public class VowelController : MonoBehaviour
 
         _vowels.Add(new Dictionary<string, float>
         {
-            ["jawOpen"] = 70f,
+            ["jawOpen"] = 40f,
             ["smile"] = 15f,
             ["boo"] = 0f,
             ["woo"] = 0f,
@@ -55,7 +55,7 @@ public class VowelController : MonoBehaviour
         _vowels.Add(new Dictionary<string, float>
         {
             ["jawOpen"] = 20f,
-            ["smile"] = 80f,
+            ["smile"] = 50f,
             ["boo"] = 0f,
             ["woo"] = 0f,
             ["browInner"] = 0f  // 이
@@ -65,7 +65,7 @@ public class VowelController : MonoBehaviour
             ["jawOpen"] = 50f,
             ["smile"] = 5f,
             ["boo"] = 10f,
-            ["woo"] = 60f,
+            ["woo"] = 40f,
             ["browInner"] = 0f  // 오
         });
         _vowels.Add(new Dictionary<string, float>
@@ -73,7 +73,7 @@ public class VowelController : MonoBehaviour
             ["jawOpen"] = 0f,
             ["smile"] = 0f,
             ["boo"] = 20f,
-            ["woo"] = 55f,
+            ["woo"] = 35f,
             ["browInner"] = 0f  // 우
         });
     }
