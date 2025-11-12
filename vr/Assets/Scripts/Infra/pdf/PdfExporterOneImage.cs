@@ -197,6 +197,115 @@ public static class PdfExporterOneImage
         bw.Write(Ascii($"trailer\n<< /Size {xref.Count + 1} /Root 6 0 R >>\nstartxref\n{xrefStart}\n%%EOF"));
     }
 
+    public static IEnumerator CaptureRectToJpgCoroutine(
+        RectTransform target,
+        Action<byte[], int, int> onCaptured,
+        Action<Exception> onError = null)
+    {
+        // 레이아웃 안정화
+        Canvas.ForceUpdateCanvases();
+        yield return null;
+        yield return new WaitForEndOfFrame();
+
+        Camera tempCam = null;
+        RenderTexture rt = null;
+        Texture2D screen = null;
+
+        var canvas = target.GetComponentInParent<Canvas>();
+        if (canvas == null) { onError?.Invoke(new Exception("No Canvas found for target.")); yield break; }
+
+        var oldMode = canvas.renderMode;
+        var oldCam = canvas.worldCamera;
+
+        try
+        {
+            // 임시 UI 카메라
+            tempCam = new GameObject("UICaptureCam (temp)").AddComponent<Camera>();
+            tempCam.orthographic = true;
+            tempCam.clearFlags = CameraClearFlags.SolidColor;
+            tempCam.backgroundColor = Color.clear;
+            int uiMask = LayerMask.GetMask("UI");
+            tempCam.cullingMask = (uiMask != 0) ? uiMask : ~0;
+            tempCam.enabled = false;
+
+            // Overlay → Camera 전환
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.worldCamera = tempCam;
+            Canvas.ForceUpdateCanvases();
+
+            // 전체 UI 렌더
+            int rtW = Screen.width, rtH = Screen.height;
+            rt = new RenderTexture(rtW, rtH, 24, RenderTextureFormat.ARGB32);
+            tempCam.targetTexture = rt;
+            tempCam.Render();
+            tempCam.targetTexture = null;
+
+            var prev = RenderTexture.active;
+            RenderTexture.active = rt;
+            screen = new Texture2D(rtW, rtH, TextureFormat.RGBA32, false, false);
+            screen.ReadPixels(new Rect(0, 0, rtW, rtH), 0, 0);
+            screen.Apply();
+            RenderTexture.active = prev;
+
+            // 캡처 사각형 산출
+            var wc = new Vector3[4]; target.GetWorldCorners(wc);
+            var sp = new Vector2[4];
+            var cam = canvas.worldCamera;
+            for (int i = 0; i < 4; i++) sp[i] = RectTransformUtility.WorldToScreenPoint(cam, wc[i]);
+
+            float minX = Mathf.Min(sp[0].x, sp[1].x, sp[2].x, sp[3].x);
+            float maxX = Mathf.Max(sp[0].x, sp[1].x, sp[2].x, sp[3].x);
+            float minY = Mathf.Min(sp[0].y, sp[1].y, sp[2].y, sp[3].y);
+            float maxY = Mathf.Max(sp[0].y, sp[1].y, sp[2].y, sp[3].y);
+
+            int x = Mathf.Clamp(Mathf.RoundToInt(minX), 0, screen.width - 1);
+            int y = Mathf.Clamp(Mathf.RoundToInt(minY), 0, screen.height - 1);
+            int w = Mathf.Clamp(Mathf.RoundToInt(maxX - minX), 1, screen.width - x);
+            int h = Mathf.Clamp(Mathf.RoundToInt(maxY - minY), 1, screen.height - y);
+            if (w < 10 || h < 10) { x = 0; y = 0; w = screen.width; h = screen.height; }
+
+            // 잘라내고 알파를 흰색으로 합성
+            var cropped = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            cropped.SetPixels(screen.GetPixels(x, y, w, h));
+            cropped.Apply();
+
+            var cols = cropped.GetPixels32();
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i].a < 255)
+                {
+                    float a = cols[i].a / 255f;
+                    byte r = (byte)Mathf.RoundToInt(cols[i].r * a + 255 * (1 - a));
+                    byte g = (byte)Mathf.RoundToInt(cols[i].g * a + 255 * (1 - a));
+                    byte b = (byte)Mathf.RoundToInt(cols[i].b * a + 255 * (1 - a));
+                    cols[i] = new Color32(r, g, b, 255);
+                }
+            }
+            cropped.SetPixels32(cols); cropped.Apply();
+
+            byte[] jpg = cropped.EncodeToJPG(90);
+            UnityEngine.Object.Destroy(cropped);
+            UnityEngine.Object.Destroy(screen);
+
+            onCaptured?.Invoke(jpg, w, h);
+        }
+        catch (Exception ex)
+        {
+            onError?.Invoke(ex);
+        }
+        finally
+        {
+            canvas.renderMode = oldMode;
+            canvas.worldCamera = oldCam;
+            Canvas.ForceUpdateCanvases();
+
+            if (tempCam) UnityEngine.Object.Destroy(tempCam.gameObject);
+            if (rt) rt.Release();
+            if (screen) UnityEngine.Object.Destroy(screen);
+        }
+    }
+
+
     static byte[] Obj(int n) => Encoding.ASCII.GetBytes($"{n} 0 obj\n");
     static byte[] Ascii(string s) => Encoding.ASCII.GetBytes(s);
 }

@@ -40,12 +40,12 @@ public class Bootstrap : MonoBehaviour
             Services.Register<IWearLinkService>(new WearLinkHttpService(HttpClientBase.BaseUrl));
             Services.Register<ILookupService>(new LookupApiService());
             Services.Register<IResumeService>(new ResumeApiService());
+            Services.Register<IReportService>(new ReportApiService());
 
             // 나머지는 당분간 더미 유지 (추가 연동 시 실 구현으로 교체 예정)
             Services.Register<ITtsProvider>(new DummyTtsProvider());
             Services.Register<ISttService>(new DummySttService());
             Services.Register<IQuestionSetService>(new DummyQuestionSetService());
-            Services.Register<IReportService>(new DummyReportService());
         }
 
 
