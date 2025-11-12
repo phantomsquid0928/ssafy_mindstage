@@ -84,6 +84,7 @@ public class SecurityConfig {
                 "/api/auth/**",
                 "/api/heartbeat/batch",
                 "/favicon.ico",
+                "/actuator/prometheus",
                 "/error"
             ).permitAll()
             .requestMatchers("/api/admin/**").hasRole("ADMIN")
