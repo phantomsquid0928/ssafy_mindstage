@@ -3372,36 +3372,6 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 1414290417}
     m_Modifications:
-    - target: {fileID: 3531015226654933723, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: btnDone
-      value: 
-      objectReference: {fileID: 0}
-    - target: {fileID: 3531015226654933723, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: btnWatch
-      value: 
-      objectReference: {fileID: 0}
-    - target: {fileID: 3531015226654933723, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: doneHint
-      value: 
-      objectReference: {fileID: 0}
-    - target: {fileID: 3531015226654933723, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: btnAudioMic
-      value: 
-      objectReference: {fileID: 0}
-    - target: {fileID: 3531015226654933723, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: btnQuestion
-      value: 
-      objectReference: {fileID: 0}
-    - target: {fileID: 3531015226654933723, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: questionSummary
-      value: 
-      objectReference: {fileID: 0}
     - target: {fileID: 3853778900628087507, guid: 275d399e11d5ef34fb098704feeafe3e,
         type: 3}
       propertyPath: m_Name
@@ -3416,26 +3386,6 @@ PrefabInstance:
         type: 3}
       propertyPath: m_AnchorMax.y
       value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 4190540042178331197, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: m_fontColor.b
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 4190540042178331197, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: m_fontColor.g
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 4190540042178331197, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: m_fontColor.r
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 4190540042178331197, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: m_fontColor32.rgba
-      value: 4278190080
       objectReference: {fileID: 0}
     - target: {fileID: 4559914595165067209, guid: 275d399e11d5ef34fb098704feeafe3e,
         type: 3}
@@ -3542,29 +3492,8 @@ PrefabInstance:
       propertyPath: m_SizeDelta.y
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: 9114152767712404165, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: m_AnchorMax.y
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 9114152767712404165, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: m_AnchorMin.y
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 9114152767712404165, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: m_AnchoredPosition.x
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 9114152767712404165, guid: 275d399e11d5ef34fb098704feeafe3e,
-        type: 3}
-      propertyPath: m_AnchoredPosition.y
-      value: 0
-      objectReference: {fileID: 0}
     m_RemovedComponents: []
-    m_RemovedGameObjects:
-    - {fileID: 996476766254352924, guid: 275d399e11d5ef34fb098704feeafe3e, type: 3}
+    m_RemovedGameObjects: []
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: 275d399e11d5ef34fb098704feeafe3e, type: 3}
