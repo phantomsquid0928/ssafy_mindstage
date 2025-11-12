@@ -1,0 +1,93 @@
+package com.example.mindstagewatch.fcm
+
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.example.mindstagewatch.hr.HrCaptureService
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class MyFirebaseMessagingService : FirebaseMessagingService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onNewToken(token: String) {
+        Log.d(TAG, "FCM new token: $token")
+        // 토큰 로컬 저장
+        getPrefs().edit().putString(KEY_FCM_TOKEN, token).apply()
+
+        // 서버 전송 훅: 백엔드 엔드포인트 준비되면 연결
+        scope.launch {
+            try {
+                // 예: 서버에 토큰과 디바이스 UUID를 전송하도록 구현
+                // Api.notification.registerToken(FcmTokenRegisterRequest(token, deviceUuid()))
+                Log.d(TAG, "FCM token stored locally; waiting for backend endpoint to register token.")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to send FCM token to server", e)
+            }
+        }
+    }
+
+    override fun onMessageReceived(remoteMessage: RemoteMessage) {
+        Log.d(TAG, "FCM message received: data=${remoteMessage.data}")
+        val action = remoteMessage.data["action"] ?: return
+
+        when (action) {
+            ACTION_REQUEST_HEALTH_DATA -> {
+                val interviewId = remoteMessage.data["interviewId"]?.toLongOrNull()
+                val durationSec = remoteMessage.data["durationSec"]?.toLongOrNull() ?: DEFAULT_DURATION_SEC
+
+                if (interviewId == null) {
+                    Log.w(TAG, "Missing or invalid interviewId in push payload")
+                    return
+                }
+
+                // 측정 시작
+                val startIntent = Intent(this, HrCaptureService::class.java).apply {
+                    action = HrCaptureService.ACTION_START
+                    putExtra("interviewId", interviewId)
+                    putExtra("deviceUuid", deviceUuid())
+                }
+                ContextCompat.startForegroundService(this, startIntent)
+                Log.d(TAG, "Started HR capture via push. interviewId=$interviewId, duration=$durationSec s")
+
+                // duration 후 자동 종료/전송
+                scope.launch {
+                    delay(durationSec * 1000L)
+                    val stopIntent = Intent(this@MyFirebaseMessagingService, HrCaptureService::class.java).apply {
+                        action = HrCaptureService.ACTION_STOP_AND_POST
+                    }
+                    startService(stopIntent)
+                    Log.d(TAG, "Requested HR capture stop via push after $durationSec s")
+                }
+            }
+            else -> {
+                Log.d(TAG, "Unknown action: $action")
+            }
+        }
+    }
+
+    private fun getPrefs() =
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun deviceUuid(): String =
+        Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+
+    companion object {
+        private const val TAG = "MyFcmService"
+        private const val PREFS_NAME = "mindstage_watch"
+        private const val KEY_FCM_TOKEN = "fcm_token"
+
+        const val ACTION_REQUEST_HEALTH_DATA = "request_health_data"
+        private const val DEFAULT_DURATION_SEC = 20 * 60L // 20분
+    }
+}
+
+

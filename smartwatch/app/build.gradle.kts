@@ -68,6 +68,6 @@ dependencies {
     debugImplementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
 
     // (선택) FCM: 추후 면접 시작 푸시 붙일 때
-    implementation(platform("com.google.firebase:firebase-bom:33.12.0"))
+    implementation(platform("com.google.firebase:firebase-bom:34.5.0"))
     implementation("com.google.firebase:firebase-messaging")
 }
