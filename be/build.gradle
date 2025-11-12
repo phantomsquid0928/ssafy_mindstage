@@ -69,7 +69,7 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
 
 	// Prometheus
-	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
+	implementation 'io.micrometer:micrometer-registry-prometheus'
 
 	// Test
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'

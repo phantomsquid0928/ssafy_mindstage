@@ -45,13 +45,13 @@ management:
   endpoints:
     web:
       exposure:
-        include: "prometheus,health,info,metrics" # 이것만 있어도 됨
+        include: "prometheus,health,info,metrics"
     endpoint:
       metrics:
         enabled: true
       prometheus:
         enabled: true
-        
+
 ai:
   fastapi:
     base-url: ${AI_FASTAPI_BASE_URL:http://localhost:8000}
