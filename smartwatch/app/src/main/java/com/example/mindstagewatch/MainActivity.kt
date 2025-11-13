@@ -15,7 +15,13 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.example.mindstagewatch.net.Api
+import com.example.mindstagewatch.net.TokenCommitRequest
 import com.example.mindstagewatch.hr.HrCaptureService
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 // 1. 서비스의 콜백 인터페이스를 구현
 class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
@@ -62,6 +68,19 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
         Log.d("MainActivity", "Device UUID: $uuid")
         toast("UUID: $uuid")
         // --------------------------
+
+        // 앱 시작 시 최신 FCM 토큰 커밋(토큰 변경/만료 대비)
+        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+            if (task.isSuccessful) {
+                val t = task.result ?: return@addOnCompleteListener
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        Api.galaxy.commitFcmToken(TokenCommitRequest(uuid, t))
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
 
         updateUi(isMeasuring = false)
         etInterviewId.setText(prefs.getString(KEY_INTERVIEW_ID, "") ?: "")

@@ -2,6 +2,8 @@ package com.ssafy.s13p21b204.notification.service;
 
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.Message;
+import com.google.firebase.messaging.FirebaseMessagingException;
+import com.google.firebase.messaging.MessagingErrorCode;
 import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.redis.RedisDao;
 import com.ssafy.s13p21b204.watch.entity.GalaxyWatch;
@@ -36,6 +38,16 @@ public class FirebasePushService {
     saveToken(userId, token);
   }
 
+  public void deleteToken(Long userId) {
+    String key = FCM_KEY_PREFIX + userId;
+    boolean deleted = redisDao.deleteFcmToken(key);
+    if (deleted) {
+      log.info("[FCM] 만료된 토큰 삭제 완료 - userId={}", userId);
+    } else {
+      log.info("[FCM] 삭제할 토큰이 없음 - userId={}", userId);
+    }
+  }
+
   public String getToken(Long userId) {
     return redisDao.getFcmToken(FCM_KEY_PREFIX + userId);
   }
@@ -60,6 +72,16 @@ public class FirebasePushService {
     try {
       String response = firebaseMessaging.send(message);
       log.info("[FCM] 건강데이터 요청 푸시 전송 완료 - userId={}, response={}", userId, response);
+    } catch (FirebaseMessagingException e) {
+      if (e.getMessagingErrorCode() == MessagingErrorCode.UNREGISTERED
+          || e.getMessagingErrorCode() == MessagingErrorCode.INVALID_ARGUMENT) {
+        // 등록되지 않은(만료/무효) 토큰: 서버에서 제거
+        log.warn("[FCM] 저장된 토큰이 만료/무효 - userId={}, code={}", userId, e.getMessagingErrorCode());
+        deleteToken(userId);
+        throw ApiException.of(HttpStatus.GONE, "저장된 FCM 토큰이 만료되어 제거되었습니다.");
+      }
+      log.error("[FCM] 건강데이터 요청 푸시 전송 실패 - userId={}", userId, e);
+      throw ApiException.of(HttpStatus.INTERNAL_SERVER_ERROR, "FCM 전송에 실패했습니다.");
     } catch (Exception e) {
       log.error("[FCM] 건강데이터 요청 푸시 전송 실패 - userId={}", userId, e);
       throw ApiException.of(HttpStatus.INTERNAL_SERVER_ERROR, "FCM 전송에 실패했습니다.");

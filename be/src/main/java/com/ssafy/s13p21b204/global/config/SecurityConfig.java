@@ -82,7 +82,7 @@ public class SecurityConfig {
                 "/swagger-ui.html",
                 "/h2-console/**",
                 "/api/auth/**",
-                "/api/firebase/token/commit",
+                "/api/GalaxyWatch/token/commit",
                 "/api/heartbeat/batch",
                 "/favicon.ico",
                 "/error"
