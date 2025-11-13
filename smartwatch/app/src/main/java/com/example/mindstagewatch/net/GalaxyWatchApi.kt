@@ -10,5 +10,5 @@ interface GalaxyWatchApi {
     suspend fun postHeartbeatBatch(@Body req: HeartbeatBatchRequest): ApiResult
 
     @POST("api/GalaxyWatch/token/commit")
-    suspend fun commitFcmToken(@Body req: TokenCommitRequest): ApiResult
+    suspend fun commitFcmToken(@Body req: TokenCommitRequest): ApiResultTokenCommit
 }

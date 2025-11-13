@@ -159,5 +159,27 @@ public class RedisDao {
   public boolean deleteFcmToken(String key) {
     return Boolean.TRUE.equals(redisTemplate.delete(key));
   }
+
+  // ============================================
+  // 6. Device Secret 관리 (HMAC)
+  // ============================================
+
+  public void setDeviceSecret(String key, String secret) {
+    redisTemplate.opsForValue().set(key, secret);
+  }
+
+  public String getDeviceSecret(String key) {
+    return redisTemplate.opsForValue().get(key);
+  }
+
+  public boolean deleteDeviceSecret(String key) {
+    return Boolean.TRUE.equals(redisTemplate.delete(key));
+  }
+
+  // 리플레이 방지용 Nonce 저장 (중복 차단)
+  public boolean saveNonceIfAbsent(String key, long ttlSeconds) {
+    Boolean ok = redisTemplate.opsForValue().setIfAbsent(key, "1", ttlSeconds, TimeUnit.SECONDS);
+    return Boolean.TRUE.equals(ok);
+  }
 }
 

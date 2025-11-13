@@ -3,6 +3,8 @@ package com.ssafy.s13p21b204.global.config;
 import com.ssafy.s13p21b204.security.handler.CustomAccessDeniedHandler;
 import com.ssafy.s13p21b204.security.handler.JwtAuthenticationEntryPoint;
 import com.ssafy.s13p21b204.security.service.JwtAuthenticationFilter;
+import com.ssafy.s13p21b204.security.filter.HmacVerificationFilter;
+import com.ssafy.s13p21b204.security.service.HmacAuthService;
 import java.util.Arrays;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +25,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @Configuration
 @EnableMethodSecurity
@@ -33,6 +36,8 @@ public class SecurityConfig {
   private final JwtAuthenticationFilter jwtAuthenticationFilter;
   private final CustomAccessDeniedHandler accessDeniedHandler;
   private final JwtAuthenticationEntryPoint authenticationEntryPoint;
+  private final HmacAuthService hmacAuthService;
+  private final HandlerExceptionResolver handlerExceptionResolver;
 
   @Bean
   public PasswordEncoder passwordEncoder() {
@@ -94,6 +99,7 @@ public class SecurityConfig {
             .authenticationEntryPoint(authenticationEntryPoint)  // 401 Unauthorized 처리
             .accessDeniedHandler(accessDeniedHandler)            // 403 Forbidden 처리
         )
+        .addFilterBefore(new HmacVerificationFilter(hmacAuthService, handlerExceptionResolver), UsernamePasswordAuthenticationFilter.class)
         .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
     return http.build();

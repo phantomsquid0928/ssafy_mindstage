@@ -69,6 +69,10 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
         toast("UUID: $uuid")
         // --------------------------
 
+        // HMAC용 uuid/secret provider 등록
+        Api.setUuidProvider { deviceUuid() }
+        Api.setDeviceSecretProvider { prefs.getString("device_secret", null) }
+
         // 앱 시작 시 최신 FCM 토큰 커밋(토큰 변경/만료 대비)
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
             if (task.isSuccessful) {

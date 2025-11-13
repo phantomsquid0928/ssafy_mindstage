@@ -29,8 +29,19 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         scope.launch {
             try {
                 val req = TokenCommitRequest(uuid = deviceUuid(), token = token)
+                // HMAC 부트스트랩: uuidProvider를 등록 (초기 호출에도 헤더에 uuid 전달 가능)
+                Api.setUuidProvider { deviceUuid() }
+                Api.setDeviceSecretProvider { getPrefs().getString(KEY_DEVICE_SECRET, null) }
+
                 val res = Api.galaxy.commitFcmToken(req)
                 if (res.success) {
+                    val secret = res.data?.deviceSecret
+                    if (!secret.isNullOrBlank()) {
+                        getPrefs().edit().putString(KEY_DEVICE_SECRET, secret).apply()
+                        // 이후 요청부터 인터셉터가 자동으로 HMAC 헤더 부착
+                        Api.setDeviceSecretProvider { secret }
+                        Log.d(TAG, "Device secret stored for HMAC")
+                    }
                     Log.d(TAG, "FCM token committed to server")
                 } else {
                     Log.w(TAG, "FCM token commit failed: ${res.message}")
@@ -90,6 +101,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         private const val TAG = "MyFcmService"
         private const val PREFS_NAME = "mindstage_watch"
         private const val KEY_FCM_TOKEN = "fcm_token"
+        private const val KEY_DEVICE_SECRET = "device_secret"
 
         const val ACTION_REQUEST_HEALTH_DATA = "request_health_data"
         private const val DEFAULT_DURATION_SEC = 20 * 60L // 20분
