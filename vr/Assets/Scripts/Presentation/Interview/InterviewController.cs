@@ -70,6 +70,8 @@ namespace App.Presentation.Interview
 
         bool _stopRequested;
 
+        string _lastUploadedS3Key;
+
         [System.Serializable]
         class EndInterviewReq
         {
@@ -247,6 +249,7 @@ namespace App.Presentation.Interview
 
                     hudText.text = "업로드 중...";
                     await UploadBytesToPresignedAsync(putUrl, wav, "audio/wav");
+                    _lastUploadedS3Key = s3Key;
 
                     // ---- 꼬리질문 플로우 ----
                     if (App.Presentation.Interview.InterviewStartContext.Followups)
@@ -269,6 +272,8 @@ namespace App.Presentation.Interview
                             // (선택) 짧은 준비시간
                             _state = InterviewState.PrepCountdown;
                             await Countdown(Mathf.Min(3f, _session.prepSeconds), "곧 답변을 시작합니다... {0}s");
+
+                            hudText.text = "답변해주세요";
 
                             // 꼬리질문 답변 녹음
                             _state = InterviewState.Recording;
@@ -310,6 +315,7 @@ namespace App.Presentation.Interview
                             hudText.text = "서버 등록 중...";
                             await NotifyAnswerUploadedAsync(rqid, rKey);
                             Debug.Log($"[Interview] Follow-up uploaded & registered: qid={rqid}, s3Key={rKey}");
+                            _lastUploadedS3Key = rKey;
                         }
                         catch (Exception ex)
                         {
@@ -342,16 +348,13 @@ namespace App.Presentation.Interview
                 await Task.Delay(400);
             }
 
-            // 모든 문항 처리 완료
-            string fullKey = null;
-            try { fullKey = await UploadFullInterviewIfAnyAsync(); }
-            catch (Exception ex) { Debug.LogWarning($"[Interview] Full upload failed: {ex.Message}"); }
+            // 모든 문항 처리 완료 → 안내 후 즉시 목록 화면으로 이동
+            hudText.text = "면접 종료 처리 중... (백그라운드 전송)";
 
-            // 면접 종료 알림(합본 S3Key 동봉)
-            hudText.text = "면접 종료. 전체 답변 전송 중...";
-            await PostEndInterviewAsync(fullKey);
+            // 백그라운드로 전송/종료 통지 시작
+            BackgroundFinishAsync().Forget();
 
-            // 세션 종료 후 이동 (임시: 이력서 목록)
+            // 화면은 바로 결과 목록으로 이동
             await SceneLoader.LoadSingleAsync(SceneIds.ResultsList);
         }
 
@@ -637,6 +640,7 @@ namespace App.Presentation.Interview
             req.SetRequestHeader("Content-Type", contentType);
             req.chunkedTransfer = false;       // 서명 불일치 방지
             req.useHttpContinue = false;
+            req.timeout = Math.Max(60, data.Length / (1024 * 1024) * 2 + 30);
 
             var op = req.SendWebRequest();
             while (!op.isDone) await Task.Yield();
@@ -769,15 +773,95 @@ namespace App.Presentation.Interview
         async Task<string> UploadFullInterviewIfAnyAsync()
         {
             var bytes = BuildFullInterviewWavBytes();
-            if (bytes == null) return null;
+            if (bytes == null) return _lastUploadedS3Key;
 
             var baseName = $"{_session.sessionId}_interview_full";
-            SaveWav(bytes, baseName);
+            // SaveWav이 파일 경로를 반환하도록 이미 구현되어 있으니 그 값을 재사용
+            string path = SaveWav(bytes, baseName);
 
-            var (putUrl, s3Key) = await RequestUploadPresignAsync(baseName + ".wav");
-            await UploadBytesToPresignedAsync(putUrl, bytes, "audio/wav");
-            Debug.Log($"[Interview] Full interview uploaded: key={s3Key}");
-            return s3Key;
+            // (선택) 너무 크면 합본 업로드는 생략하고 null 리턴 — 서버는 개별 문항들로 리포트 가능
+            long size = new System.IO.FileInfo(path).Length;
+            const long LIMIT = 100L * 1024 * 1024;
+            if (size > LIMIT)
+            {
+                Debug.LogWarning($"[Interview] Full interview is too large ({size / (1024 * 1024)}MB). Skip uploading full.");
+                return _lastUploadedS3Key;
+            }
+
+            try
+            {
+                var (putUrl, s3Key) = await RequestUploadPresignAsync(System.IO.Path.GetFileName(path));
+                await UploadFileToPresignedAsync(putUrl, path, "audio/wav");
+                Debug.Log($"[Interview] Full interview uploaded: key={s3Key}, size={size / (1024f * 1024f):F1}MB");
+
+                // 합본 성공 시 그 키를 반환(우선 사용)
+                return s3Key;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Interview] Full upload failed → fallback last key. {ex.Message}");
+                return _lastUploadedS3Key; // 실패 시 마지막 개별 키로 대체
+            }
+        }
+
+        async Task UploadFileToPresignedAsync(string presignedUrl, string filePath, string contentType = "audio/wav")
+        {
+            using var req = new UnityWebRequest(presignedUrl, UnityWebRequest.kHttpVerbPUT);
+            req.uploadHandler = new UploadHandlerFile(filePath);
+            req.downloadHandler = new DownloadHandlerBuffer();
+
+            // S3 서명과 맞추려면 Content-Type 헤더도 동일해야 하는 경우가 많습니다.
+            req.SetRequestHeader("Content-Type", contentType);
+
+            // S3 presigned 특성상 chunked 금지 + 100-continue 금지
+            req.chunkedTransfer = false;
+            req.useHttpContinue = false;
+
+            // 큰 파일 대비 타임아웃 여유(네트워크 상황 따라 조정)
+            var len = new System.IO.FileInfo(filePath).Length;
+            // 최소 120초, 대략 1MB당 1.5초 가정(업로드 속도 느린 환경 대비)
+            req.timeout = Mathf.Max(120, (int)(len / (1024 * 1024) * 1.5f) + 30);
+
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+
+            if (req.result != UnityWebRequest.Result.Success || (req.responseCode != 200 && req.responseCode != 204))
+                throw new System.Exception($"S3 PUT(file) failed: {(long)req.responseCode} {req.error}\n{req.downloadHandler?.text}");
+        }
+
+        async Task BackgroundFinishAsync()
+        {
+            string keyToSend = null;
+
+            try
+            {
+                // 합본 업로드 시도 → 실패/초과 시 마지막 개별 키 반환
+                keyToSend = await UploadFullInterviewIfAnyAsync();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Interview] Background full upload error: {ex.Message}");
+                // 그래도 마지막 개별 키를 시도(없으면 null)
+                keyToSend = _lastUploadedS3Key;
+            }
+
+            try
+            {
+                // 최소한 null이 아니라면 종료 통지 요청
+                if (!string.IsNullOrEmpty(keyToSend))
+                {
+                    await PostEndInterviewAsync(keyToSend);
+                }
+                else
+                {
+                    // 정말로 개별 업로드도 없었다면(드문 케이스)
+                    await PostEndInterviewAsync(null);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Interview] Background end-post error: {ex.Message}");
+            }
         }
 
 
