@@ -2,6 +2,7 @@ package com.ssafy.s13p21b204.notification.controller;
 
 import com.ssafy.s13p21b204.global.util.ApiResult;
 import com.ssafy.s13p21b204.notification.dto.RequestHealthDataDto;
+import com.ssafy.s13p21b204.notification.dto.TokenCommitByUuidRequestDto;
 import com.ssafy.s13p21b204.notification.dto.TokenRequestDto;
 import com.ssafy.s13p21b204.notification.service.FirebasePushService;
 import com.ssafy.s13p21b204.security.UserPrincipal;
@@ -33,6 +34,15 @@ public class FirebaseController {
       @Valid @RequestBody TokenRequestDto request
   ) {
     firebasePushService.saveToken(userPrincipal.getUserId(), request.token());
+    return ResponseEntity.ok(ApiResult.success(null));
+  }
+
+  @Operation(summary = "FCM 토큰 저장(UUID 비인증)", description = "워치가 UUID와 함께 FCM 토큰을 제출하여 사용자에 매핑합니다.")
+  @PostMapping("/token/commit")
+  public ResponseEntity<ApiResult<Void>> commitTokenByUuid(
+      @Valid @RequestBody TokenCommitByUuidRequestDto request
+  ) {
+    firebasePushService.saveTokenByUuid(request.uuid(), request.token());
     return ResponseEntity.ok(ApiResult.success(null));
   }
 

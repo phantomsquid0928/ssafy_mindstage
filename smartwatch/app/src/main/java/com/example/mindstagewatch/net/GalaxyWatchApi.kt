@@ -8,4 +8,7 @@ interface GalaxyWatchApi {
 
     @POST("api/heartbeat/batch")
     suspend fun postHeartbeatBatch(@Body req: HeartbeatBatchRequest): ApiResult
+
+    @POST("api/firebase/token/commit")
+    suspend fun commitFcmToken(@Body req: TokenCommitRequest): ApiResult
 }

@@ -6,6 +6,8 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.mindstagewatch.hr.HrCaptureService
+import com.example.mindstagewatch.net.Api
+import com.example.mindstagewatch.net.TokenCommitRequest
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
@@ -23,14 +25,18 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         // 토큰 로컬 저장
         getPrefs().edit().putString(KEY_FCM_TOKEN, token).apply()
 
-        // 서버 전송 훅: 백엔드 엔드포인트 준비되면 연결
+        // 서버 전송: UUID와 함께 커밋
         scope.launch {
             try {
-                // 예: 서버에 토큰과 디바이스 UUID를 전송하도록 구현
-                // Api.notification.registerToken(FcmTokenRegisterRequest(token, deviceUuid()))
-                Log.d(TAG, "FCM token stored locally; waiting for backend endpoint to register token.")
+                val req = TokenCommitRequest(uuid = deviceUuid(), token = token)
+                val res = Api.galaxy.commitFcmToken(req)
+                if (res.success) {
+                    Log.d(TAG, "FCM token committed to server")
+                } else {
+                    Log.w(TAG, "FCM token commit failed: ${res.message}")
+                }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to send FCM token to server", e)
+                Log.e(TAG, "Failed to commit FCM token to server", e)
             }
         }
     }

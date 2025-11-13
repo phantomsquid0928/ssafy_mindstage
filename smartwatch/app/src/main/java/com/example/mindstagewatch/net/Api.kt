@@ -46,6 +46,11 @@ data class ApiResult(
     val data: Any?
 )
 
+data class TokenCommitRequest(
+    val uuid: String,
+    val token: String
+)
+
 object Api {
     private const val DEFAULT_BASE_URL = "https://mindstage.duckdns.org/"
 

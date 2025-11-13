@@ -4,6 +4,9 @@ import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.Message;
 import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.redis.RedisDao;
+import com.ssafy.s13p21b204.watch.entity.GalaxyWatch;
+import com.ssafy.s13p21b204.watch.repository.GalaxyWatchRepository;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -16,6 +19,7 @@ public class FirebasePushService {
 
   private final RedisDao redisDao;
   private final FirebaseMessaging firebaseMessaging;
+  private final GalaxyWatchRepository galaxyWatchRepository;
 
   private static final String FCM_KEY_PREFIX = "fcm:user:"; // fcm:user:{userId}
 
@@ -23,6 +27,13 @@ public class FirebasePushService {
     String key = FCM_KEY_PREFIX + userId;
     redisDao.setFcmToken(key, token);
     log.info("[FCM] 토큰 저장 완료 - userId={}", userId);
+  }
+
+  public void saveTokenByUuid(String uuid, String token) {
+    Optional<GalaxyWatch> watchOpt = galaxyWatchRepository.findByUuid(uuid);
+    GalaxyWatch watch = watchOpt.orElseThrow(() -> ApiException.of(HttpStatus.NOT_FOUND, "UUID에 해당하는 워치를 찾을 수 없습니다."));
+    Long userId = watch.getUserId();
+    saveToken(userId, token);
   }
 
   public String getToken(Long userId) {
