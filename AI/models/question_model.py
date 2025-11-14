@@ -755,42 +755,24 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         logger.debug(f"Failed to extract top2 guidance: {e}")
 
     user_prompt = (
-        "Generate {n} interview questions based on the following context:\n\n"
-        "Job Description:\n{jd}\n\n"
-        "Resume Snippets:\n{resume}\n\n"
-        "Previous Q&A:\n{qna}\n\n"
+        "아래 정보를 참고해 {n}개의 면접 질문을 생성하세요.\n"
+        "- JD: {jd}\n"
+        "- 이력서: {resume}\n"
+        "- 이전 Q&A: {qna}\n"
         "{kobert}"
         "{top2_guide}"
-        "CRITICAL Requirements:\n"
-        "1. ANALYZE the Job Description carefully and identify key requirements, skills, and company culture\n"
-        "2. The candidate's MOST RECENT answer is at the END of Previous Q&A above\n"
-        "3. BUILD DIRECTLY on their latest response (probe deeper or shift competency areas)\n"
-        "4. CONNECT their experiences to the specific job requirements mentioned in the JD\n"
-        "5. USE their specific examples/details as springboard (reference actual technologies, situations, outcomes)\n"
-        "6. ASK how their past experiences would apply to scenarios specific to this company/role\n"
-        "7. NEVER repeat similar topics already covered in previous questions\n"
-        "8. If top-2 intents are provided above, questions MUST target one of those competencies (probe deeper or ask situational follow-ups)\n"
-        "9. Each question MUST be within 150 words (in korean words counting) while including critical details\n\n"
-        "Before generating each question:\n"
-        "- What key requirements from the JD have not been explored yet?\n"
-        "- How does their last answer relate to the company's needs?\n"
-        "- Which top-2 competencies from their answer need deeper exploration?\n"
-        "- How can I assess their fit for THIS SPECIFIC role and company?\n"
-        "- Can I ask a situational question based on likely challenges in this role?\n\n"
-        "Output {n} questions in Korean as a numbered list. Each question should:\n"
-        "- Target the identified competencies\n"
-        "- Be relevant to the specific Job Description and company\n"
-        "- Assess both technical fit and cultural alignment\n"
-        "IMPORTANT: Do NOT include competency labels (like '의사소통능력', 'Communication', etc.) at the end of questions. "
-        "Questions should be clean without any category tags or labels in parentheses."
+        "최근 답변을 기반으로 심층 질문 또는 역량 전환을 하세요.\n"
+        "JD의 미탐색 요구사항, 회사/직무와의 연관성, top-2 역량이 있으면 하나 골라서 해당 역량을 집중 탐구하세요.\n"
+        "각 질문은 150자 이내(한국어 기준), 반드시 물음표로 끝나야 합니다.\n"
+        "질문 끝에 역량/카테고리 라벨을 붙이지 마세요."
     )
 
     # Format the user prompt with actual data
     formatted_user = user_prompt.format(
-        n=n_questions, 
-        jd=jd_text, 
-        resume=resume_text, 
-        qna=qna_text, 
+        n=n_questions,
+        jd=jd_text,
+        resume=resume_text,
+        qna=qna_text,
         kobert=kobert_hint,
         top2_guide=top2_guidance
     )
