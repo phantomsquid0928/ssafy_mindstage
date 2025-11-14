@@ -1,32 +1,52 @@
 ﻿using System;
 using System.Collections.Generic;
 
-namespace App.Core
+namespace App.Services
 {
     [Serializable]
-    public class ReportListItem
+    public class ApiResponse<T>
     {
-        public string id;
-        public string companyId;
-        public string companyName;
-        public string jobId;
-        public string jobName;
-        public string sessionGuid;        // 인터뷰 세션 GUID
-        public string interviewedAt;      // "yyyy-MM-dd HH:mm"
-        public bool isGenerated;        // 리포트 생성 완료 여부
+        public bool success;
+        public string message;
+        public int code;
+        public T data;
+    }
+
+    [Serializable]
+    public class ReportListRowDto
+    {
+        public string reportId;
+        public string CompanyName; // 서버 대문자 키 유지
+        public string part;
+        public string createdAt;
+    }
+
+    [Serializable]
+    public class ScoresDto
+    {
+        public int Job_Competency;
+        public int Teamwork_Leadership;
+        public int Communication;
+        public int Integrity;
+        public int Adaptability;
+    }
+
+    [Serializable]
+    public class QnaItemDto
+    {
+        public string question;         // 일반 질문
+        public string relatedQuestion;  // 꼬리 질문
+        public string answer;
+        public int[] labels;
     }
 
     [Serializable]
     public class ReportDetailDto
     {
-        public string id;
-        public string companyName;
-        public string jobName;
-        public string interviewedAt;
-        public string sessionGuid;
-        public string summaryText;        // 종합 분석 요약(더미)
-                                          // 아래는 향후용(그래프 데이터)
-        public float[] overall5Scores;    // [의사소통, 진실성, 적응성, 대인관계, 팀워크] 0~100
-        public List<(float tSec, int bpm)> hrTimeline;
+        public string comment;
+        public List<int> heartBeats;
+        public ScoresDto myScores;
+        public ScoresDto averageScores;
+        public List<QnaItemDto> qnaList;
     }
 }

@@ -33,6 +33,9 @@ public class ResumeListController : MonoBehaviour
 
     bool _navigating;
 
+    [SerializeField]
+    UiModeSwitcher uiModeSwitcher;
+
     async void Start()
     {
         _lookup = App.Infra.Services.Resolve<ILookupService>();
@@ -138,6 +141,7 @@ public class ResumeListController : MonoBehaviour
     {
         if (_navigating) return Task.CompletedTask;
         _navigating = true;
+        uiModeSwitcher?.SwitchToDesktop();
         return SceneLoader.LoadSingleAsync(SceneIds.ResumeEdit);
     }
 
