@@ -40,7 +40,7 @@ def _load_models_sync() -> Dict[str, Any]:
     repo_root = Path(__file__).resolve().parents[2]
     intent_model_path = os.getenv(
         "INTENT_MODEL_PATH",
-        str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_quantized.pt")
+        str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_v2_quantized.pt")
     )
     intent_label_map_path = os.getenv(
         "INTENT_LABEL_MAP_PATH",
@@ -97,10 +97,18 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
                 continue
             # Intent
             try:
-                pred_label, conf, probs = im.predict_intent(model, tokenizer, sent, label_map)
+                # Assume new signature: (pred_label, confidence, probs, top2)
+                pred_label, conf, probs, top2 = im.predict_intent(model, tokenizer, sent, label_map)
+                # Aggregate probabilities for competency scoring
                 for idx, prob_val in enumerate(probs):
                     intent_probs_sum[label_map[idx]] += float(prob_val)
                 intent_count += 1
+                try:
+                    # Optional debug: log top-2 intents
+                    if top2:
+                        logger.debug("Top-2 intents for sentence: %s", ", ".join(f"{lbl}={val:.2f}" for lbl, val in top2))
+                except Exception:
+                    pass
             except Exception as e:
                 logger.warning(f"Intent prediction failed for sentence: {e}")
             # Emotion
@@ -224,7 +232,7 @@ def generate_final_report(
         
         user_prompt = f"""다음 데이터를 바탕으로 종합적인 면접 평가 보고서를 작성하세요:
 
-**NCS 역량 점수 (0-100):**
+**점수 (0-100):**
 {scores_text}
 평균 점수: {avg_score:.1f}
 강점 역량: {', '.join(high_scores) if high_scores else '없음'}
