@@ -747,24 +747,26 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 top2_guidance = (
                     f"\n⚠️ COMPETENCY TARGETING CONSTRAINT:\n"
                     f"The candidate's last answer strongly aligned with these NCS competencies: {', '.join(top2_intents)}.\n"
-                    f"Your next questions MUST explore ONE OR MORE of these competencies in depth.\n"
-                    f"Probe deeper into their examples, ask follow-up scenarios, or request concrete evidence.\n"
-                    f"Do NOT shift to unrelated competency areas unless the top-2 have been thoroughly explored.\n\n"
                 )
     except Exception as e:
         logger.debug(f"Failed to extract top2 guidance: {e}")
 
     user_prompt = (
-        "아래 정보를 참고해 {n}개의 면접 질문을 생성하세요.\n"
-        "- JD: {jd}\n"
-        "- 이력서: {resume}\n"
-        "- 이전 Q&A: {qna}\n"
+        "아래 정보를 참고해 {n}개의 면접 질문을 생성하세요.\n\n"
+        "Job Description:\n{jd}\n\n"
+        "Resume:\n{resume}\n\n"
+        "Previous Q&A:\n{qna}\n\n"
         "{kobert}"
-        "{top2_guide}"
-        "최근 답변을 기반으로 심층 질문 또는 역량 전환을 하세요.\n"
-        "JD의 미탐색 요구사항, 회사/직무와의 연관성, top-2 역량이 있으면 하나 골라서 해당 역량을 집중 탐구하세요.\n"
-        "각 질문은 150자 이내(한국어 기준), 반드시 물음표로 끝나야 합니다.\n"
-        "질문 끝에 역량/카테고리 라벨을 붙이지 마세요."
+        "{top2_guide}\n"
+        "필수 요구사항:\n"
+        "1. Previous Q&A를 분석하여 이미 물어본 주제는 절대 반복하지 마세요\n"
+        "2. JD에서 아직 탐색하지 않은 요구사항과 기술을 찾아 질문하세요\n"
+        "3. 지원자의 경험이 이 회사/직무에 어떻게 적용될지 구체적으로 질문하세요\n"
+        "4. top-2 역량이 제시된 경우, 해당 역량을 깊이 탐구하는 질문을 우선하세요\n"
+        "5. 최근 답변을 기반으로 심층 질문 또는 새로운 역량으로 전환하세요\n"
+        "6. 각 질문은 150자 이내, 반드시 물음표로 끝나야 합니다\n"
+        "7. 괄호 안의 역량 라벨은 절대 포함하지 마세요\n\n"
+        "{n}개의 질문을 번호 매긴 목록으로 출력하세요."
     )
 
     # Format the user prompt with actual data
