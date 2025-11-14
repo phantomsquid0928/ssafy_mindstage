@@ -68,7 +68,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
                 // 측정 시작
                 val startIntent = Intent(this, HrCaptureService::class.java).apply {
-                    action = HrCaptureService.ACTION_START
+                    this.action = HrCaptureService.ACTION_START
                     putExtra("interviewId", interviewId)
                     putExtra("deviceUuid", deviceUuid())
                 }
@@ -79,7 +79,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                 scope.launch {
                     delay(durationSec * 1000L)
                     val stopIntent = Intent(this@MyFirebaseMessagingService, HrCaptureService::class.java).apply {
-                        action = HrCaptureService.ACTION_STOP_AND_POST
+                        this.action = HrCaptureService.ACTION_STOP_AND_POST
                     }
                     startService(stopIntent)
                     Log.d(TAG, "Requested HR capture stop via push after $durationSec s")
