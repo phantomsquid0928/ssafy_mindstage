@@ -97,10 +97,18 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
                 continue
             # Intent
             try:
-                pred_label, conf, probs = im.predict_intent(model, tokenizer, sent, label_map)
+                # Assume new signature: (pred_label, confidence, probs, top2)
+                pred_label, conf, probs, top2 = im.predict_intent(model, tokenizer, sent, label_map)
+                # Aggregate probabilities for competency scoring
                 for idx, prob_val in enumerate(probs):
                     intent_probs_sum[label_map[idx]] += float(prob_val)
                 intent_count += 1
+                try:
+                    # Optional debug: log top-2 intents
+                    if top2:
+                        logger.debug("Top-2 intents for sentence: %s", ", ".join(f"{lbl}={val:.2f}" for lbl, val in top2))
+                except Exception:
+                    pass
             except Exception as e:
                 logger.warning(f"Intent prediction failed for sentence: {e}")
             # Emotion

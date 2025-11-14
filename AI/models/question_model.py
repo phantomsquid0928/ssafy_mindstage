@@ -217,11 +217,12 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
         label_map = _INTENT_CACHE["label_map"]
         # Use the whole answer as one unit
         t_int = time.perf_counter()
-        pred_label, conf, probs = im.predict_intent(model, tok, text, label_map)  # type: ignore
+        # Assume four-return signature and include top-2 intents
+        pred_label, conf, probs, top2 = im.predict_intent(model, tok, text, label_map)  # type: ignore
         dur_int = time.perf_counter() - t_int
         # Build normalized probability map
         probs_map = {label_map[i]: float(probs[i]) for i in range(len(probs))}
-        out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map}
+        out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map, "top2": top2}
         try:
             top3 = sorted(probs_map.items(), key=lambda x: x[1], reverse=True)[:3]
             logger.info(
@@ -699,6 +700,10 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
             if inten:
                 tops = inten.get("top_label", "?")
                 parts.append(f"- Intent top: {tops}, confidence={inten.get('confidence',0):.2f}")
+                # Include top-2 intents if present
+                top2 = inten.get("top2") or []
+                if top2:
+                    parts.append("- Top-2 intents: " + ", ".join(f"{lbl}={val:.2f}" for lbl, val in top2))
                 # Include compact intent distribution
                 dist = ", ".join(f"{k}={v:.2f}" for k, v in list(inten.get("probs", {}).items())[:5])
                 parts.append(f"- Intent distribution: {dist}")
@@ -729,30 +734,54 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         "5. Adaptability (적응력/유연성): Handling change, learning new skills, stress management, flexibility"
     )
     
+    # Extract top2 intents to guide competency targeting
+    top2_guidance = ""
+    try:
+        if inten and inten.get("top2"):
+            top2_intents = [lbl for lbl, _val in inten["top2"]]
+            if top2_intents:
+                top2_guidance = (
+                    f"\n⚠️ COMPETENCY TARGETING CONSTRAINT:\n"
+                    f"The candidate's last answer strongly aligned with these NCS competencies: {', '.join(top2_intents)}.\n"
+                    f"Your next questions MUST explore ONE OR MORE of these competencies in depth.\n"
+                    f"Probe deeper into their examples, ask follow-up scenarios, or request concrete evidence.\n"
+                    f"Do NOT shift to unrelated competency areas unless the top-2 have been thoroughly explored.\n\n"
+                )
+    except Exception as e:
+        logger.debug(f"Failed to extract top2 guidance: {e}")
+
     user_prompt = (
         "Generate {n} interview questions based on the following context:\n\n"
         "Job Description:\n{jd}\n\n"
         "Resume Snippets:\n{resume}\n\n"
         "Previous Q&A:\n{qna}\n\n"
         "{kobert}"
+        "{top2_guide}"
         "CRITICAL Requirements:\n"
         "1. The candidate's MOST RECENT answer is at the END of Previous Q&A above\n"
         "2. BUILD DIRECTLY on their latest response (probe deeper or shift competency areas)\n"
         "3. USE their specific examples/details as springboard (reference actual technologies, situations, outcomes)\n"
         "4. NEVER repeat similar topics already covered in previous questions\n"
-        "5. AVOID asking about the same competency area consecutively (vary NCS competencies)\n\n"
+        "5. If top-2 intents are provided above, questions MUST target those competencies (probe deeper or ask situational follow-ups)\n"
         "6. Each question MUST be within 150 words while including critical details\n"
         "Before generating each question:\n"
         "- What specific details did they mention in their last answer?\n"
-        "- Which NCS competency areas have NOT been explored yet?\n"
-        "- How can I dig deeper or pivot based on their response?\n\n"
-        "Output {n} questions in Korean as a numbered list. Each question should target one of the 5 NCS competencies.\n"
+        "- Which top-2 competencies from their answer need deeper exploration?\n"
+        "- How can I probe their claims with concrete examples or situational scenarios?\n\n"
+        "Output {n} questions in Korean as a numbered list. Each question should target the identified competencies.\n"
         "IMPORTANT: Do NOT include competency labels (like '의사소통능력', 'Communication', etc.) at the end of questions. "
         "Questions should be clean without any category tags or labels in parentheses."
     )
 
     # Format the user prompt with actual data
-    formatted_user = user_prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text, kobert=kobert_hint)
+    formatted_user = user_prompt.format(
+        n=n_questions, 
+        jd=jd_text, 
+        resume=resume_text, 
+        qna=qna_text, 
+        kobert=kobert_hint,
+        top2_guide=top2_guidance
+    )
 
     # --- Debug/logging: help diagnose repeated-question issues in real tests ---
     try:
