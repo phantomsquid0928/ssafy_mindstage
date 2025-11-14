@@ -8,7 +8,7 @@ MAX_LEN = 256
 LABEL2ID = {'uncertain': 0, 'negative': 1, 'positive': 2}
 ID2LABEL = {v: k for k, v in LABEL2ID.items()}
 
-MODEL_PATH = "./model_emotion_quantized.pt"
+MODEL_PATH = "ai/v1_code/using_custom_models/model_emotion_quantized.pt"
 
 class BertClassifier(nn.Module):
     def __init__(self, bert, hidden_size=768, num_classes=3, dr_rate=0.3, class_weights=None):

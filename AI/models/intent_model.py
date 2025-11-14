@@ -213,8 +213,8 @@ if __name__ == "__main__":
     print()
 
     # 🔁 Windows 경로는 raw string(r"...") 사용 권장
-    MODEL_PATH = r"C:\Users\SSAFY\Desktop\VR_interview\model_intent_v2_quantized.pt"
-    LABEL_MAP_PATH = r"C:\Users\SSAFY\Desktop\VR_interview\label_map.txt"
+    MODEL_PATH = "ai/v1_code/using_custom_models/model_intent_v2_quantized.pt"
+    LABEL_MAP_PATH = "ai/v1_code/using_custom_models/label_map.txt"
 
     print("모델을 로드하는 중...")
     tokenizer = get_tokenizer()
