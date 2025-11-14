@@ -168,7 +168,7 @@ def _ensure_intent_loaded():
             repo_root = Path(__file__).resolve().parents[2]
             model_path = os.getenv(
                 "INTENT_MODEL_PATH",
-                str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_quantized.pt"),
+                str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_v2_quantized.pt"),
             )
             label_map_path = os.getenv(
                 "INTENT_LABEL_MAP_PATH",

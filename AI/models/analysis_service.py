@@ -40,7 +40,7 @@ def _load_models_sync() -> Dict[str, Any]:
     repo_root = Path(__file__).resolve().parents[2]
     intent_model_path = os.getenv(
         "INTENT_MODEL_PATH",
-        str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_quantized.pt")
+        str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_v2_quantized.pt")
     )
     intent_label_map_path = os.getenv(
         "INTENT_LABEL_MAP_PATH",
