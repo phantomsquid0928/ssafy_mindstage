@@ -232,7 +232,7 @@ def generate_final_report(
         
         user_prompt = f"""다음 데이터를 바탕으로 종합적인 면접 평가 보고서를 작성하세요:
 
-**NCS 역량 점수 (0-100):**
+**점수 (0-100):**
 {scores_text}
 평균 점수: {avg_score:.1f}
 강점 역량: {', '.join(high_scores) if high_scores else '없음'}
