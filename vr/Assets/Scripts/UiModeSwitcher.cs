@@ -219,7 +219,10 @@ public class UiModeSwitcher : MonoBehaviour
                     SaveVRSnapIfNeeded(sharedPageRoot);
                 }
                 // 이후 전환 때마다 저장된 초기 VR 위치/회전으로 복귀
-                RestoreVRSnap(sharedPageRoot);
+                //RestoreVRSnap(sharedPageRoot);
+                MoveSharedRoot(vrContainer);
+
+
             }
             else
             {
@@ -262,7 +265,8 @@ public class UiModeSwitcher : MonoBehaviour
                     if (placeSharedRootInFrontOnVR) PlaceInFrontOfCameraOnce(rt);
                     SaveVRSnapIfNeeded(rt);
                 }
-                RestoreVRSnap(rt);
+                //RestoreVRSnap(rt);
+                MoveSharedRoot(vrContainer);
             }
 
             if (!vrOn && desktopPanelRoot)
@@ -349,10 +353,9 @@ public class UiModeSwitcher : MonoBehaviour
     {
         _force = ForceMode.Desktop;     // 자동 전환에 덮어씌움
         _curVrOn = false;
-        ApplyMode(false);                // ← 기존 ApplyMode 재사용
+        ApplyMode(false);                
 
         MoveSharedRoot(desktopContainer);
-
     }
     
 
@@ -423,7 +426,6 @@ public class UiModeSwitcher : MonoBehaviour
     {
         if (!sharedPageRoot || !newParent) return;
 
-        // *** 핵심: 월드 위치 유지 금지 ***
         sharedPageRoot.SetParent(newParent, worldPositionStays: false);
         ResetRect(sharedPageRoot, stretch: true);
     }
