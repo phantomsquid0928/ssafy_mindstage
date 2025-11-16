@@ -52,9 +52,9 @@ public class ReportDetailController : MonoBehaviour
         _reports = Services.Resolve<IReportService>();
 
         // 목록에서 넘겨준 메타
-        tCompany.text = PlayerPrefs.GetString("report.detail.company", "-");
-        tJob.text = PlayerPrefs.GetString("report.detail.job", "-");
-        tDate.text = PlayerPrefs.GetString("report.detail.datetime", "-");
+        tCompany.text = "회사 | " + PlayerPrefs.GetString("report.detail.company", "-");
+        tJob.text = "직무 | " + PlayerPrefs.GetString("report.detail.job", "-");
+        tDate.text = "총 " + PlayerPrefs.GetString("report.detail.datetime", "-") + "분간 진행";
 
         var id = PlayerPrefs.GetString("report.detail.id", null);
         if (string.IsNullOrEmpty(id))
