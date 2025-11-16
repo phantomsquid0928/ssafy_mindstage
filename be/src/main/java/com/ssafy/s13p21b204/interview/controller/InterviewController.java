@@ -96,7 +96,7 @@ public class InterviewController {
       @PathVariable Long interviewId
   ) {
     mainQuestionService.requestMainQuestion(userPrincipal.getUserId(), interviewId);
-    return ResponseEntity.accepted(ApiResult.success(null));
+    return ResponseEntity.ok(ApiResult.success(null));
   }
 
   @Operation(
