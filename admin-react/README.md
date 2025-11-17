@@ -17,6 +17,7 @@
 - **React 18** - UI 라이브러리
 - **TypeScript** - 타입 안정성
 - **Vite** - 빌드 도구
+- **React Router v6** - 클라이언트 사이드 라우팅
 - **React DOM** - DOM 렌더링
 - **Context API** - 전역 상태 관리
 
@@ -28,25 +29,34 @@ admin-react/
 │   ├── components/                    # React 컴포넌트
 │   │   ├── Login.tsx                  # 로그인 컴포넌트
 │   │   ├── Message.tsx                # 메시지 알림 컴포넌트
+│   │   ├── ProtectedRoute.tsx         # 인증이 필요한 라우트 보호
 │   │   ├── CompanyManagement.tsx      # 기업 관리
 │   │   └── JobPostingManagement.tsx   # 채용 공고 관리
+│   ├── pages/                         # 페이지 컴포넌트
+│   │   ├── LoginPage.tsx              # 로그인 페이지
+│   │   └── DashboardPage.tsx          # 대시보드 페이지
 │   ├── contexts/                      # React Context
 │   │   └── CompanyContext.tsx         # 기업 데이터 전역 관리
 │   ├── services/                      # API 서비스
-│   │   └── api.ts                     # API 요청 함수들
+│   │   └── api.ts                     # API 요청 및 토큰 재발급 로직
 │   ├── types/                         # TypeScript 타입 정의
 │   │   └── index.ts                   # 전역 타입
 │   ├── utils/                         # 유틸리티 함수
 │   │   └── helpers.ts                 # 헬퍼 함수들
-│   ├── App.tsx                        # 메인 App 컴포넌트
+│   ├── App.tsx                        # 메인 App (라우터 설정)
 │   ├── App.css                        # 전역 스타일
 │   ├── main.tsx                       # 엔트리 포인트
 │   └── vite-env.d.ts                  # 환경 변수 타입 정의
+├── public/
+│   └── _redirects                     # Netlify SPA 라우팅 설정
 ├── .env.development                   # 개발 환경 변수
 ├── .env.production                    # 운영 환경 변수
 ├── .env.example                       # 환경 변수 예시
 ├── index.html                         # HTML 템플릿
-├── vite.config.ts                     # Vite 설정
+├── vite.config.ts                     # Vite 설정 (SPA 폴백)
+├── vercel.json                        # Vercel SPA 라우팅 설정
+├── nginx.conf.example                 # Nginx 서버 설정 예시
+├── DEPLOYMENT.md                      # 배포 가이드
 ├── tsconfig.json                      # TypeScript 설정
 └── package.json                       # 의존성 관리
 ```
@@ -86,7 +96,9 @@ npm install
 npm run dev
 ```
 
-브라우저에서 http://localhost:5173 으로 접속
+브라우저에서 다음 URL로 접속:
+- http://localhost:5173/ - 대시보드 (로그인 필요)
+- http://localhost:5173/login - 로그인 페이지
 
 ### 4. 프로덕션 빌드
 
@@ -102,17 +114,44 @@ npm run build
 npm run preview
 ```
 
+### 6. 배포
+
+자세한 배포 방법은 [DEPLOYMENT.md](./DEPLOYMENT.md)를 참조하세요.
+
+**주요 배포 플랫폼:**
+- Vercel (권장) - `vercel.json` 포함
+- Netlify - `public/_redirects` 포함
+- Nginx - `nginx.conf.example` 참고
+- Docker - Dockerfile 예시 포함
+
+## 라우팅 구조
+
+### 공개 라우트
+- `/login` - 로그인 페이지
+
+### 보호된 라우트 (인증 필요)
+- `/` - 대시보드 (기업 관리 + 채용 공고 관리)
+
+### 라우트 보호
+`ProtectedRoute` 컴포넌트를 통해 인증이 필요한 페이지를 보호합니다:
+- accessToken이 없으면 `/login`으로 자동 리다이렉트
+- 토큰이 있으면 요청한 페이지 표시
+
 ## 기능 설명
 
-### 로그인
+### 인증 & 토큰 관리
 - 이메일과 비밀번호로 로그인
-- JWT 토큰을 localStorage에 저장
-- 자동 로그인 상태 유지
+- JWT accessToken을 localStorage에 저장
+- refreshToken은 httpOnly 쿠키로 관리 (서버)
+- **자동 토큰 재발급**: 401 에러 발생 시 자동으로 토큰 재발급 시도
+- 재발급 실패 시 자연스럽게 로그인 페이지로 이동
+- 동시 다발적 요청도 처리 (중복 재발급 방지)
 
 ### 기업 관리
 - 기업명과 규모(대기업/중견기업/중소기업/스타트업) 등록
 - 등록된 기업 목록 조회
 - 기업 삭제 (확인 대화상자 포함)
+- Context API로 전역 데이터 공유
 
 ### 채용 공고 관리
 - 기업 선택 및 직무 선택
@@ -124,11 +163,17 @@ npm run preview
 
 ## API 엔드포인트
 
+### 인증
 - **POST** `/api/auth/login` - 로그인
 - **POST** `/api/auth/logout` - 로그아웃
+- **POST** `/api/auth/refresh` - 액세스 토큰 재발급 (쿠키의 refreshToken 사용)
+
+### 기업 관리
 - **GET** `/api/admin/company/list` - 기업 목록 조회
 - **POST** `/api/admin/company/register` - 기업 등록
 - **DELETE** `/api/admin/company/delete/:id` - 기업 삭제
+
+### 채용 공고 관리
 - **POST** `/api/admin/JobPosting/presigned-url` - Presigned URL 발급
 - **POST** `/api/admin/JobPosting/register` - 채용 공고 등록
 - **GET** `/api/JobPosting/list` - 채용 공고 목록 조회
@@ -203,6 +248,18 @@ interface ImportMetaEnv {
 - 모든 Message 타입에 `as const` 적용
 - 정확한 리터럴 타입 추론
 - IDE 자동완성 및 타입 체크 개선
+
+✅ **React Router 도입**
+- 클라이언트 사이드 라우팅
+- ProtectedRoute로 인증 보호
+- 배포 환경에 최적화된 설정
+- SPA 라우팅 지원 (새로고침 시에도 정상 작동)
+
+✅ **자동 토큰 재발급**
+- 401 에러 발생 시 자동으로 토큰 재발급
+- 동시 다발적 요청 처리 (중복 재발급 방지)
+- 사용자에게 투명하게 처리 (UX 저하 없음)
+- 재발급 실패 시 자연스럽게 로그인 페이지로 이동
 
 ### 기술적 개선
 
