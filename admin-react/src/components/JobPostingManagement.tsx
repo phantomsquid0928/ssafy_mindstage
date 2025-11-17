@@ -1,15 +1,14 @@
 import { useState, useEffect, FormEvent, ChangeEvent } from 'react';
 import {
-  getCompanyList,
   getJobPostingList,
   registerJobPosting,
   getPresignedUrl,
   uploadToS3,
 } from '../services/api';
 import { getSizeName, getPartName } from '../utils/helpers';
+import { useCompanies } from '../contexts/CompanyContext';
 import Message from './Message';
 import type {
-  Company,
   JobPosting,
   JobPart,
   Question,
@@ -17,7 +16,8 @@ import type {
 } from '../types';
 
 export default function JobPostingManagement() {
-  const [companies, setCompanies] = useState<Company[]>([]);
+  // Context에서 기업 데이터 가져오기
+  const { companies, error: companiesError } = useCompanies();
   const [jobPostings, setJobPostings] = useState<JobPosting[]>([]);
   const [companyId, setCompanyId] = useState<number | ''>('');
   const [part, setPart] = useState<JobPart | ''>('');
@@ -30,15 +30,8 @@ export default function JobPostingManagement() {
   const [fileUploadInfo, setFileUploadInfo] = useState<string>('');
   const [message, setMessage] = useState<MessageType | null>(null);
 
-  // 기업 목록 로드
-  const loadCompanies = async () => {
-    try {
-      const response = await getCompanyList();
-      setCompanies(response.data || []);
-    } catch (error) {
-      console.error('기업 목록 로드 실패:', error);
-    }
-  };
+  // Context에서 발생한 에러가 있으면 표시
+  const displayMessage = message || companiesError;
 
   // 채용 공고 목록 로드
   const loadJobPostings = async () => {
@@ -54,7 +47,6 @@ export default function JobPostingManagement() {
   };
 
   useEffect(() => {
-    loadCompanies();
     loadJobPostings();
   }, []);
 
@@ -176,7 +168,7 @@ export default function JobPostingManagement() {
   return (
     <div className="card">
       <h2>채용 공고 관리</h2>
-      <Message message={message} onClear={() => setMessage(null)} />
+      <Message message={displayMessage} onClear={() => setMessage(null)} />
 
       <h3 style={{ marginTop: '20px', marginBottom: '15px' }}>채용 공고 등록</h3>
       <form onSubmit={handleSubmit}>

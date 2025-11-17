@@ -8,7 +8,13 @@ import type {
   PresignedUrlResponse,
 } from '../types';
 
-const API_BASE_URL = 'https://mindstage.duckdns.org/api';
+// 환경 변수에서 API 베이스 URL 가져오기
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
+
+// 환경 변수가 설정되지 않은 경우 에러 발생
+if (!API_BASE_URL) {
+  throw new Error('VITE_API_BASE_URL 환경 변수가 설정되지 않았습니다.');
+}
 
 // API 요청 헬퍼 함수
 async function apiRequest<T>(

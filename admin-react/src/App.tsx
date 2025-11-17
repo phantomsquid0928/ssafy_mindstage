@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import Login from './components/Login';
 import CompanyManagement from './components/CompanyManagement';
 import JobPostingManagement from './components/JobPostingManagement';
+import { CompanyProvider } from './contexts/CompanyContext';
 import { logout } from './services/api';
 import './App.css';
 
@@ -39,15 +40,18 @@ export default function App() {
   }
 
   // 로그인한 경우 - 메인 관리자 화면
+  // CompanyProvider로 감싸서 기업 데이터를 전역으로 관리
   return (
-    <div className="container">
-      <button className="logout-btn" onClick={handleLogout}>
-        로그아웃
-      </button>
+    <CompanyProvider>
+      <div className="container">
+        <button className="logout-btn" onClick={handleLogout}>
+          로그아웃
+        </button>
 
-      <CompanyManagement />
-      <JobPostingManagement />
-    </div>
+        <CompanyManagement />
+        <JobPostingManagement />
+      </div>
+    </CompanyProvider>
   );
 }
 
