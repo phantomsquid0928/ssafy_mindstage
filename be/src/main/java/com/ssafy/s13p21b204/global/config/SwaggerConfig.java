@@ -30,11 +30,11 @@ public class SwaggerConfig {
         // 서버 정보 설정
         .servers(List.of(
             new Server()
-                .url("https://www.metarequest.shop/")
-                .description("운영 서버"),
-            new Server()
                 .url("http://localhost:" + serverPort)
-                .description("로컬 서버")
+                .description("로컬 서버"),
+            new Server()
+                .url("https://mindstage.duckdns.org/")
+                .description("운영 서버")
         ))
         // JWT 인증을 위한 보안 설정
         .components(new Components()
