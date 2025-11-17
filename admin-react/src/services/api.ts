@@ -126,8 +126,9 @@ async function apiRequest<T>(
       } catch (refreshError) {
         processQueue(refreshError instanceof Error ? refreshError : new Error('토큰 재발급 실패'), null);
         
-        // 재발급 실패 시 로그인 페이지로 리다이렉트하기 위해 이벤트 발생
-        window.dispatchEvent(new CustomEvent('auth:tokenExpired'));
+        // 재발급 실패 시 로그인 페이지로 리다이렉트
+        localStorage.removeItem('accessToken');
+        window.location.href = '/login';
         
         throw new Error('인증이 만료되었습니다. 다시 로그인해주세요.');
       } finally {
