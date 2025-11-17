@@ -166,7 +166,7 @@ namespace App.Presentation.Interview
                     finally
                     {
                         // 씬 전환 실패 시 재시도 가능하도록 복구
-                        btnDone.interactable = true;
+                        //btnDone.interactable = true;
                     }
                 });
                 return; // 팝업 콜백에서 씬 이동

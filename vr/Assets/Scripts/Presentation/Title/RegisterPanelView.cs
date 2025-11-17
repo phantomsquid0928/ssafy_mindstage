@@ -26,7 +26,6 @@ public class RegisterPanelView : MonoBehaviour
     void Awake()
     {
         if (errorText) _defaultErrorColor = Color.red; // 기본(빨강) 저장
-        Debug.Log(errorText.color);
     }
 
     public string Email => emailInput ? emailInput.text.Trim() : "";
