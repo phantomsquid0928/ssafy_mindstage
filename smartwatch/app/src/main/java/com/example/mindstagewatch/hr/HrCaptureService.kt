@@ -14,6 +14,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import android.content.pm.ServiceInfo
 import androidx.core.app.NotificationCompat
 import com.example.mindstagewatch.R
 import com.example.mindstagewatch.net.Api
@@ -64,7 +65,15 @@ class HrCaptureService : Service(), SensorEventListener {
                 interviewId = intent.getLongExtra("interviewId", -1L)
                 deviceUuid = intent.getStringExtra("deviceUuid") ?: "unknown"
                 buffer.clear()
-                startForeground(NOTI_ID, noti("심박수 측정 중…"))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTI_ID,
+                        noti("심박수 측정 중…"),
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
+                    )
+                } else {
+                    startForeground(NOTI_ID, noti("심박수 측정 중…"))
+                }
                 startMeasure()
                 // 3. 콜백을 통해 상태 전달
                 callback?.onStatusChanged("[측정 시작] interviewId=$interviewId")

@@ -32,7 +32,7 @@ public class Question {
   @JoinColumn(name = "job_posting_id")
   private JobPosting jobPosting;
 
-  @Column(nullable = false)
+  @Column(nullable = false, columnDefinition = "TEXT")
   private String content;
 
   @Column(nullable = false)
