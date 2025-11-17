@@ -19,11 +19,14 @@ export default function Login({ onLoginSuccess }: LoginProps) {
       const response = await login({ email, password });
 
       if (response.success) {
-        // 응답에서 토큰 저장
-        if (response.data && response.data.accessToken) {
-          localStorage.setItem('accessToken', response.data.accessToken);
+        // 응답에서 토큰 확인 및 저장
+        if (!response.data || !response.data.accessToken) {
+          throw new Error('서버로부터 유효한 인증 토큰을 받지 못했습니다.');
         }
-        setMessage({ text: '로그인 성공!', type: 'success' });
+        
+        localStorage.setItem('accessToken', response.data.accessToken);
+        setMessage({ text: '로그인 성공!', type: 'success' as const });
+        
         setTimeout(() => {
           onLoginSuccess();
         }, 1000);
@@ -31,7 +34,7 @@ export default function Login({ onLoginSuccess }: LoginProps) {
     } catch (error) {
       setMessage({
         text: `로그인 실패: ${error instanceof Error ? error.message : '알 수 없는 오류'}`,
-        type: 'error',
+        type: 'error' as const,
       });
     }
   };

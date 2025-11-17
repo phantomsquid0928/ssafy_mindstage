@@ -1,55 +1,51 @@
-import { useState, useEffect, FormEvent } from 'react';
+import { useState, FormEvent } from 'react';
 import {
-  getCompanyList,
   registerCompany,
   deleteCompany,
 } from '../services/api';
 import { getSizeName } from '../utils/helpers';
+import { useCompanies } from '../contexts/CompanyContext';
 import Message from './Message';
-import type { Company, CompanySize, Message as MessageType } from '../types';
+import type { CompanySize, Message as MessageType } from '../types';
 
 export default function CompanyManagement() {
-  const [companies, setCompanies] = useState<Company[]>([]);
+  // Context에서 기업 데이터 가져오기
+  const { companies, error: companiesError, refreshCompanies, clearError } = useCompanies();
   const [companyName, setCompanyName] = useState('');
   const [size, setSize] = useState<CompanySize | ''>('');
   const [message, setMessage] = useState<MessageType | null>(null);
 
-  // 기업 목록 로드
-  const loadCompanies = async () => {
-    try {
-      const response = await getCompanyList();
-      setCompanies(response.data || []);
-    } catch (error) {
-      setMessage({
-        text: `기업 목록 로드 실패: ${error instanceof Error ? error.message : '알 수 없는 오류'}`,
-        type: 'error',
-      });
+  // Context에서 발생한 에러가 있으면 표시
+  const displayMessage = message || companiesError;
+
+  // 메시지 초기화 핸들러 (로컬 message와 Context error 모두 처리)
+  const handleClearMessage = () => {
+    setMessage(null);
+    if (companiesError) {
+      clearError();
     }
   };
-
-  useEffect(() => {
-    loadCompanies();
-  }, []);
 
   // 기업 등록 처리
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
 
     if (!size) {
-      setMessage({ text: '기업 규모를 선택하세요', type: 'error' });
+      setMessage({ text: '기업 규모를 선택하세요', type: 'error' as const });
       return;
     }
 
     try {
       await registerCompany({ companyName, size });
-      setMessage({ text: '기업 등록 성공!', type: 'success' });
+      setMessage({ text: '기업 등록 성공!', type: 'success' as const });
       setCompanyName('');
       setSize('');
-      loadCompanies();
+      // Context의 refreshCompanies 사용
+      await refreshCompanies();
     } catch (error) {
       setMessage({
         text: `기업 등록 실패: ${error instanceof Error ? error.message : '알 수 없는 오류'}`,
-        type: 'error',
+        type: 'error' as const,
       });
     }
   };
@@ -60,12 +56,13 @@ export default function CompanyManagement() {
 
     try {
       await deleteCompany(companyId);
-      setMessage({ text: '기업 삭제 성공!', type: 'success' });
-      loadCompanies();
+      setMessage({ text: '기업 삭제 성공!', type: 'success' as const });
+      // Context의 refreshCompanies 사용
+      await refreshCompanies();
     } catch (error) {
       setMessage({
         text: `기업 삭제 실패: ${error instanceof Error ? error.message : '알 수 없는 오류'}`,
-        type: 'error',
+        type: 'error' as const,
       });
     }
   };
@@ -73,7 +70,7 @@ export default function CompanyManagement() {
   return (
     <div className="card">
       <h2>기업 관리</h2>
-      <Message message={message} onClear={() => setMessage(null)} />
+      <Message message={displayMessage} onClear={handleClearMessage} />
 
       <h3 style={{ marginTop: '20px', marginBottom: '15px' }}>기업 등록</h3>
       <form onSubmit={handleSubmit}>
@@ -107,7 +104,7 @@ export default function CompanyManagement() {
       </form>
 
       <h3 style={{ marginTop: '30px', marginBottom: '15px' }}>기업 목록</h3>
-      <button onClick={loadCompanies} className="secondary">
+      <button onClick={refreshCompanies} className="secondary">
         목록 새로고침
       </button>
       {companies.length > 0 && (
