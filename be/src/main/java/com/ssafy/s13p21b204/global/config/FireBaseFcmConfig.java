@@ -4,10 +4,8 @@ import com.google.auth.oauth2.GoogleCredentials;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseOptions;
 import com.google.firebase.messaging.FirebaseMessaging;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,9 +27,6 @@ public class FireBaseFcmConfig {
 
   @Value("${firebase.credentials.location:}")
   private String credentialsLocation; // 예: classpath:firebase/service-account.json 또는 file:/path/key.json
-
-  @Value("${firebase.credentials.json:}")
-  private String credentialsJson; // JSON 문자열 자체를 환경변수/Secret로 주입하는 경우
 
   @Bean
   public FirebaseApp firebaseApp() throws IOException {
@@ -59,15 +54,7 @@ public class FireBaseFcmConfig {
   }
 
   private GoogleCredentials resolveCredentials() throws IOException {
-    // 1) JSON 문자열로 직접 주입된 경우
-    if (StringUtils.hasText(credentialsJson)) {
-      log.info("[Firebase] Using credentials from JSON string (env/property).");
-      try (InputStream is = new ByteArrayInputStream(credentialsJson.getBytes(StandardCharsets.UTF_8))) {
-        return GoogleCredentials.fromStream(is);
-      }
-    }
-
-    // 2) 위치(location)로 주입된 경우 (classpath:/file: 등의 스킴 지원)
+    // 1) 위치(location)로 주입된 경우 (classpath:/file: 등의 스킴 지원)
     if (StringUtils.hasText(credentialsLocation)) {
       log.info("[Firebase] Using credentials from location: {}", credentialsLocation);
       Resource resource = resourceLoader.getResource(credentialsLocation);
@@ -79,7 +66,7 @@ public class FireBaseFcmConfig {
       }
     }
 
-    // 3) 애플리케이션 기본 자격증명 (GOOGLE_APPLICATION_CREDENTIALS 등)
+    // 2) 애플리케이션 기본 자격증명 (GOOGLE_APPLICATION_CREDENTIALS 등)
     String gac = environment.getProperty("GOOGLE_APPLICATION_CREDENTIALS");
     if (StringUtils.hasText(gac)) {
       log.info("[Firebase] Using Google Application Default Credentials (env GOOGLE_APPLICATION_CREDENTIALS).");
@@ -88,7 +75,6 @@ public class FireBaseFcmConfig {
 
     throw new IllegalStateException(
         "Firebase credentials not configured. Set one of: " +
-            "'firebase.credentials.json' (JSON string), " +
             "'firebase.credentials.location' (resource path), " +
             "or environment 'GOOGLE_APPLICATION_CREDENTIALS'.");
   }

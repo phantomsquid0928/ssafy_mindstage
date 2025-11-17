@@ -4,6 +4,7 @@ import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.serializer.Jackson2JsonRedisSerializer;
+import org.springframework.data.redis.serializer.StringRedisSerializer;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -139,6 +140,8 @@ public class RedisDao {
    * @param token 디바이스 FCM 토큰
    */
   public void setFcmToken(String key, String token) {
+    // FCM 토큰은 항상 plain string으로 저장 (직렬화 충돌 방지)
+    redisTemplate.setValueSerializer(StringRedisSerializer.UTF_8);
     redisTemplate.opsForValue().set(key, token);
   }
 
@@ -148,7 +151,22 @@ public class RedisDao {
    * @return 저장된 토큰 (없으면 null)
    */
   public String getFcmToken(String key) {
-    return redisTemplate.opsForValue().get(key);
+    // FCM 토큰은 항상 plain string으로 조회
+    redisTemplate.setValueSerializer(StringRedisSerializer.UTF_8);
+    String raw = redisTemplate.opsForValue().get(key);
+    if (raw == null) {
+      return null;
+    }
+    // 과거 Jackson 직렬화로 저장된 값이 남아있을 수 있으므로 안전 복원
+    // 예: "\"e1nH2dNUSZS...\"" 형태라면 양끝 따옴표 제거 및 이스케이프 해제
+    if (raw.length() >= 2 && raw.startsWith("\"") && raw.endsWith("\"")) {
+      String unquoted = raw.substring(1, raw.length() - 1);
+      // 간단 이스케이프 해제 처리
+      unquoted = unquoted.replace("\\\"", "\"");
+      unquoted = unquoted.replace("\\\\", "\\");
+      return unquoted;
+    }
+    return raw;
   }
 
   /**
@@ -157,6 +175,8 @@ public class RedisDao {
    * @return 삭제 성공 여부
    */
   public boolean deleteFcmToken(String key) {
+    // 일관된 직렬화기 설정 (안전상 큰 영향 없음)
+    redisTemplate.setValueSerializer(StringRedisSerializer.UTF_8);
     return Boolean.TRUE.equals(redisTemplate.delete(key));
   }
 
