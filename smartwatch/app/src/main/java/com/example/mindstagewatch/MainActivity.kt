@@ -62,7 +62,7 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
 
         // 로컬 스프링 서버로 전송 (에뮬레이터에서는 10.0.2.2가 호스트 PC)
         // 실제 기기 테스트 시 PC의 사설 IP 사용
-        Api.setBaseUrl("http://10.153.108.225:8080")
+        Api.setBaseUrl("http://10.55.119.225:8080")
 
         // UI 바인딩
         etInterviewId = findViewById(R.id.etInterviewId)

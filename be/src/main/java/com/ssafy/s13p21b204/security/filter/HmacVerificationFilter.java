@@ -5,8 +5,12 @@ import com.ssafy.s13p21b204.security.exception.HmacAuthenticationException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
@@ -18,8 +22,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.util.StreamUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
-import org.springframework.web.util.ContentCachingRequestWrapper;
 import org.springframework.web.servlet.HandlerExceptionResolver;
+import jakarta.servlet.ServletInputStream;
+import java.nio.charset.Charset;
 
 @Slf4j
 @RequiredArgsConstructor
@@ -52,8 +57,6 @@ public class HmacVerificationFilter extends OncePerRequestFilter {
   @Override
   protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
       throws ServletException, IOException {
-    ContentCachingRequestWrapper wrapped = new ContentCachingRequestWrapper(request);
-
     String uuid = request.getHeader(H_HEADER_UUID);
     String tsStr = request.getHeader(H_HEADER_TS);
     String nonce = request.getHeader(H_HEADER_NONCE);
@@ -67,7 +70,7 @@ public class HmacVerificationFilter extends OncePerRequestFilter {
         : null;
     boolean secretExists = existingSecret != null && !existingSecret.isBlank();
     if (!secretExists) {
-      filterChain.doFilter(wrapped, response);
+      filterChain.doFilter(request, response);
       return;
     }
 
@@ -90,8 +93,8 @@ public class HmacVerificationFilter extends OncePerRequestFilter {
       return;
     }
 
-    // 바디 해시 검증
-    byte[] bodyBytes = StreamUtils.copyToByteArray(wrapped.getInputStream());
+    // 바디 해시 검증 - 원본 스트림을 한 번 읽어 바이트로 보관
+    byte[] bodyBytes = StreamUtils.copyToByteArray(request.getInputStream());
     String serverSha = sha256Hex(bodyBytes);
     if (!constantTimeEquals(serverSha, contentSha)) {
       reject(request, response, HttpStatus.UNAUTHORIZED, "Content SHA mismatch");
@@ -122,7 +125,39 @@ public class HmacVerificationFilter extends OncePerRequestFilter {
       return;
     }
 
-    filterChain.doFilter(wrapped, response);
+    // 컨트롤러에서 다시 읽을 수 있도록 재노출하는 래퍼 생성
+    HttpServletRequestWrapper reusable = new HttpServletRequestWrapper(request) {
+      @Override
+      public ServletInputStream getInputStream() {
+        ByteArrayInputStream bais = new ByteArrayInputStream(bodyBytes != null ? bodyBytes : new byte[0]);
+        return new ServletInputStream() {
+          @Override
+          public int read() {
+            return bais.read();
+          }
+          @Override
+          public boolean isFinished() {
+            return bais.available() == 0;
+          }
+          @Override
+          public boolean isReady() {
+            return true;
+          }
+          @Override
+          public void setReadListener(jakarta.servlet.ReadListener readListener) {
+            // no-op
+          }
+        };
+      }
+
+      @Override
+      public BufferedReader getReader() {
+        Charset cs = getCharacterEncoding() != null ? Charset.forName(getCharacterEncoding()) : StandardCharsets.UTF_8;
+        return new BufferedReader(new InputStreamReader(getInputStream(), cs));
+      }
+    };
+
+    filterChain.doFilter(reusable, response);
   }
 
   private static boolean isBlank(String s) {
