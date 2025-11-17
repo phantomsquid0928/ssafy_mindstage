@@ -70,6 +70,20 @@ namespace App.Presentation.Interview
 
         bool _stopRequested;
 
+        string _lastUploadedS3Key;
+
+        [Header("Replay")]
+        public Button btnReplay;                         // 다시 듣기 버튼(캔버스에 추가 후 연결)
+        [SerializeField, Range(1f, 20f)]
+        float relistenWindowSeconds = 10f;               // 허용 시간(요청: 10초)
+
+        AudioClip _lastAskedClip;                        // 직전에 재생한 질문/꼬리질문 음성
+        bool _relistenRequested;                         // 버튼 클릭으로 재청취 요청됨
+        bool _relistenUsedForThisQuestion;               // 이 문항에서 이미 1회 사용했는지
+
+        [SerializeField] float askSafetyCapSeconds = 300f; // 0이면 무제한. 기본 5분 정도 권장
+        [SerializeField] AudioSource askAudio;             // 질문/꼬리질문 재생용 AudioSource
+
         [System.Serializable]
         class EndInterviewReq
         {
@@ -101,6 +115,22 @@ namespace App.Presentation.Interview
                 btnStop.gameObject.SetActive(false);
                 btnStop.onClick.RemoveAllListeners();
                 btnStop.onClick.AddListener(() => _stopRequested = true);
+            }
+
+            if (btnReplay != null)
+            {
+                btnReplay.gameObject.SetActive(false);
+                btnReplay.onClick.RemoveAllListeners();
+                btnReplay.onClick.AddListener(() =>
+                {
+                    // 1문항당 1회만 허용
+                    if (_relistenUsedForThisQuestion) return;
+
+                    _relistenRequested = true;              // 루프를 즉시 빠져나가도록 신호
+                    _relistenUsedForThisQuestion = true;    // 이후로는 비활성
+                    btnReplay.interactable = false;
+                    btnReplay.gameObject.SetActive(false);
+                });
             }
 
             _session = new InterviewSession { sessionId = System.Guid.NewGuid().ToString(), prepSeconds = prepSeconds, answerSeconds = answerSeconds };
@@ -183,40 +213,13 @@ namespace App.Presentation.Interview
                 // 질문 오디오 재생
                 _state = InterviewState.Asking;
                 hudText.text = $"질문 {_session.index + 1}/{total}";
-                await PlayClipWithTimeout(q.clip);
-
+                await PlayClipExactAsync(q.clip);
 
                 // 준비 카운트다운
                 _state = InterviewState.PrepCountdown;
                 await Countdown(_session.prepSeconds, "곧 답변을 시작합니다... {0}s");
 
-                hudText.text = "답변해주세요";
-
-                // 답변 녹음
-                _state = InterviewState.Recording;
-                progressBar.value = 0f;
-
-                mic.StopMetering();
-
-                mic.StartRecord();
-
-                Debug.Log($"[Mic] StartRecord dev='{mic.selectedDevice}', isRec={mic.IsRecording}, devices=[{string.Join(", ", Microphone.devices)}]");
-
-                _stopRequested = false;
-                ShowStopButton(true);
-
-                float t = 0f;
-                while (t < _session.answerSeconds && !_stopRequested)
-                {
-                    await Task.Yield();
-                    t += Time.deltaTime;
-                    progressBar.value = t / _session.answerSeconds;
-                    if (Input.GetKeyDown(KeyCode.Space)) _stopRequested = true;
-                }
-
-                ShowStopButton(false);
-
-                var ac = mic.StopRecord(recordingTailSeconds);
+                var ac = await RecordAnswerPhaseWithRelisten(q.clip);
 
                 if (ac == null)
                 {
@@ -247,6 +250,7 @@ namespace App.Presentation.Interview
 
                     hudText.text = "업로드 중...";
                     await UploadBytesToPresignedAsync(putUrl, wav, "audio/wav");
+                    _lastUploadedS3Key = s3Key;
 
                     // ---- 꼬리질문 플로우 ----
                     if (App.Presentation.Interview.InterviewStartContext.Followups)
@@ -264,33 +268,13 @@ namespace App.Presentation.Interview
 
                             // 꼬리질문 재생
                             _state = InterviewState.Asking;
-                            await PlayClipWithTimeout(rclip);
+                            await PlayClipExactAsync(rclip);
 
-                            // (선택) 짧은 준비시간
+                            // 짧은 준비시간
                             _state = InterviewState.PrepCountdown;
                             await Countdown(Mathf.Min(3f, _session.prepSeconds), "곧 답변을 시작합니다... {0}s");
 
-                            // 꼬리질문 답변 녹음
-                            _state = InterviewState.Recording;
-                            progressBar.value = 0f;
-                            mic.StopMetering();
-                            mic.StartRecord();
-
-                            _stopRequested = false;
-                            ShowStopButton(true);
-
-                            float rt = 0f;
-                            while (rt < _session.answerSeconds && !_stopRequested)
-                            {
-                                await Task.Yield();
-                                rt += Time.deltaTime;
-                                progressBar.value = rt / _session.answerSeconds;
-                                if (Input.GetKeyDown(KeyCode.Space)) _stopRequested = true;
-                            }
-
-                            ShowStopButton(false);
-
-                            var rac = mic.StopRecord(recordingTailSeconds);
+                            var rac = await RecordAnswerPhaseWithRelisten(rclip);
                             if (rac == null) throw new Exception("Follow-up recording failed.");
 
                             AccumulateForFull(rac);
@@ -310,6 +294,7 @@ namespace App.Presentation.Interview
                             hudText.text = "서버 등록 중...";
                             await NotifyAnswerUploadedAsync(rqid, rKey);
                             Debug.Log($"[Interview] Follow-up uploaded & registered: qid={rqid}, s3Key={rKey}");
+                            _lastUploadedS3Key = rKey;
                         }
                         catch (Exception ex)
                         {
@@ -342,16 +327,13 @@ namespace App.Presentation.Interview
                 await Task.Delay(400);
             }
 
-            // 모든 문항 처리 완료
-            string fullKey = null;
-            try { fullKey = await UploadFullInterviewIfAnyAsync(); }
-            catch (Exception ex) { Debug.LogWarning($"[Interview] Full upload failed: {ex.Message}"); }
+            // 모든 문항 처리 완료 → 안내 후 즉시 목록 화면으로 이동
+            hudText.text = "면접 종료 처리 중... (백그라운드 전송)";
 
-            // 면접 종료 알림(합본 S3Key 동봉)
-            hudText.text = "면접 종료. 전체 답변 전송 중...";
-            await PostEndInterviewAsync(fullKey);
+            // 백그라운드로 전송/종료 통지 시작
+            BackgroundFinishAsync().Forget();
 
-            // 세션 종료 후 이동 (임시: 이력서 목록)
+            // 화면은 바로 결과 목록으로 이동
             await SceneLoader.LoadSingleAsync(SceneIds.ResultsList);
         }
 
@@ -637,6 +619,7 @@ namespace App.Presentation.Interview
             req.SetRequestHeader("Content-Type", contentType);
             req.chunkedTransfer = false;       // 서명 불일치 방지
             req.useHttpContinue = false;
+            req.timeout = Math.Max(60, data.Length / (1024 * 1024) * 2 + 30);
 
             var op = req.SendWebRequest();
             while (!op.isDone) await Task.Yield();
@@ -769,15 +752,229 @@ namespace App.Presentation.Interview
         async Task<string> UploadFullInterviewIfAnyAsync()
         {
             var bytes = BuildFullInterviewWavBytes();
-            if (bytes == null) return null;
+            if (bytes == null) return _lastUploadedS3Key;
 
             var baseName = $"{_session.sessionId}_interview_full";
-            SaveWav(bytes, baseName);
+            // SaveWav이 파일 경로를 반환하도록 이미 구현되어 있으니 그 값을 재사용
+            string path = SaveWav(bytes, baseName);
 
-            var (putUrl, s3Key) = await RequestUploadPresignAsync(baseName + ".wav");
-            await UploadBytesToPresignedAsync(putUrl, bytes, "audio/wav");
-            Debug.Log($"[Interview] Full interview uploaded: key={s3Key}");
-            return s3Key;
+            // (선택) 너무 크면 합본 업로드는 생략하고 null 리턴 — 서버는 개별 문항들로 리포트 가능
+            long size = new System.IO.FileInfo(path).Length;
+            const long LIMIT = 100L * 1024 * 1024;
+            if (size > LIMIT)
+            {
+                Debug.LogWarning($"[Interview] Full interview is too large ({size / (1024 * 1024)}MB). Skip uploading full.");
+                return _lastUploadedS3Key;
+            }
+
+            try
+            {
+                var (putUrl, s3Key) = await RequestUploadPresignAsync(System.IO.Path.GetFileName(path));
+                await UploadFileToPresignedAsync(putUrl, path, "audio/wav");
+                Debug.Log($"[Interview] Full interview uploaded: key={s3Key}, size={size / (1024f * 1024f):F1}MB");
+
+                // 합본 성공 시 그 키를 반환(우선 사용)
+                return s3Key;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Interview] Full upload failed → fallback last key. {ex.Message}");
+                return _lastUploadedS3Key; // 실패 시 마지막 개별 키로 대체
+            }
+        }
+
+        async Task UploadFileToPresignedAsync(string presignedUrl, string filePath, string contentType = "audio/wav")
+        {
+            using var req = new UnityWebRequest(presignedUrl, UnityWebRequest.kHttpVerbPUT);
+            req.uploadHandler = new UploadHandlerFile(filePath);
+            req.downloadHandler = new DownloadHandlerBuffer();
+
+            // S3 서명과 맞추려면 Content-Type 헤더도 동일해야 하는 경우가 많습니다.
+            req.SetRequestHeader("Content-Type", contentType);
+
+            // S3 presigned 특성상 chunked 금지 + 100-continue 금지
+            req.chunkedTransfer = false;
+            req.useHttpContinue = false;
+
+            // 큰 파일 대비 타임아웃 여유(네트워크 상황 따라 조정)
+            var len = new System.IO.FileInfo(filePath).Length;
+            // 최소 120초, 대략 1MB당 1.5초 가정(업로드 속도 느린 환경 대비)
+            req.timeout = Mathf.Max(120, (int)(len / (1024 * 1024) * 1.5f) + 30);
+
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+
+            if (req.result != UnityWebRequest.Result.Success || (req.responseCode != 200 && req.responseCode != 204))
+                throw new System.Exception($"S3 PUT(file) failed: {(long)req.responseCode} {req.error}\n{req.downloadHandler?.text}");
+        }
+
+        async Task BackgroundFinishAsync()
+        {
+            string keyToSend = null;
+
+            try
+            {
+                // 합본 업로드 시도 → 실패/초과 시 마지막 개별 키 반환
+                keyToSend = await UploadFullInterviewIfAnyAsync();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Interview] Background full upload error: {ex.Message}");
+                // 그래도 마지막 개별 키를 시도(없으면 null)
+                keyToSend = _lastUploadedS3Key;
+            }
+
+            try
+            {
+                // 최소한 null이 아니라면 종료 통지 요청
+                if (!string.IsNullOrEmpty(keyToSend))
+                {
+                    await PostEndInterviewAsync(keyToSend);
+                }
+                else
+                {
+                    // 정말로 개별 업로드도 없었다면(드문 케이스)
+                    await PostEndInterviewAsync(null);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Interview] Background end-post error: {ex.Message}");
+            }
+        }
+
+        void ArmRelistenWindow(AudioClip askedClip, float seconds)
+        {
+            _lastAskedClip = askedClip;
+            _relistenRequested = false;
+
+            if (btnReplay == null) return;
+
+            btnReplay.gameObject.SetActive(true);
+            btnReplay.interactable = true;
+
+            // seconds 경과 또는 녹음 종료 시 자동 비활성
+            AutoDisableRelisten(seconds).Forget();
+        }
+
+        async Task AutoDisableRelisten(float seconds)
+        {
+            float start = Time.realtimeSinceStartup;
+            while (mic != null && mic.IsRecording && !_relistenRequested &&
+                   (Time.realtimeSinceStartup - start) < seconds)
+            {
+                await Task.Yield();
+            }
+            if (btnReplay != null)
+            {
+                btnReplay.interactable = false;
+                btnReplay.gameObject.SetActive(false);
+            }
+        }
+
+        void CancelRelistenWindow()
+        {
+            if (btnReplay == null) return;
+            btnReplay.interactable = false;
+            btnReplay.gameObject.SetActive(false);
+        }
+
+        // askedClip: 방금 재생한 질문(or 꼬리질문) 클립
+        async Task<AudioClip> RecordAnswerPhaseWithRelisten(AudioClip askedClip)
+        {
+            _relistenRequested = false;
+            _relistenUsedForThisQuestion = false;
+
+        RETRY: // ⇦ 재청취 1회 허용을 위한 재시작 라벨
+            _state = InterviewState.Recording;
+            progressBar.value = 0f;
+
+            mic.StopMetering();
+            mic.StartRecord();
+
+            ShowStopButton(true);
+            hudText.text = "답변해주세요";
+
+            // 10초 재청취 허용 창을 연다
+            ArmRelistenWindow(askedClip, relistenWindowSeconds);
+
+            float t = 0f;
+            _stopRequested = false;
+            while (t < _session.answerSeconds && !_stopRequested && !_relistenRequested)
+            {
+                await Task.Yield();
+                t += Time.deltaTime;
+                progressBar.value = t / _session.answerSeconds;
+
+                if (Input.GetKeyDown(KeyCode.Space)) _stopRequested = true; // 기존 스페이스 처리 유지
+            }
+
+            ShowStopButton(false);
+            var recorded = mic.StopRecord(recordingTailSeconds);
+            CancelRelistenWindow(); // 창 닫기
+
+            // 재청취가 요청되었으면 방금 녹음은 폐기하고(미사용),
+            // 질문음을 다시 재생 + 짧은 준비시간 후 재녹음으로 1회만 돌아간다.
+            if (_relistenRequested)
+            {
+                // (방금 녹음된 'recorded'는 사용하지 않음)
+                _relistenRequested = false;
+
+                // 질문/꼬리질문을 다시 재생
+                _state = InterviewState.Asking;
+                await PlayClipExactAsync(askedClip);
+
+                hudText.text = "면접 질문을 다시 재생합니다";
+
+                // 짧은 준비 카운트다운(기존 prepSeconds와 동일하거나 2~3초 권장)
+                _state = InterviewState.PrepCountdown;
+                await Countdown(Mathf.Min(3f, _session.prepSeconds), "곧 답변을 시작합니다... {0}s");
+
+                // 1회만 허용 → 이미 true로 세팅되어 있고, 버튼도 꺼진 상태
+                // 다시 녹음으로 돌아간다
+                goto RETRY;
+            }
+
+            // 재청취 없이 정상 종료
+            return recorded;
+        }
+
+        async Task PlayClipExactAsync(AudioClip clip, float? safetyCapSeconds = null)
+        {
+            if (!clip) return;
+
+            var src = askAudio ?? GetComponent<AudioSource>();
+            if (!src) return;
+
+            // 준비
+            src.Stop();
+            src.loop = false;
+            src.clip = clip;
+            src.time = 0f;
+
+            // 길이 계산: samples/frequency가 가장 정확
+            double dur = 0d;
+            if (clip.frequency > 0 && clip.samples > 0) dur = (double)clip.samples / clip.frequency;
+            if (dur <= 0d) dur = Math.Max(0.1d, clip.length);
+
+            // 안전 상한
+            double cap = safetyCapSeconds.HasValue
+                ? Math.Max(0.0, safetyCapSeconds.Value)
+                : (askSafetyCapSeconds > 0 ? askSafetyCapSeconds : double.MaxValue);
+
+            // DSP 기준으로 종료 시점 계산
+            double startDsp = AudioSettings.dspTime;
+            double expectedEnd = startDsp + dur + 0.05d; 
+            double hardEnd = Math.Min(expectedEnd, startDsp + cap);
+
+            src.Play();
+
+            // 재생 종료까지 대기(외부에서 중지해도 빠져나오도록)
+            while (src.isPlaying && AudioSettings.dspTime < hardEnd)
+                await System.Threading.Tasks.Task.Yield();
+
+            // 안전 차단으로 끝났으면 정지
+            if (src.isPlaying) src.Stop();
         }
 
 

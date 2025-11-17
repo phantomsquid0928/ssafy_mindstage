@@ -175,10 +175,11 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
         tok = _INTENT_CACHE["tokenizer"]
         label_map = _INTENT_CACHE["label_map"]
         t_int = time.perf_counter()
-        pred_label, conf, probs = im.predict_intent(model, tok, text, label_map)  # type: ignore
+        # Assume four-return signature of predict_intent
+        pred_label, conf, probs, top2 = im.predict_intent(model, tok, text, label_map)  # type: ignore
         dur_int = time.perf_counter() - t_int
         probs_map = {label_map[i]: float(probs[i]) for i in range(len(probs))}
-        out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map}
+        out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map, "top2": top2}
         try:
             top3 = sorted(probs_map.items(), key=lambda x: x[1], reverse=True)[:3]
             logger.info(
