@@ -2,10 +2,13 @@ package com.ssafy.s13p21b204.watch.controller;
 
 import com.ssafy.s13p21b204.global.util.ApiResult;
 import com.ssafy.s13p21b204.security.UserPrincipal;
+import com.ssafy.s13p21b204.notification.dto.TokenCommitByUuidRequestDto;
+import com.ssafy.s13p21b204.notification.dto.TokenCommitResponseDto;
 import com.ssafy.s13p21b204.watch.dto.GalaxyRequestDto;
 import com.ssafy.s13p21b204.watch.dto.GalaxyResponseDto;
 import com.ssafy.s13p21b204.watch.dto.GalaxyUpdateDto;
 import com.ssafy.s13p21b204.watch.service.GalaxyWatchService;
+import com.ssafy.s13p21b204.watch.service.WatchBootstrapService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
@@ -31,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class GalaxyWatchController {
 
   private final GalaxyWatchService galaxyWatchService;
+  private final WatchBootstrapService watchBootstrapService;
 
   @Operation(
       summary = "워치 등록",
@@ -157,5 +161,14 @@ public class GalaxyWatchController {
       @AuthenticationPrincipal UserPrincipal userPrincipal) {
     galaxyWatchService.deleteWatch(userPrincipal.getUserId());
     return ResponseEntity.ok(ApiResult.success(null));
+  }
+
+  @Operation(summary = "FCM 토큰 저장(UUID 비인증)", description = "워치가 UUID와 함께 FCM 토큰을 제출하여 사용자에 매핑합니다.")
+  @PostMapping("/token/commit")
+  public ResponseEntity<ApiResult<TokenCommitResponseDto>> commitTokenByUuid(
+      @Valid @RequestBody TokenCommitByUuidRequestDto request
+  ) {
+    TokenCommitResponseDto dto = watchBootstrapService.commitTokenAndBootstrap(request.uuid(), request.token());
+    return ResponseEntity.ok(ApiResult.success(dto));
   }
 }
