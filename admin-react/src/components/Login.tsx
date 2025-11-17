@@ -1,5 +1,5 @@
 import { useState, FormEvent } from 'react';
-import { login } from '../services/api';
+import { login, tokenManager } from '../services/api';
 import Message from './Message';
 import type { Message as MessageType } from '../types';
 
@@ -24,7 +24,7 @@ export default function Login({ onLoginSuccess }: LoginProps) {
           throw new Error('서버로부터 유효한 인증 토큰을 받지 못했습니다.');
         }
         
-        localStorage.setItem('accessToken', response.data.accessToken);
+        tokenManager.setToken(response.data.accessToken);
         setMessage({ text: '로그인 성공!', type: 'success' as const });
         
         setTimeout(() => {
