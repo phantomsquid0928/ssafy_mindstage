@@ -40,7 +40,7 @@ def _load_models_sync() -> Dict[str, Any]:
     repo_root = Path(__file__).resolve().parents[2]
     intent_model_path = os.getenv(
         "INTENT_MODEL_PATH",
-        str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_quantized.pt")
+        str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_v2_quantized.pt")
     )
     intent_label_map_path = os.getenv(
         "INTENT_LABEL_MAP_PATH",
@@ -97,10 +97,18 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
                 continue
             # Intent
             try:
-                pred_label, conf, probs = im.predict_intent(model, tokenizer, sent, label_map)
+                # Assume new signature: (pred_label, confidence, probs, top2)
+                pred_label, conf, probs, top2 = im.predict_intent(model, tokenizer, sent, label_map)
+                # Aggregate probabilities for competency scoring
                 for idx, prob_val in enumerate(probs):
                     intent_probs_sum[label_map[idx]] += float(prob_val)
                 intent_count += 1
+                try:
+                    # Optional debug: log top-2 intents
+                    if top2:
+                        logger.debug("Top-2 intents for sentence: %s", ", ".join(f"{lbl}={val:.2f}" for lbl, val in top2))
+                except Exception:
+                    pass
             except Exception as e:
                 logger.warning(f"Intent prediction failed for sentence: {e}")
             # Emotion
@@ -117,7 +125,7 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
     if intent_count > 0:
         for comp, total_prob in intent_probs_sum.items():
             avg_prob = total_prob / intent_count
-            scores[comp] = int(round(avg_prob * 100))
+            scores[comp] = int(round(avg_prob * 100)) // 20
     else:
         for comp in intent_probs_sum.keys():
             scores[comp] = 0
@@ -160,8 +168,8 @@ def generate_final_report(
     Returns a string summary suitable for the 'report' field.
     """
     try:
-        # Build prompt for LLM
-        scores_text = "\n".join(f"- {k}: {v}/100" for k, v in scores.items())
+        # Build prompt for LLM (scores are now 0-5 scale)
+        scores_text = "\n".join(f"- {k}: {v}/5" for k, v in scores.items())
         
         emotion_summary = f"{len(emotion_labels)} sentences analyzed"
         if emotion_labels:
@@ -176,10 +184,10 @@ def generate_final_report(
             for qa in qna_history
         )
         
-        # Compute thresholds and indicators for LLM context
+        # Compute thresholds and indicators for LLM context (adjusted for 0-5 scale)
         avg_score = sum(scores.values()) / len(scores) if scores else 0
-        high_scores = [k for k, v in scores.items() if v >= 70]
-        low_scores = [k for k, v in scores.items() if v < 40]
+        high_scores = [k for k, v in scores.items() if v >= 4]  # 4-5: high performance
+        low_scores = [k for k, v in scores.items() if v <= 2]   # 0-2: needs improvement
         
         emo_counts = {"uncertain": 0, "positive": 0, "negative": 0}
         if emotion_labels:
@@ -191,14 +199,14 @@ def generate_final_report(
         positive_ratio = emo_counts["positive"] / total_sents if total_sents > 0 else 0
         negative_ratio = emo_counts["negative"] / total_sents if total_sents > 0 else 0
         
-        # Build guidance for LLM based on thresholds
+        # Build guidance for LLM based on thresholds (0-5 scale)
         performance_note = ""
-        if avg_score >= 70:
-            performance_note = "전반적으로 높은 역량 점수를 보임 (평균 70점 이상). 강점을 중심으로 긍정적 평가."
-        elif avg_score >= 50:
-            performance_note = "전반적으로 중간 수준의 역량 점수 (평균 50-70점). 균형잡힌 평가와 개선 방향 제시."
+        if avg_score >= 4.0:
+            performance_note = "전반적으로 높은 역량 점수를 보임 (평균 4점 이상). 강점을 중심으로 긍정적 평가."
+        elif avg_score >= 3.0:
+            performance_note = "전반적으로 중간 수준의 역량 점수 (평균 3-4점). 균형잡힌 평가와 개선 방향 제시."
         else:
-            performance_note = "전반적으로 낮은 역량 점수 (평균 50점 미만). 건설적인 피드백과 구체적 개선 방안 제시."
+            performance_note = "전반적으로 낮은 역량 점수 (평균 3점 미만). 건설적인 피드백과 구체적 개선 방안 제시."
         
         emotion_note = ""
         if positive_ratio >= 0.6:
@@ -224,11 +232,19 @@ def generate_final_report(
         
         user_prompt = f"""다음 데이터를 바탕으로 종합적인 면접 평가 보고서를 작성하세요:
 
-**NCS 역량 점수 (0-100):**
+**점수 (0-5 scale):**
 {scores_text}
-평균 점수: {avg_score:.1f}
-강점 역량: {', '.join(high_scores) if high_scores else '없음'}
-개선 필요 역량: {', '.join(low_scores) if low_scores else '없음'}
+평균 점수: {avg_score:.1f}/5
+강점 역량 (4점 이상): {', '.join(high_scores) if high_scores else '없음'}
+개선 필요 역량 (2점 이하): {', '.join(low_scores) if low_scores else '없음'}
+
+**점수 해석 가이드:**
+- 5점: 탁월한 수준 (Excellent)
+- 4점: 우수한 수준 (Good)
+- 3점: 보통 수준 (Average)
+- 2점: 개선 필요 (Below Average)
+- 1점: 크게 부족 (Poor)
+- 0점: 평가 불가 또는 관련 답변 없음
 
 **감정 분석:**
 {emotion_summary}
@@ -247,8 +263,8 @@ def generate_final_report(
 다음 항목을 포함하여 작성하되, 450-500자로 적어줘.
 **종합 평가**: 역량 점수와 감정 분석을 종합하여 지원자의 전반적인 면접 수행 평가
 단, 다음 내용을 추가해서
-1. **주요 강점**: 높은 점수를 받은 역량과 긍정적 측면
-2. **개선 영역**: 낮은 점수를 받은 역량과 보완이 필요한 부분
+1. **주요 강점**: 높은 점수(4점 이상)를 받은 역량과 긍정적 측면
+2. **개선 영역**: 낮은 점수(2점 이하)를 받은 역량과 보완이 필요한 부분
 3. **직무 적합성**: JD와 역량 점수를 고려한 적합도
 4. **최종 추천**: 다음 단계 진행 여부 및 구체적 제안
 """

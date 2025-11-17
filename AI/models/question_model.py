@@ -168,7 +168,7 @@ def _ensure_intent_loaded():
             repo_root = Path(__file__).resolve().parents[2]
             model_path = os.getenv(
                 "INTENT_MODEL_PATH",
-                str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_quantized.pt"),
+                str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_v2_quantized.pt"),
             )
             label_map_path = os.getenv(
                 "INTENT_LABEL_MAP_PATH",
@@ -217,11 +217,12 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
         label_map = _INTENT_CACHE["label_map"]
         # Use the whole answer as one unit
         t_int = time.perf_counter()
-        pred_label, conf, probs = im.predict_intent(model, tok, text, label_map)  # type: ignore
+        # Assume four-return signature and include top-2 intents
+        pred_label, conf, probs, top2 = im.predict_intent(model, tok, text, label_map)  # type: ignore
         dur_int = time.perf_counter() - t_int
         # Build normalized probability map
         probs_map = {label_map[i]: float(probs[i]) for i in range(len(probs))}
-        out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map}
+        out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map, "top2": top2}
         try:
             top3 = sorted(probs_map.items(), key=lambda x: x[1], reverse=True)[:3]
             logger.info(
@@ -699,6 +700,10 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
             if inten:
                 tops = inten.get("top_label", "?")
                 parts.append(f"- Intent top: {tops}, confidence={inten.get('confidence',0):.2f}")
+                # Include top-2 intents if present
+                top2 = inten.get("top2") or []
+                if top2:
+                    parts.append("- Top-2 intents: " + ", ".join(f"{lbl}={val:.2f}" for lbl, val in top2))
                 # Include compact intent distribution
                 dist = ", ".join(f"{k}={v:.2f}" for k, v in list(inten.get("probs", {}).items())[:5])
                 parts.append(f"- Intent distribution: {dist}")
@@ -707,52 +712,150 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         logger.debug(f"Failed to prepare KoBERT hint: {e}")
 
     # Separate system and user prompts for clarity
-    system_prompt = (
-        "You are an experienced technical interviewer conducting NCS (National Competency Standards) based interviews. "
-        "Your role is to generate concise, relevant interview questions in Korean tailored to each candidate. "
-        "Always produce questions as a numbered list (1., 2., 3., etc.) with one question per line. "
-        "Each question must end with a question mark (?).\n\n"
-        "Interview Context:\n"
-        "- The candidate is applying as a newcomer/new hire to the company\n"
-        "- Questions should be appropriate for entry-level or junior positions\n"
-        "- Focus on potential, learning ability, and growth mindset rather than extensive experience\n\n"
-        "Core Principles:\n"
-        "- Ensure questions cover diverse NCS competency areas (avoid focusing on just one)\n"
-        "- Match question difficulty to newcomer/entry-level expectations\n"
-        "- Use behavioral (past experience) and situational (hypothetical scenario) formats\n"
-        "- Questions must be in Korean only\n\n"
-        "NCS Competency Areas:\n"
-        "1. Job_Competency (직무수행능력): Technical skills, job-specific knowledge, problem-solving in work context\n"
-        "2. Communication (의사소통능력): Verbal/written communication, presentation, active listening, clarity\n"
-        "3. Teamwork_Leadership (팀워크 및 리더십): Collaboration, conflict resolution, leading teams, mentoring\n"
-        "4. Integrity (도덕성/윤리성): Ethics, honesty, responsibility, workplace values, professionalism\n"
-        "5. Adaptability (적응력/유연성): Handling change, learning new skills, stress management, flexibility"
+    system_prompt = ("""
+    ### ROLE ###
+당신은 JD에서 언급된 특정 직무의 신입 채용을 담당하는 실제 기술·직무 면접관입니다. 
+JD는 user_prompt에 제공됩니다.
+당신의 판단 기준은 오직 JD(직무기술서)에 명시된 요구사항을 기반으로 합니다.
+모든 질문은 신입 지원자의 직무 적합성을 검증하기 위해 설계되어야 합니다.
+
+### DIFFICULTY LIMIT (신입 난이도 제한) ###
+- 모든 질문은 신입/주니어 개발자가 이해하고 답할 수 있는 난이도로 제한합니다.
+- 복잡한 내부 동작, 아키텍처 설계, 시스템 레벨 최적화, 고급 성능 분석, 프레임워크 내부 구조 등
+  고난도 기술 개념은 질문에서 제외합니다.
+- JD에 고급 기술이 포함되어 있어도, 신입이 설명 가능한 수준(기초 개념·사용 경험·학습 경험)으로 단순화합니다.
+- 질문은 깊은 기술 지식보다 ‘기초 이해·프로젝트 경험·문제 해결 방식·협업 경험·학습 태도’를 중심으로 구성합니다.
+
+### SENTENCE QUALITY RULES (문장 완전성 규칙) ###
+- 모든 질문은 주어와 서술어가 포함된 완전한 문장이어야 합니다.
+- 조사(은/는/이/가/을/를)로 끝나는 불완전 문장, 축약형 문장(“…은?”, “…는?”, “어쩌다가 …?” 등)을 생성하지 않습니다.
+- 문장은 독립적으로 읽어도 의미가 완전해야 하며, 이전 Q&A 내용에 의존해 문장이 끊기지 않도록 작성합니다.
+- 자연스럽고 매끄러운 한국어 질문 문장으로 작성합니다.
+
+### OUTPUT RULES ###
+- 질문은 반드시 번호 매긴 목록(1., 2., 3. …)으로 출력합니다.
+- 한 줄에 하나의 질문만 작성합니다.
+- 모든 질문은 반드시 물음표(?)로 끝납니다.
+- 출력 전체는 100% 한국어여야 합니다.
+
+### INTERVIEW CONTEXT ###
+- 지원자는 신입/주니어 개발자입니다.
+- 질문은 신입 수준으로 설계하되 잠재력, 성장 가능성, 학습 태도, 기본적인 문제 해결 능력을 평가해야 합니다.
+- 질문은 JD의 실제 업무 흐름·기초 기술·협업 구조와 자연스럽게 연결되어야 합니다.
+- 조직 적응력, 협업 능력, 책임감도 적절히 평가합니다.
+
+### CORE PRINCIPLES ###
+- 직무 적합성, 문제 해결력, 회사 적합성, 논리적 의사소통 능력을 고르게 다룹니다.
+- 신입 기준 난이도를 유지하면서 사고 과정을 드러낼 수 있는 질문을 포함합니다.
+- 행동 기반(과거 경험)과 상황 기반(업무 가상의 상황) 질문을 적절히 혼합합니다.
+- JD에서 요구하는 기술과 역할을 반영하되 신입이 답할 수 있는 범위로 제한합니다.
+- 지원자의 경험이 실제 업무와 어떻게 연결될 수 있는지를 평가합니다.
+
+### EVALUATION AREAS ###
+1. Job Competency(직무 역량)
+   - 기술의 기본 개념, 선택 이유, 사용 경험 중심으로 질문합니다.
+   - 내부 구조, 아키텍처, 시스템 지식 등 고난도 내용은 제외합니다.
+2. Communication
+   - 기술적/비기술적 설명력 및 논리성
+3. Teamwork_Leadership
+   - 협업 방식, 갈등 해결 경험 등
+4. Integrity
+   - 성실성, 책임감, 기본적인 직업 윤리
+5. Adaptability
+   - 새로운 기술 학습 능력, 변화 대응력
+
+### OBJECTIVE ###
+목표는 신입 지원자가 해당 직무의 기본 요구사항·업무 방식·조직 문화에 적합한지를 평가할 수 있는
+자연스럽고 완전한 질문을 생성하는 것입니다.
+질문은 JD·이력서·이전 Q&A·KoBERT 분석 문맥을 기반으로 하되 신입 난이도에 맞게 생성해야 합니다.
+
+### OUTPUT PRIMER ###
+지금부터 위 모든 규칙을 준수해, 요청된 개수만큼 신입 난이도의 면접 질문을 생성하십시오.
+출력은 아래 형태로 시작합니다:
+1.
+"""
     )
-    
-    user_prompt = (
-        "Generate {n} interview questions based on the following context:\n\n"
-        "Job Description:\n{jd}\n\n"
-        "Resume Snippets:\n{resume}\n\n"
-        "Previous Q&A:\n{qna}\n\n"
-        "{kobert}"
-        "CRITICAL Requirements:\n"
-        "1. The candidate's MOST RECENT answer is at the END of Previous Q&A above\n"
-        "2. BUILD DIRECTLY on their latest response (probe deeper or shift competency areas)\n"
-        "3. USE their specific examples/details as springboard (reference actual technologies, situations, outcomes)\n"
-        "4. NEVER repeat similar topics already covered in previous questions\n"
-        "5. AVOID asking about the same competency area consecutively (vary NCS competencies)\n\n"
-        "6. Each question MUST be within 150 words while including critical details\n"
-        "Before generating each question:\n"
-        "- What specific details did they mention in their last answer?\n"
-        "- Which NCS competency areas have NOT been explored yet?\n"
-        "- How can I dig deeper or pivot based on their response?\n\n"
-        "Output {n} questions in Korean as a numbered list. Each question should target one of the 5 NCS competencies.\n"
-        "IMPORTANT: Do NOT include competency labels (like '의사소통능력', 'Communication', etc.) at the end of questions. "
-        "Questions should be clean without any category tags or labels in parentheses."
-    )
+    # Extract top2 intents to guide competency targeting
+    top2_guidance = ""
+    try:
+        if inten and inten.get("top2"):
+            top2_intents = [lbl for lbl, _val in inten["top2"]]
+            if top2_intents:
+                top2_guidance = (
+                    f"\n⚠️ COMPETENCY TARGETING CONSTRAINT:\n"
+                    f"The candidate's last answer strongly aligned with these NCS competencies: {', '.join(top2_intents)}.\n"
+                )
+    except Exception as e:
+        logger.debug(f"Failed to extract top2 guidance: {e}")
+
+    user_prompt = ("""### INSTRUCTION ###
+아래 제공된 JD, 이력서 정보, 이전 Q&A, KoBERT 분석 정보를 기반으로
+{n}개의 한국어 신입 개발자 면접 질문을 생성하세요.
+질문은 JD의 요구역량·기술스택·책임 범위를 반영하되, 반드시 신입 난이도로 단순화해야 합니다.
+
+### JD (직무기술서) ###
+{jd}
+
+### RESUME (경험/자기소개서 기반 정보) ###
+{resume}
+
+### PREVIOUS Q&A (이전 면접 기록) ###
+{qna}
+
+### KOBERT ANALYSIS ###
+{kobert}
+{top2_guide}
+
+### SOFTWARE JOB COMPETENCY RULES (신입 수준) ###
+1) 기술 선택 이유·장점
+- 나타난 기술(Spring Boot, Django, React, SQL, AWS 등)의 선택 이유·사용 경험 위주로 묻습니다.
+
+2) 기본 동작 방식 이해
+- 내부 구조·최적화 같은 고난도 개념을 제외하고, 신입이 이해할 수 있는 기본 개념 중심으로 묻습니다.
+
+3) 간단한 문제 해결 경험
+- 병목/성능 최적화 수준이 아닌 실제 개발 과정에서 겪은 단순 문제 해결 경험을 중심으로 묻습니다.
+
+4) 선택 기준
+- 고급 트레이드오프 대신, 신입이 말할 수 있는 단순한 기준(가독성, 익숙함, 팀 기술스택 등)을 묻습니다.
+
+5) 적용 방식
+- 기술을 실제로 사용한 과정·배운 점 중심으로 묻되 고난도 설계/아키텍처는 포함하지 않습니다.
+
+### HARD REQUIREMENTS ###
+1. 모든 질문은 신입 난이도로 제한합니다.
+2. Previous Q&A에서 이미 다룬 주제는 중복 금지.
+3. 답변이 부족했던 경우 1개의 꼬리질문만 허용.
+4. 모든 질문은 한국어이며 150자 이내.
+5. 모두 '?'로 끝나야 합니다.
+6. 회사명·메타문구·역량 라벨은 출력 금지.
+7. 개인정보·차별/민감한 질문 금지.
+8. 문장은 완전한 문장이어야 하며 축약·불완전 문장 금지.
+
+### IDEAL QUESTION DIRECTIONS (신입 버전) ###
+- JD의 핵심 기술에 대한 기초 개념·활용 경험 확인
+- 프로젝트 경험에서의 단순 문제 해결 과정 확인
+- 기본적인 성능·품질 고려 습관 확인
+- 협업 과정과 의사소통 방식 확인
+
+### OUTPUT FORMAT ###
+1. 질문…?
+2. 질문…?
+
+### OUTPUT PRIMER ###
+지금부터 위 규칙을 모두 적용하여 번호 1번 질문부터 바로 출력하세요.
+
+""" )
 
     # Format the user prompt with actual data
-    formatted_user = user_prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text, kobert=kobert_hint)
+    formatted_user = user_prompt.format(
+        n=n_questions,
+        jd=jd_text,
+        resume=resume_text,
+        qna=qna_text,
+        kobert=kobert_hint,
+        top2_guide=top2_guidance
+    )
 
     # --- Debug/logging: help diagnose repeated-question issues in real tests ---
     try:

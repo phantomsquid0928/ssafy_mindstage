@@ -119,7 +119,7 @@ public class ResultsListController : MonoBehaviour
             var row = Instantiate(rowPrefab, tableContent).transform;
             row.Find("Company")?.GetComponent<TMP_Text>()?.SetText(it.companyName ?? "");
             row.Find("Job")?.GetComponent<TMP_Text>()?.SetText(it.jobName ?? "");
-            row.Find("Date")?.GetComponent<TMP_Text>()?.SetText(it.createdAt ?? "");
+            row.Find("Date")?.GetComponent<TMP_Text>()?.SetText(FormatCreatedAt(it.createdAt));
 
             var tBadge = row.Find("Badge")?.GetComponent<TMP_Text>();
             if (tBadge)
@@ -131,6 +131,22 @@ public class ResultsListController : MonoBehaviour
             row.Find("BtnDetail")?.GetComponent<Button>()?.onClick.AddListener(() => OnDetail(it));
             row.Find("BtnDelete")?.GetComponent<Button>()?.onClick.AddListener(() => _ = OnDelete(it.id));
         }
+    }
+
+    static string FormatCreatedAt(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+
+        // 파싱 성공 시 원하는 포맷으로
+        if (DateTime.TryParse(raw, out var dt))
+            return dt.ToString("yyyy-MM-dd HH:mm");
+
+        // 실패 시 T 기준으로 잘라서 fallback
+        int t = raw.IndexOf('T');
+        if (t >= 0 && raw.Length >= t + 6)
+            return $"{raw.Substring(0, 10)} {raw.Substring(t + 1, 5)}";
+
+        return raw;
     }
 
     async void OnDetail(ReportListItem item)
