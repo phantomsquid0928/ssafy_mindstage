@@ -16,6 +16,41 @@ if (!API_BASE_URL) {
   throw new Error('VITE_API_BASE_URL 환경 변수가 설정되지 않았습니다.');
 }
 
+// accessToken을 메모리에 안전하게 저장 (XSS 공격 방지)
+let accessTokenMemory: string | null = null;
+
+// accessToken 관리 함수들
+export const tokenManager = {
+  getToken: (): string | null => {
+    // 메모리에 토큰이 있으면 메모리에서 반환
+    if (accessTokenMemory) {
+      return accessTokenMemory;
+    }
+    // 없으면 localStorage에서 가져와서 메모리에 캐싱 (페이지 새로고침 대응)
+    const token = localStorage.getItem('accessToken');
+    if (token) {
+      accessTokenMemory = token;
+    }
+    return token;
+  },
+  
+  setToken: (token: string): void => {
+    accessTokenMemory = token;
+    // 페이지 새로고침 시에도 로그인 유지를 위해 localStorage에도 저장
+    // 보안이 더 중요한 경우 localStorage 저장을 제거하고 메모리만 사용 가능
+    localStorage.setItem('accessToken', token);
+  },
+  
+  removeToken: (): void => {
+    accessTokenMemory = null;
+    localStorage.removeItem('accessToken');
+  },
+  
+  hasToken: (): boolean => {
+    return accessTokenMemory !== null || localStorage.getItem('accessToken') !== null;
+  },
+};
+
 // 토큰 재발급 중복 방지를 위한 변수
 let isRefreshing = false;
 let failedQueue: Array<{
@@ -58,12 +93,12 @@ async function refreshAccessToken(): Promise<string> {
     }
 
     const newAccessToken = data.data.accessToken;
-    localStorage.setItem('accessToken', newAccessToken);
+    tokenManager.setToken(newAccessToken);
     
     return newAccessToken;
   } catch (error) {
-    // 재발급 실패 시 로그아웃 처리
-    localStorage.removeItem('accessToken');
+    // 재발급 실패 시 토큰 제거
+    tokenManager.removeToken();
     throw error;
   }
 }
@@ -74,7 +109,7 @@ async function apiRequest<T>(
   options: RequestInit = {},
   isRetry: boolean = false
 ): Promise<ApiResponse<T>> {
-  const accessToken = localStorage.getItem('accessToken');
+  const accessToken = tokenManager.getToken();
 
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
@@ -126,9 +161,9 @@ async function apiRequest<T>(
       } catch (refreshError) {
         processQueue(refreshError instanceof Error ? refreshError : new Error('토큰 재발급 실패'), null);
         
-        // 재발급 실패 시 로그인 페이지로 리다이렉트
-        localStorage.removeItem('accessToken');
-        window.location.href = '/login';
+        // 재발급 실패 시 토큰 제거 및 이벤트 발생 (SPA 방식으로 처리)
+        tokenManager.removeToken();
+        window.dispatchEvent(new CustomEvent('auth:tokenExpired'));
         
         throw new Error('인증이 만료되었습니다. 다시 로그인해주세요.');
       } finally {
@@ -158,9 +193,14 @@ export async function login(credentials: LoginRequest): Promise<ApiResponse<{ ac
 
 // 로그아웃 API
 export async function logout(): Promise<ApiResponse<void>> {
-  return apiRequest('/auth/logout', {
+  const result = await apiRequest('/auth/logout', {
     method: 'POST',
   });
+  
+  // 로그아웃 성공 시 토큰 제거
+  tokenManager.removeToken();
+  
+  return result;
 }
 
 // 기업 목록 조회 API

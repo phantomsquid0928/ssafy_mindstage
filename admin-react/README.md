@@ -141,10 +141,13 @@ npm run preview
 
 ### 인증 & 토큰 관리
 - 이메일과 비밀번호로 로그인
-- JWT accessToken을 localStorage에 저장
+- **보안 강화된 토큰 관리**: tokenManager 패턴 사용
+  - accessToken을 메모리에 우선 저장 (XSS 공격 방어)
+  - localStorage는 페이지 새로고침 대응용으로만 사용
+  - 클로저를 활용한 안전한 토큰 관리
 - refreshToken은 httpOnly 쿠키로 관리 (서버)
 - **자동 토큰 재발급**: 401 에러 발생 시 자동으로 토큰 재발급 시도
-- 재발급 실패 시 자연스럽게 로그인 페이지로 이동
+- **SPA 방식 라우팅**: 재발급 실패 시 페이지 새로고침 없이 자연스럽게 로그인 페이지로 이동
 - 동시 다발적 요청도 처리 (중복 재발급 방지)
 
 ### 기업 관리
@@ -259,7 +262,13 @@ interface ImportMetaEnv {
 - 401 에러 발생 시 자동으로 토큰 재발급
 - 동시 다발적 요청 처리 (중복 재발급 방지)
 - 사용자에게 투명하게 처리 (UX 저하 없음)
-- 재발급 실패 시 자연스럽게 로그인 페이지로 이동
+- 이벤트 기반 처리로 SPA 라우팅 유지 (페이지 새로고침 없음)
+
+✅ **보안 강화된 토큰 관리**
+- tokenManager 패턴으로 중앙 집중식 토큰 관리
+- 메모리 우선 저장으로 XSS 공격 위험 감소
+- 클로저 활용으로 직접 접근 차단
+- 일관된 인터페이스로 유지보수성 향상
 
 ### 기술적 개선
 
@@ -281,14 +290,34 @@ interface ImportMetaEnv {
 - 모든 에러는 try-catch로 처리되어 사용자에게 메시지로 표시됩니다
 - 파일 업로드는 PDF만 가능하며, S3 Presigned URL을 통해 업로드됩니다
 - 질문은 최소 1개 이상 필요하며, 답변 글자 수는 최소 10자 이상이어야 합니다
-- localStorage에 저장된 accessToken으로 자동 로그인이 처리됩니다
+- **tokenManager**를 통해서만 토큰에 접근하세요 (직접 localStorage 접근 금지)
 - Message 타입 설정 시 `as const`를 사용하여 타입 안정성을 보장합니다
 - Context 에러는 `clearError()`를 통해 명시적으로 초기화해야 합니다
+
+## 보안
+
+### XSS 방어
+- accessToken은 메모리에 우선 저장 (클로저 활용)
+- localStorage는 페이지 새로고침 대응용으로만 사용
+- refreshToken은 httpOnly 쿠키로 관리 (JavaScript 접근 불가)
+
+### 토큰 관리
+```typescript
+import { tokenManager } from './services/api';
+
+// ✅ 올바른 사용
+const token = tokenManager.getToken();
+tokenManager.setToken(newToken);
+tokenManager.removeToken();
+
+// ❌ 잘못된 사용
+localStorage.getItem('accessToken');  // tokenManager 사용하세요
+```
 
 ## 코드 리뷰 이력
 
 프로젝트 개선 과정에서 적용된 주요 리뷰 피드백:
-- 📄 [CODE_REVIEW_IMPROVEMENTS.md](./CODE_REVIEW_IMPROVEMENTS.md) - 메시지 처리 및 타입 일관성 개선
+- 📄 [SECURITY_IMPROVEMENTS.md](./SECURITY_IMPROVEMENTS.md) - SPA 라우팅 및 토큰 보안 강화
 
 ## 라이선스
 

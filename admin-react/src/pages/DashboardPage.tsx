@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import CompanyManagement from '../components/CompanyManagement';
 import JobPostingManagement from '../components/JobPostingManagement';
 import { CompanyProvider } from '../contexts/CompanyContext';
-import { logout } from '../services/api';
+import { logout, tokenManager } from '../services/api';
 
 export default function DashboardPage() {
   const navigate = useNavigate();
@@ -13,8 +13,9 @@ export default function DashboardPage() {
       await logout();
     } catch (error) {
       console.error('로그아웃 실패:', error);
+      // 에러가 발생해도 토큰은 제거
+      tokenManager.removeToken();
     } finally {
-      localStorage.removeItem('accessToken');
       navigate('/login', { replace: true });
     }
   };
