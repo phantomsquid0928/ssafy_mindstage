@@ -5,39 +5,64 @@ using UnityEngine.SceneManagement;
 
 public static class RenderBootstrap
 {
+    // 여기에 제외할 씬 이름을 넣어두면 됨
+    static readonly HashSet<string> Excluded = new HashSet<string>
+    {
+        "Interview"
+    };
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Init()
     {
-        ApplyGlobalEnv();     // Skybox/환경광/반사 끄기
-        ApplyToAllCameras();  // 현재 씬 카메라들 적용
-        SceneManager.sceneLoaded += (_, __) => ApplyToAllCameras(); // 이후 로드되는 씬에도 자동
+        var s = SceneManager.GetActiveScene();
+        if (!IsExcluded(s))
+        {
+            ApplyGlobalEnv();
+            ApplyToAllCameras(s);
+        }
+
+        SceneManager.sceneLoaded += OnSceneLoaded;
     }
 
-    // 씬 안의 모든 카메라 배경을 Solid Color(검정)으로
-    static void ApplyToAllCameras()
+    static void OnSceneLoaded(Scene scene, LoadSceneMode _)
     {
-        foreach (var cam in Object.FindObjectsOfType<Camera>(true))
+        if (IsExcluded(scene)) return;
+
+        ApplyGlobalEnv();
+        ApplyToAllCameras(scene);
+    }
+
+    static bool IsExcluded(Scene scene)
+    {
+        if (!scene.IsValid()) return false;
+
+        // 정확히 일치 or 접두어(Interview*) 모두 제외
+        if (Excluded.Contains(scene.name)) return true;
+        //if (scene.name.StartsWith("Interview")) return true;
+        return false;
+    }
+
+    // 해당 "씬"의 카메라만 처리 (DontDestroyOnLoad에 있는 건 건드리지 않음)
+    static void ApplyToAllCameras(Scene scene)
+    {
+        foreach (var root in scene.GetRootGameObjects())
         {
-            cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = Color.black;
+            foreach (var cam in root.GetComponentsInChildren<Camera>(true))
+            {
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = Color.black;
+            }
         }
     }
 
-    // Skybox/환경광/반사 적용
+    // Skybox/환경광/반사 등을 검정으로
     static void ApplyGlobalEnv()
     {
-        // 하늘상자 제거
         RenderSettings.skybox = null;
-
-        // 환경광을 단색(검정)으로
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
         RenderSettings.ambientLight = Color.black;
-
-        // 반사/스페큘러 영향 최소화
         RenderSettings.defaultReflectionMode = UnityEngine.Rendering.DefaultReflectionMode.Custom;
         RenderSettings.reflectionIntensity = 0f;
-
-        // 포그 끄기
         RenderSettings.fog = false;
     }
 }
