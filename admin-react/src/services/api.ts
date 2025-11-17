@@ -101,9 +101,9 @@ async function apiRequest<T>(
 ): Promise<ApiResponse<T>> {
   const accessToken = tokenManager.getToken();
 
-  const headers: HeadersInit = {
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...options.headers,
+    ...(options.headers as Record<string, string>),
   };
 
   if (accessToken) {
@@ -130,7 +130,7 @@ async function apiRequest<T>(
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject });
         })
-          .then((token) => {
+          .then(() => {
             // 새 토큰으로 원래 요청 재시도
             return apiRequest<T>(url, options, true);
           })
@@ -199,15 +199,13 @@ export async function login(credentials: LoginRequest): Promise<ApiResponse<{ ac
 }
 
 // 로그아웃 API
-export async function logout(): Promise<ApiResponse<void>> {
-  const result = await apiRequest('/auth/logout', {
+export async function logout(): Promise<void> {
+  await apiRequest('/auth/logout', {
     method: 'POST',
   });
   
   // 로그아웃 성공 시 토큰 제거
   tokenManager.removeToken();
-  
-  return result;
 }
 
 // 기업 목록 조회 API
