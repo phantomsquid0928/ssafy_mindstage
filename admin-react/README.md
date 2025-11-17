@@ -221,6 +221,84 @@ interface ImportMetaEnv {
 }
 ```
 
+## 디자인 시스템
+
+### 색상 팔레트
+
+MindStage 메인 앱과 통일된 디자인 시스템을 사용합니다.
+
+#### Primary Colors (청록색 계열)
+```css
+--primary-cyan: #00d4ff        /* 메인 액센트 색상 */
+--primary-cyan-dark: #00a8cc   /* 어두운 버전 */
+--primary-cyan-light: #5ce1ff  /* 밝은 버전 */
+```
+
+#### Background Colors
+```css
+--bg-dark: #0a0a0a             /* 진한 검정 배경 */
+--bg-gradient-start: #1a1a2e   /* 그라데이션 시작 */
+--bg-gradient-end: #0f3460     /* 그라데이션 끝 */
+```
+
+#### Neutral Colors
+```css
+--text-primary: #ffffff        /* 주요 텍스트 (흰색) */
+--text-secondary: #b8b8b8      /* 보조 텍스트 (회색) */
+--text-dark: #2d3748           /* 어두운 텍스트 */
+```
+
+#### Card Colors
+```css
+--card-bg: #1e1e2e             /* 카드 배경 */
+--card-border: rgba(0, 212, 255, 0.2)  /* 카드 테두리 */
+```
+
+#### Status Colors
+```css
+--success: #00ff9d             /* 성공 메시지 */
+--success-bg: rgba(0, 255, 157, 0.1)
+--error: #ff4757               /* 에러 메시지 */
+--error-bg: rgba(255, 71, 87, 0.1)
+```
+
+#### Interactive
+```css
+--hover-overlay: rgba(0, 212, 255, 0.1)  /* 호버 효과 */
+--shadow-cyan: rgba(0, 212, 255, 0.3)    /* 청록색 그림자 */
+```
+
+### 사용 예시
+
+```css
+/* 버튼 */
+button {
+  background: linear-gradient(135deg, var(--primary-cyan) 0%, var(--primary-cyan-dark) 100%);
+  box-shadow: 0 4px 15px var(--shadow-cyan);
+}
+
+/* 카드 */
+.card {
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+
+/* 입력 필드 포커스 */
+input:focus {
+  border-color: var(--primary-cyan);
+  box-shadow: 0 0 20px var(--shadow-cyan);
+}
+```
+
+### 디자인 원칙
+
+✨ **일관성**: 모든 UI 요소에 동일한 색상 변수 사용  
+🎨 **청록색 액센트**: 메인 앱과 동일한 브랜드 색상  
+🌙 **어두운 테마**: 시각적 피로도 감소  
+💎 **유리 모피즘**: 반투명 카드와 블러 효과  
+🔆 **발광 효과**: 청록색 그림자와 네온 효과
+
 ## 주요 개선사항
 
 ### 아키텍처 개선
@@ -270,6 +348,13 @@ interface ImportMetaEnv {
 - 클로저 활용으로 직접 접근 차단
 - 일관된 인터페이스로 유지보수성 향상
 
+✅ **통일된 디자인 시스템**
+- CSS 변수를 활용한 일관된 색상 관리
+- 메인 MindStage 앱과 동일한 청록색 브랜드 컬러
+- 어두운 테마로 시각적 편안함 제공
+- 유리 모피즘(Glassmorphism) 디자인 적용
+- 청록색 네온 효과로 미래적인 UI 구현
+
 ### 기술적 개선
 
 ✅ TypeScript로 타입 안정성 확보
@@ -280,10 +365,10 @@ interface ImportMetaEnv {
 
 ### 동일하게 유지된 기능
 
-✅ 모든 UI 스타일 유지
 ✅ 모든 API 통신 로직 동일
 ✅ 사용자 플로우 동일
 ✅ 폼 유효성 검사 동일
+✅ 페이지 레이아웃 구조 동일
 
 ## 개발 시 주의사항
 

@@ -1,3 +1,35 @@
+/* 색상 변수 정의 - MindStage 통일된 디자인 시스템 */
+:root {
+  /* Primary Colors - 청록색 계열 */
+  --primary-cyan: #00d4ff;
+  --primary-cyan-dark: #00a8cc;
+  --primary-cyan-light: #5ce1ff;
+  
+  /* Background Colors */
+  --bg-dark: #0a0a0a;
+  --bg-gradient-start: #1a1a2e;
+  --bg-gradient-end: #0f3460;
+  
+  /* Neutral Colors */
+  --text-primary: #ffffff;
+  --text-secondary: #b8b8b8;
+  --text-dark: #2d3748;
+  
+  /* Card Colors */
+  --card-bg: #1e1e2e;
+  --card-border: rgba(0, 212, 255, 0.2);
+  
+  /* Status Colors */
+  --success: #00ff9d;
+  --success-bg: rgba(0, 255, 157, 0.1);
+  --error: #ff4757;
+  --error-bg: rgba(255, 71, 87, 0.1);
+  
+  /* Interactive */
+  --hover-overlay: rgba(0, 212, 255, 0.1);
+  --shadow-cyan: rgba(0, 212, 255, 0.3);
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -6,9 +38,10 @@
 
 body {
   font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, var(--bg-gradient-start) 0%, var(--bg-gradient-end) 100%);
   min-height: 100vh;
   padding: 20px;
+  color: var(--text-primary);
 }
 
 .container {
@@ -17,24 +50,27 @@ body {
 }
 
 .card {
-  background: white;
-  border-radius: 12px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 16px;
   padding: 30px;
   margin-bottom: 20px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(10px);
 }
 
 h1 {
-  color: #333;
+  color: var(--text-primary);
   margin-bottom: 10px;
   font-size: 28px;
+  text-shadow: 0 0 20px var(--shadow-cyan);
 }
 
 h2 {
-  color: #555;
+  color: var(--text-primary);
   margin-bottom: 20px;
   font-size: 22px;
-  border-bottom: 2px solid #667eea;
+  border-bottom: 2px solid var(--primary-cyan);
   padding-bottom: 10px;
 }
 
@@ -45,7 +81,7 @@ h2 {
 label {
   display: block;
   margin-bottom: 8px;
-  color: #333;
+  color: var(--text-primary);
   font-weight: 600;
 }
 
@@ -59,34 +95,51 @@ select,
 textarea {
   width: 100%;
   padding: 12px;
-  border: 2px solid #e0e0e0;
-  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
   font-size: 14px;
-  transition: border-color 0.3s;
+  color: var(--text-primary);
+  transition: all 0.3s ease;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-secondary);
+}
+
+/* Select 옵션 스타일 */
+select option {
+  background: var(--card-bg);
+  color: var(--text-primary);
 }
 
 input:focus,
 select:focus,
 textarea:focus {
   outline: none;
-  border-color: #667eea;
+  border-color: var(--primary-cyan);
+  background: rgba(0, 212, 255, 0.05);
+  box-shadow: 0 0 20px var(--shadow-cyan);
 }
 
 button {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
+  background: linear-gradient(135deg, var(--primary-cyan) 0%, var(--primary-cyan-dark) 100%);
+  color: var(--bg-dark);
   padding: 12px 24px;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
   font-size: 16px;
-  font-weight: 600;
-  transition: transform 0.2s, box-shadow 0.2s;
+  font-weight: 700;
+  transition: all 0.3s ease;
+  box-shadow: 0 4px 15px var(--shadow-cyan);
 }
 
 button:hover {
   transform: translateY(-2px);
-  box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+  box-shadow: 0 8px 25px var(--shadow-cyan);
+  filter: brightness(1.1);
 }
 
 button:active {
@@ -94,11 +147,20 @@ button:active {
 }
 
 button.secondary {
-  background: #6c757d;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: none;
+}
+
+button.secondary:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: var(--primary-cyan);
 }
 
 button.danger {
-  background: #dc3545;
+  background: var(--error);
+  box-shadow: 0 4px 15px rgba(255, 71, 87, 0.3);
 }
 
 .btn-group {
@@ -108,22 +170,23 @@ button.danger {
 }
 
 .message {
-  padding: 12px;
-  border-radius: 6px;
+  padding: 12px 16px;
+  border-radius: 8px;
   margin-bottom: 20px;
   font-weight: 500;
+  border-left: 4px solid;
 }
 
 .message.success {
-  background: #d4edda;
-  color: #155724;
-  border: 1px solid #c3e6cb;
+  background: var(--success-bg);
+  color: var(--success);
+  border-left-color: var(--success);
 }
 
 .message.error {
-  background: #f8d7da;
-  color: #721c24;
-  border: 1px solid #f5c6cb;
+  background: var(--error-bg);
+  color: var(--error);
+  border-left-color: var(--error);
 }
 
 .hidden {
@@ -131,58 +194,69 @@ button.danger {
 }
 
 .question-item {
-  background: #f8f9fa;
+  background: rgba(0, 212, 255, 0.05);
   padding: 15px;
-  border-radius: 6px;
+  border-radius: 8px;
   margin-bottom: 15px;
-  border-left: 4px solid #667eea;
+  border-left: 4px solid var(--primary-cyan);
+  border: 1px solid rgba(0, 212, 255, 0.2);
 }
 
 .question-item h4 {
   margin-bottom: 10px;
-  color: #333;
+  color: var(--text-primary);
 }
 
 .remove-btn {
-  background: #dc3545;
+  background: var(--error);
   padding: 6px 12px;
   font-size: 14px;
   margin-top: 10px;
+  box-shadow: 0 4px 15px rgba(255, 71, 87, 0.3);
 }
 
 .file-upload-info {
-  background: #e7f3ff;
+  background: rgba(0, 212, 255, 0.1);
   padding: 12px;
-  border-radius: 6px;
+  border-radius: 8px;
   margin-top: 10px;
-  border-left: 4px solid #2196F3;
+  border-left: 4px solid var(--primary-cyan);
+  color: var(--text-primary);
 }
 
 .file-upload-info.success {
-  background: #d4edda;
-  border-left-color: #28a745;
+  background: var(--success-bg);
+  border-left-color: var(--success);
+  color: var(--success);
 }
 
 table {
   width: 100%;
   border-collapse: collapse;
   margin-top: 20px;
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 8px;
+  overflow: hidden;
 }
 
 th, td {
   padding: 12px;
   text-align: left;
-  border-bottom: 1px solid #e0e0e0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
 }
 
 th {
-  background: #f8f9fa;
+  background: rgba(0, 212, 255, 0.1);
   font-weight: 600;
-  color: #333;
+  color: var(--primary-cyan);
+  text-transform: uppercase;
+  font-size: 13px;
+  letter-spacing: 0.5px;
 }
 
 tr:hover {
-  background: #f8f9fa;
+  background: var(--hover-overlay);
 }
 
 .login-container {
@@ -194,6 +268,12 @@ tr:hover {
   position: fixed;
   top: 20px;
   right: 20px;
-  background: #dc3545;
+  background: var(--error);
+  box-shadow: 0 4px 15px rgba(255, 71, 87, 0.3);
+}
+
+.logout-btn:hover {
+  background: var(--error);
+  filter: brightness(1.2);
 }
 
