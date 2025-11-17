@@ -281,7 +281,7 @@ async def text_to_speech(text: str, lang: str = 'en') -> str:
         payload = {
             "model": "gpt-4o-mini-tts",
             "input": text,
-            "voice": "nova",
+            "voice": "echo",
             "response_format": "mp3"
         }
         start_tts = time.perf_counter()
