@@ -50,9 +50,6 @@ public class ErrorMessage {
   public static final String S3_FILE_VALIDATION_FAILED = "S3 파일 검증에 실패했습니다.";
   public static final String INTERVIEW_QUESTION_COUNT_MISMATCH = "질문 개수가 일치하지 않습니다.";
 
-  // 429 Too Many Requests (요청 횟수 제한 초과)
-  public static final String MAIN_QUESTION_TICKET_EXCEEDED = "메인 질문 요청 가능 횟수(10회)를 초과했습니다.";
-
   // 500 Internal Server Error
   public static final String INTERNAL_SERVER_ERROR = "알 수 없는 서버 오류가 발생했습니다.";
 

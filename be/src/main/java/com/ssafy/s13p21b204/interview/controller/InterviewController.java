@@ -14,7 +14,6 @@ import com.ssafy.s13p21b204.interview.dto.InterviewReplyRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewResponseDto;
 import com.ssafy.s13p21b204.interview.dto.RelatedQuestionResponseDto;
-import com.ssafy.s13p21b204.interview.service.InterviewMainQuestionService;
 import com.ssafy.s13p21b204.interview.service.InterviewService;
 import com.ssafy.s13p21b204.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Hidden;
@@ -47,57 +46,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class InterviewController {
 
   private final InterviewService interviewService;
-  private final InterviewMainQuestionService mainQuestionService;
   private final AiClient aiClient;
 
-
-  @Operation(
-      summary = "[v2] VR 면접 메인 질문 생성 요청 (비동기 Kafka)",
-      description = "메인 질문 5개를 Kafka를 통해 비동기로 생성 요청합니다. " +
-                    "일일 10회 제한이 있으며, 요청 후 별도로 생성 완료를 폴링하거나 웹소켓으로 수신해야 합니다."
-  )
-  @ApiResponses({
-      @ApiResponse(
-          responseCode = "200", 
-          description = "메인 질문 생성 요청 접수 완료"
-      ),
-      @ApiResponse(
-          responseCode = "403",
-          description = "접근 권한이 없습니다.",
-          content = @Content(
-              examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"접근 권한이 없습니다.\"}"
-              )
-          )
-      ),
-      @ApiResponse(
-          responseCode = "404",
-          description = "면접이 없습니다.",
-          content = @Content(
-              examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"면접이 없습니다.\"}"
-              )
-          )
-      ),
-      @ApiResponse(
-          responseCode = "429",
-          description = "메인 질문 요청 가능 횟수(10회)를 초과했습니다.",
-          content = @Content(
-              examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"메인 질문 요청 가능 횟수(10회)를 초과했습니다.\"}"
-              )
-          )
-      )
-  })
-  @PostMapping("/v2/interviews/{interviewId}/main-questions/request")
-  public ResponseEntity<ApiResult<Void>> requestMainQuestionsV2(
-      @AuthenticationPrincipal UserPrincipal userPrincipal,
-      @Parameter(description = "인터뷰 ID", example = "1", required = true)
-      @PathVariable Long interviewId
-  ) {
-    mainQuestionService.requestMainQuestion(userPrincipal.getUserId(), interviewId);
-    return ResponseEntity.accepted(ApiResult.success(null));
-  }
 
   @Operation(
       summary = "VR 면접 질문 Presigned URL 조회",
