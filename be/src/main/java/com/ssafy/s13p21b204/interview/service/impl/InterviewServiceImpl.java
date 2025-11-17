@@ -496,6 +496,16 @@ public class InterviewServiceImpl implements InterviewService {
     log.info("[InterviewService] 인터뷰 상태 변경 완료 - COMPLETED (interviewId: {})", 
         interview.getInterviewId());
     
+    // 워치에 종료 요청 푸시 전송
+    try {
+      firebasePushService.sendStopRequest(userId, interview.getInterviewId());
+      log.info("[InterviewService] 건강데이터 종료 푸시 전송 완료 - interviewId={}, userId={}",
+          interview.getInterviewId(), userId);
+    } catch (Exception e) {
+      log.warn("[InterviewService] 건강데이터 종료 푸시 전송 실패 - interviewId={}, userId={}, err={}",
+          interview.getInterviewId(), userId, e.getMessage());
+    }
+
     // 리포트를 CREATING 상태로 생성
     reportService.createReport(interview.getInterviewId());
     log.info("[InterviewService] 리포트 생성 완료 (CREATING 상태) - interviewId: {}", 

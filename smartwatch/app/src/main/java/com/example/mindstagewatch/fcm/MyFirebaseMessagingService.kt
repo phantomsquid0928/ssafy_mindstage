@@ -1,10 +1,17 @@
 package com.example.mindstagewatch.fcm
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.example.mindstagewatch.MainActivity
 import com.example.mindstagewatch.hr.HrCaptureService
 import com.example.mindstagewatch.net.Api
 import com.example.mindstagewatch.net.TokenCommitRequest
@@ -66,29 +73,87 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                     return
                 }
 
-                // 측정 시작
-                val startIntent = Intent(this, HrCaptureService::class.java).apply {
-                    this.action = HrCaptureService.ACTION_START
-                    putExtra("interviewId", interviewId)
-                    putExtra("deviceUuid", deviceUuid())
+                // 백그라운드 FGS 제한 및 권한 미수락 케이스를 고려해 알림을 통해 사용자 액션으로 시작
+                if (!hasSensorsPermission()) {
+                    Log.w(TAG, "Required sensor permissions not granted; posting notification to request start")
+                    showStartNotification(interviewId, durationSec)
+                    return
                 }
-                ContextCompat.startForegroundService(this, startIntent)
-                Log.d(TAG, "Started HR capture via push. interviewId=$interviewId, duration=$durationSec s")
-
-                // duration 후 자동 종료/전송
-                scope.launch {
-                    delay(durationSec * 1000L)
-                    val stopIntent = Intent(this@MyFirebaseMessagingService, HrCaptureService::class.java).apply {
-                        this.action = HrCaptureService.ACTION_STOP_AND_POST
-                    }
-                    startService(stopIntent)
-                    Log.d(TAG, "Requested HR capture stop via push after $durationSec s")
+                // 보수적으로 항상 사용자 액션을 요구 (Wear OS/Android 13+의 FGS 제한 회피)
+                showStartNotification(interviewId, durationSec)
+            }
+            ACTION_STOP_HEALTH_DATA -> {
+                val interviewId = remoteMessage.data["interviewId"]?.toLongOrNull()
+                if (interviewId == null) {
+                    Log.w(TAG, "Missing or invalid interviewId in stop payload")
+                    return
                 }
+                showStopNotification(interviewId)
             }
             else -> {
                 Log.d(TAG, "Unknown action: $action")
             }
         }
+    }
+
+    private fun hasSensorsPermission(): Boolean {
+        val body = ContextCompat.checkSelfPermission(this, android.Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED
+        val activityOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+        } else true
+        return body && activityOk
+    }
+
+    private fun showStartNotification(interviewId: Long, durationSec: Long) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "ms_watch_ctrl"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(channelId, "MindStage Control", NotificationManager.IMPORTANCE_HIGH)
+            nm.createNotificationChannel(ch)
+        }
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_START_INTERVIEW_ID, interviewId)
+            putExtra(EXTRA_START_DURATION_SEC, durationSec)
+        }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        val pi = PendingIntent.getActivity(this, 1001, intent, piFlags)
+        val notif = NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(com.example.mindstagewatch.R.drawable.ic_launcher_foreground)
+            .setContentTitle("심박 측정 요청")
+            .setContentText("면접 #$interviewId • ${durationSec / 60}분 측정 시작")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .addAction(0, "시작", pi)
+            .build()
+        nm.notify(2001, notif)
+    }
+
+    private fun showStopNotification(interviewId: Long) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "ms_watch_ctrl"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(channelId, "MindStage Control", NotificationManager.IMPORTANCE_HIGH)
+            nm.createNotificationChannel(ch)
+        }
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_STOP_REQUEST, true)
+            putExtra(EXTRA_START_INTERVIEW_ID, interviewId)
+        }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        val pi = PendingIntent.getActivity(this, 2002, intent, piFlags)
+        val notif = NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(com.example.mindstagewatch.R.drawable.ic_launcher_foreground)
+            .setContentTitle("심박 측정 종료")
+            .setContentText("면접 #$interviewId 측정 종료")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .addAction(0, "종료", pi)
+            .build()
+        nm.notify(2002, notif)
     }
 
     private fun getPrefs() =
@@ -104,8 +169,13 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         private const val KEY_DEVICE_SECRET = "device_secret"
 
         const val ACTION_REQUEST_HEALTH_DATA = "request_health_data"
+        const val ACTION_STOP_HEALTH_DATA = "stop_health_data"
+        const val EXTRA_START_INTERVIEW_ID = "extra_start_interview_id"
+        const val EXTRA_START_DURATION_SEC = "extra_start_duration_sec"
+        const val EXTRA_STOP_REQUEST = "extra_stop_request"
         private const val DEFAULT_DURATION_SEC = 20 * 60L // 20분
     }
 }
+
 
 

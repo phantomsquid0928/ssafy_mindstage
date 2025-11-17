@@ -87,6 +87,36 @@ public class FirebasePushService {
       throw ApiException.of(HttpStatus.INTERNAL_SERVER_ERROR, "FCM 전송에 실패했습니다.");
     }
   }
+
+  public void sendStopRequest(Long userId, Long interviewId) {
+    String token = getToken(userId);
+    if (token == null || token.isBlank()) {
+      throw new IllegalStateException("해당 유저의 FCM 토큰이 없습니다. userId=" + userId);
+    }
+
+    Message message = Message.builder()
+        .setToken(token)
+        .putData("action", "stop_health_data")
+        .putData("interviewId", String.valueOf(interviewId))
+        .build();
+
+    try {
+      String response = firebaseMessaging.send(message);
+      log.info("[FCM] 건강데이터 종료 푸시 전송 완료 - userId={}, response={}", userId, response);
+    } catch (FirebaseMessagingException e) {
+      if (e.getMessagingErrorCode() == MessagingErrorCode.UNREGISTERED
+          || e.getMessagingErrorCode() == MessagingErrorCode.INVALID_ARGUMENT) {
+        log.warn("[FCM] 저장된 토큰이 만료/무효 - userId={}, code={}", userId, e.getMessagingErrorCode());
+        deleteToken(userId);
+        throw ApiException.of(HttpStatus.GONE, "저장된 FCM 토큰이 만료되어 제거되었습니다.");
+      }
+      log.error("[FCM] 건강데이터 종료 푸시 전송 실패 - userId={}", userId, e);
+      throw ApiException.of(HttpStatus.INTERNAL_SERVER_ERROR, "FCM 전송에 실패했습니다.");
+    } catch (Exception e) {
+      log.error("[FCM] 건강데이터 종료 푸시 전송 실패 - userId={}", userId, e);
+      throw ApiException.of(HttpStatus.INTERNAL_SERVER_ERROR, "FCM 전송에 실패했습니다.");
+    }
+  }
 }
 
 
