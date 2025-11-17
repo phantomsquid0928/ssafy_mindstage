@@ -51,7 +51,8 @@ public class SecurityConfig {
     configuration.setAllowedOriginPatterns(List.of(
         "https://mindstage.duckdns.org",
         "http://localhost:3000",
-        "http://localhost:5173"
+        "http://localhost:5173",
+        "https://www.metarequest.shop"
     ));
     configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
     configuration.setAllowedHeaders(Arrays.asList("*"));
