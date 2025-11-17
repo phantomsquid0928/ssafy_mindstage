@@ -16,38 +16,28 @@ if (!API_BASE_URL) {
   throw new Error('VITE_API_BASE_URL 환경 변수가 설정되지 않았습니다.');
 }
 
-// accessToken을 메모리에 안전하게 저장 (XSS 공격 방지)
+// accessToken을 메모리에만 저장 (XSS 공격 완벽 방지)
+// localStorage 사용 안 함 - refreshToken 쿠키로 자동 재발급
 let accessTokenMemory: string | null = null;
 
 // accessToken 관리 함수들
 export const tokenManager = {
   getToken: (): string | null => {
-    // 메모리에 토큰이 있으면 메모리에서 반환
-    if (accessTokenMemory) {
-      return accessTokenMemory;
-    }
-    // 없으면 localStorage에서 가져와서 메모리에 캐싱 (페이지 새로고침 대응)
-    const token = localStorage.getItem('accessToken');
-    if (token) {
-      accessTokenMemory = token;
-    }
-    return token;
+    return accessTokenMemory;
   },
   
   setToken: (token: string): void => {
     accessTokenMemory = token;
-    // 페이지 새로고침 시에도 로그인 유지를 위해 localStorage에도 저장
-    // 보안이 더 중요한 경우 localStorage 저장을 제거하고 메모리만 사용 가능
-    localStorage.setItem('accessToken', token);
+    // localStorage 저장 제거 - 메모리만 사용 (XSS 완벽 방어)
   },
   
   removeToken: (): void => {
     accessTokenMemory = null;
-    localStorage.removeItem('accessToken');
+    // localStorage 정리도 제거 (사용하지 않음)
   },
   
   hasToken: (): boolean => {
-    return accessTokenMemory !== null || localStorage.getItem('accessToken') !== null;
+    return accessTokenMemory !== null;
   },
 };
 
@@ -180,6 +170,23 @@ async function apiRequest<T>(
     return data;
   } catch (error) {
     throw error;
+  }
+}
+
+// 토큰 초기화 (페이지 로드 시 자동으로 토큰 받아오기)
+export async function initializeAuth(): Promise<boolean> {
+  // 이미 메모리에 토큰이 있으면 초기화 불필요
+  if (tokenManager.hasToken()) {
+    return true;
+  }
+  
+  try {
+    // refreshToken 쿠키로 자동으로 accessToken 재발급
+    const newAccessToken = await refreshAccessToken();
+    return !!newAccessToken;
+  } catch (error) {
+    // refreshToken도 만료된 경우 (재로그인 필요)
+    return false;
   }
 }
 
