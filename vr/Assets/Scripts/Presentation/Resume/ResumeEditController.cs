@@ -166,8 +166,10 @@ public class ResumeEditController : MonoBehaviour
             var go = Instantiate(answerRowPrefab, answersContent);
             go.name = q.id; // 편집 시 매칭 용이
 
-            go.transform.Find("Number").GetComponent<TMP_Text>().text = q.number;
-            go.transform.Find("Question").GetComponent<TMP_Text>().text = q.text;
+            var goHeader = go.transform.Find("Header");
+
+            goHeader.transform.Find("Number").GetComponent<TMP_Text>().text = q.number;
+            goHeader.transform.Find("Question").GetComponent<TMP_Text>().text = q.text;
 
             var input = go.transform.Find("Input_Answer").GetComponent<TMP_InputField>();
 

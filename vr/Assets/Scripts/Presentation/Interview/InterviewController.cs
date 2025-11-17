@@ -632,7 +632,7 @@ namespace App.Presentation.Interview
         // 서버에 “이 질문의 답변이 s3Key로 업로드됨” 등록
         async Task NotifyAnswerUploadedAsync(int questionId, string s3Key)
         {
-            string path = "/api/Interview/related";
+            string path = "/api/Interview/reply";
             var url = App.Infra.HttpClientBase.BaseUrl + path;
 
             var body = JsonUtility.ToJson(new RelatedReq { questionId = questionId, s3Key = s3Key });
@@ -943,8 +943,8 @@ namespace App.Presentation.Interview
         {
             if (!clip) return;
 
-            var src = askAudio ?? GetComponent<AudioSource>();
-            if (!src) return;
+            var src = askAudio ?? voiceSource ?? GetComponent<AudioSource>();
+            if (!src) { Debug.LogWarning("[Interview] No AudioSource found."); return; }
 
             // 준비
             src.Stop();
