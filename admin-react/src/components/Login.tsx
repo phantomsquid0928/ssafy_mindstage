@@ -25,7 +25,7 @@ export default function Login({ onLoginSuccess }: LoginProps) {
         }
         
         localStorage.setItem('accessToken', response.data.accessToken);
-        setMessage({ text: '로그인 성공!', type: 'success' });
+        setMessage({ text: '로그인 성공!', type: 'success' as const });
         
         setTimeout(() => {
           onLoginSuccess();
@@ -34,7 +34,7 @@ export default function Login({ onLoginSuccess }: LoginProps) {
     } catch (error) {
       setMessage({
         text: `로그인 실패: ${error instanceof Error ? error.message : '알 수 없는 오류'}`,
-        type: 'error',
+        type: 'error' as const,
       });
     }
   };

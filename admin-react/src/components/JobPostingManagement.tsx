@@ -17,7 +17,7 @@ import type {
 
 export default function JobPostingManagement() {
   // Context에서 기업 데이터 가져오기
-  const { companies, error: companiesError } = useCompanies();
+  const { companies, error: companiesError, clearError } = useCompanies();
   const [jobPostings, setJobPostings] = useState<JobPosting[]>([]);
   const [companyId, setCompanyId] = useState<number | ''>('');
   const [part, setPart] = useState<JobPart | ''>('');
@@ -33,6 +33,14 @@ export default function JobPostingManagement() {
   // Context에서 발생한 에러가 있으면 표시
   const displayMessage = message || companiesError;
 
+  // 메시지 초기화 핸들러 (로컬 message와 Context error 모두 처리)
+  const handleClearMessage = () => {
+    setMessage(null);
+    if (companiesError) {
+      clearError();
+    }
+  };
+
   // 채용 공고 목록 로드
   const loadJobPostings = async () => {
     try {
@@ -41,7 +49,7 @@ export default function JobPostingManagement() {
     } catch (error) {
       setMessage({
         text: `채용 공고 목록 로드 실패: ${error instanceof Error ? error.message : '알 수 없는 오류'}`,
-        type: 'error',
+        type: 'error' as const,
       });
     }
   };
@@ -81,7 +89,7 @@ export default function JobPostingManagement() {
     if (!file) return;
 
     if (file.type !== 'application/pdf') {
-      setMessage({ text: 'PDF 파일만 업로드 가능합니다.', type: 'error' });
+      setMessage({ text: 'PDF 파일만 업로드 가능합니다.', type: 'error' as const });
       e.target.value = '';
       return;
     }
@@ -105,7 +113,7 @@ export default function JobPostingManagement() {
     } catch (error) {
       setMessage({
         text: `파일 업로드 실패: ${error instanceof Error ? error.message : '알 수 없는 오류'}`,
-        type: 'error',
+        type: 'error' as const,
       });
       setFileUploadInfo('');
       e.target.value = '';
@@ -118,14 +126,14 @@ export default function JobPostingManagement() {
     e.preventDefault();
 
     if (!companyId || !part) {
-      setMessage({ text: '모든 필수 항목을 입력하세요', type: 'error' });
+      setMessage({ text: '모든 필수 항목을 입력하세요', type: 'error' as const });
       return;
     }
 
     // 질문 유효성 검사
     const validQuestions = questions.filter((q) => q.question && q.limit >= 10);
     if (validQuestions.length === 0) {
-      setMessage({ text: '최소 1개 이상의 유효한 질문이 필요합니다.', type: 'error' });
+      setMessage({ text: '최소 1개 이상의 유효한 질문이 필요합니다.', type: 'error' as const });
       return;
     }
 
@@ -147,7 +155,7 @@ export default function JobPostingManagement() {
 
     try {
       await registerJobPosting(requestData);
-      setMessage({ text: '채용 공고 등록 성공!', type: 'success' });
+      setMessage({ text: '채용 공고 등록 성공!', type: 'success' as const });
       // 폼 초기화
       setCompanyId('');
       setPart('');
@@ -160,7 +168,7 @@ export default function JobPostingManagement() {
     } catch (error) {
       setMessage({
         text: `채용 공고 등록 실패: ${error instanceof Error ? error.message : '알 수 없는 오류'}`,
-        type: 'error',
+        type: 'error' as const,
       });
     }
   };
@@ -168,7 +176,7 @@ export default function JobPostingManagement() {
   return (
     <div className="card">
       <h2>채용 공고 관리</h2>
-      <Message message={displayMessage} onClear={() => setMessage(null)} />
+      <Message message={displayMessage} onClear={handleClearMessage} />
 
       <h3 style={{ marginTop: '20px', marginBottom: '15px' }}>채용 공고 등록</h3>
       <form onSubmit={handleSubmit}>

@@ -7,6 +7,7 @@ interface CompanyContextType {
   loading: boolean;
   error: Message | null;
   refreshCompanies: () => Promise<void>;
+  clearError: () => void;
 }
 
 const CompanyContext = createContext<CompanyContextType | undefined>(undefined);
@@ -20,6 +21,11 @@ export function CompanyProvider({ children }: CompanyProviderProps) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Message | null>(null);
+
+  // Context 에러 초기화
+  const clearError = () => {
+    setError(null);
+  };
 
   // 기업 목록 로드
   const refreshCompanies = async () => {
@@ -53,6 +59,7 @@ export function CompanyProvider({ children }: CompanyProviderProps) {
         loading,
         error,
         refreshCompanies,
+        clearError,
       }}
     >
       {children}

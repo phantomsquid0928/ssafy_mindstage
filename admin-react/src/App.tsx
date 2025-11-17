@@ -17,6 +17,21 @@ export default function App() {
     }
   }, []);
 
+  // 토큰 만료 이벤트 리스너 등록
+  useEffect(() => {
+    const handleTokenExpired = () => {
+      // 사용자에게 알림 없이 자연스럽게 로그아웃 처리
+      localStorage.removeItem('accessToken');
+      setIsLoggedIn(false);
+    };
+
+    window.addEventListener('auth:tokenExpired', handleTokenExpired);
+
+    return () => {
+      window.removeEventListener('auth:tokenExpired', handleTokenExpired);
+    };
+  }, []);
+
   // 로그인 성공 처리
   const handleLoginSuccess = () => {
     setIsLoggedIn(true);
