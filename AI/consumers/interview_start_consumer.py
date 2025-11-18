@@ -40,6 +40,7 @@ def _sanitize_payload(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
 async def handle_interview_start(payload: Dict[str, Any]) -> "InterviewResponse":
     """Validate payload and invoke the internal s1 logic."""
     from test_updated import InterviewInput, s1  # 로컬 임포트로 순환 참조 방지
+    from models.prompt_version import use_prompt_version
 
     sanitized = _sanitize_payload(payload)
     try:
@@ -48,7 +49,8 @@ async def handle_interview_start(payload: Dict[str, Any]) -> "InterviewResponse"
         logger.error("Invalid payload for InterviewInput: %s", exc)
         raise
 
-    response = await s1(interview_input)
+    with use_prompt_version("v2"):
+        response = await s1(interview_input)
     logger.info(
         "Interview start processed successfully (status=%s, talkers=%s)",
         response.status,
