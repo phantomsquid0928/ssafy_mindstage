@@ -26,6 +26,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 @RequiredArgsConstructor
@@ -212,13 +214,21 @@ public class ResumeServiceImpl implements ResumeService {
     log.info("[ResumeService-V2] Resume 및 Answer 저장 완료 - resumeId={}",
         savedResume.getResumeId());
 
-    // 4. Kafka 메시지 발행 (Interview 생성 등 후속 작업)
-    interviewStartKafkaProducer.sendResumeCreated(
-        savedResume.getResumeId(),
-        userId,
-        resumeRequestDto.jobPostingId()
-    );
-
-    log.info("[ResumeService-V2] 자소서 등록 완료 - Kafka 메시지 발행");
+    // 4. Kafka 메시지 발행 (커밋 이후 실행 보장)
+    Long resumeId = savedResume.getResumeId();
+    Long jobPostingId = resumeRequestDto.jobPostingId();
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+        @Override
+        public void afterCommit() {
+          log.info("[ResumeService-V2] 트랜잭션 커밋 완료 - Kafka 메시지 발행 준비");
+          interviewStartKafkaProducer.sendResumeCreated(resumeId, userId, jobPostingId);
+          log.info("[ResumeService-V2] 자소서 등록 완료 - Kafka 메시지 발행");
+        }
+      });
+    } else {
+      log.warn("[ResumeService-V2] 활성 트랜잭션이 없어 즉시 Kafka 발행");
+      interviewStartKafkaProducer.sendResumeCreated(resumeId, userId, jobPostingId);
+    }
   }
 }
