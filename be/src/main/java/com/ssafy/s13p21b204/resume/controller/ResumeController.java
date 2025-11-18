@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "자소서", description = "자소서 관련 API")
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/resume")
+@RequestMapping("/api")
 public class ResumeController {
 
   private final ResumeService resumeService;
@@ -93,7 +93,7 @@ public class ResumeController {
           )
       )
   })
-  @PostMapping("/register")
+  @PostMapping("/resume/register")
   public ResponseEntity<ApiResult<Void>> createResume(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
       @Valid @RequestBody ResumeRequestDto resumeRequestDto) {
@@ -120,7 +120,7 @@ public class ResumeController {
           )
       )
   })
-  @GetMapping("/me")
+  @GetMapping("/resume/me")
   public ResponseEntity<ApiResult<List<ResumeResponseDto>>> me(@AuthenticationPrincipal UserPrincipal userPrincipal) {
     return ResponseEntity.ok(ApiResult.success(resumeService.getResumes(userPrincipal.getUserId())));
   }
@@ -162,7 +162,7 @@ public class ResumeController {
           )
       )
   })
-  @GetMapping("/{resumeId}")
+  @GetMapping("/resume/{resumeId}")
   public ResponseEntity<ApiResult<ResumeDetailWrapperDto>> getResume(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
       @Parameter(description = "자소서 ID", example = "1", required = true)
@@ -198,12 +198,24 @@ public class ResumeController {
           )
       )
   })
-  @DeleteMapping("/{resumeId}")
+  @DeleteMapping("/resume/{resumeId}")
   public ResponseEntity<ApiResult<Void>> deleteResume(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
       @Parameter(description = "자소서 ID", example = "1", required = true)
       @PathVariable Long resumeId) {
     resumeService.deleteResume(userPrincipal.getUserId(), resumeId);
+    return ResponseEntity.ok(ApiResult.success(null));
+  }
+
+  @Operation(
+      summary = "자소서 & 답변 등록 (kafka)",
+      description = "기존에 동작하던 자소서 & 답변 등록 로직을 개선한 방식으로 등록됩니다."
+  )
+  @PostMapping("/v2/resume/register")
+  public ResponseEntity<ApiResult<Void>> registerResume(
+      @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @Valid @RequestBody ResumeRequestDto resumeRequestDto){
+    resumeService.registerResumeByKafka(userPrincipal.getUserId(),resumeRequestDto);
     return ResponseEntity.ok(ApiResult.success(null));
   }
 }
