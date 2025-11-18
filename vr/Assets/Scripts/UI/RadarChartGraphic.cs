@@ -109,6 +109,7 @@ public class RadarChartGraphic : Graphic
             var pts = new List<Vector2>(N);
             for (int i = 0; i < N; i++)
             {
+                if (my[i] <= 0f) my[i] = 1f;
                 float t = Mathf.Clamp01(my[i] / Mathf.Max(1f, max));
                 pts.Add(PointAt(i, t));
             }
@@ -196,6 +197,7 @@ public class RadarChartGraphic : Graphic
             _labelRefs[i].text = (axisLabels != null && axisLabels.Length > i) ? axisLabels[i] : $"L{i + 1}";
             _labelRefs[i].fontSize = labelFontSize;
             _labelRefs[i].color = labelColor;
+            _labelRefs[i].rectTransform.sizeDelta = new Vector2(100f, 50f);
             if (labelFont) _labelRefs[i].font = labelFont;
         }
         SetVerticesDirty();

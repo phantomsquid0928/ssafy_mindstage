@@ -13,7 +13,6 @@ public class VrTmpDropdown : TMP_Dropdown
     {
         // 원래 TMP_Dropdown이 하던 동작 먼저 수행
         var go = base.CreateDropdownList(template);
-        Debug.Log(go.name);
 
         // 1) Canvas 정렬 값 다시 세팅
         var canvas = go.GetComponent<Canvas>();
