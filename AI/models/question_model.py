@@ -9,7 +9,7 @@
 LangChain + LLM이 설정되어 있으면 해당 경로를 사용하며,
 사용 불가할 경우 규칙 기반의 결정적 생성기로 합리적인 질문을 만든다.
 """
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import os
 import re
 from threading import Lock
@@ -17,6 +17,9 @@ import time
 import logging
 import requests
 from pathlib import Path
+
+from .s1_logic_v2 import build_s1_prompt_payload, PromptPayload
+from .prompt_version import get_prompt_version
 
 logger = logging.getLogger(__name__)
 
@@ -943,6 +946,45 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     
     qna_text, qna_analysis = (qna, []) if isinstance(qna, str) else _flatten_qna(qna)
 
+    role_name = (
+        context.get("role")
+        or context.get("role_name")
+        or os.getenv("DEFAULT_INTERVIEW_ROLE", "developer")
+    )
+    tech_flag = (
+        context.get("tech_potential")
+        or context.get("techPotential")
+        or context.get("tech_flag")
+        or os.getenv("DEFAULT_TECH_POTENTIAL", "")
+    )
+
+    prompt_version = (
+        (context.get("prompt_version") if isinstance(context, dict) else None)
+        or get_prompt_version()
+        or os.getenv("S1_PROMPT_VERSION", "")
+    )
+    prompt_payload: Optional[PromptPayload] = None
+    if (
+        isinstance(prompt_version, str)
+        and prompt_version.strip().lower() == "v2"
+        and jd_text
+        and str(jd_text).strip()
+    ):
+        try:
+            prompt_payload = build_s1_prompt_payload(
+                jd_text=str(jd_text),
+                resume_text=str(resume_text),
+                qna_text=str(qna_text),
+                resume_analysis=resume_analysis,
+                qna_analysis=qna_analysis,
+                n_required=max(1, n_questions),
+                tech_flag=str(tech_flag) if tech_flag else None,
+                role_name=str(role_name),
+            )
+            logger.info("S1 v2 프롬프트 적용 (source=%s).", "context" if context.get("prompt_version") else "global")
+        except Exception as exc:
+            logger.warning("S1 v2 프롬프트 구성 실패로 기본 템플릿을 사용합니다: %s", exc)
+
     # 총 BERT 분석 시간을 로깅
     bert_total_time = time.perf_counter() - t_bert_start
     logger.info(f"Total BERT analysis time: {bert_total_time:.3f}s")
@@ -990,6 +1032,10 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         resume=resume_text,
         qna=qna_text,
     )
+
+    if prompt_payload:
+        system_prompt = prompt_payload.system
+        formatted_user = prompt_payload.user
 
     # --- LOG_ANNOTATED 설정에 따른 확장 로깅 ---
     try:
@@ -1041,34 +1087,10 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         try:
             llm = _get_llama_instance()
 
-            # 지시형 모델에 적합한 채팅 스타일 프롬프트 구성
-            # 프롬프트 설명: 아래 system_prompt는 한국어 NCS 질문 생성 규칙을 상세히 안내한다.
-            # user_prompt는 JD/이력서/QnA 요약을 제공하며 n개의 질문 생성을 지시한다.
-            system_prompt = (
-                "당신은 경험 많은 NCS(국가직무능력표준) 기반 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
-                "규칙:\n"
-                "- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
-                "- 한 줄에 한 개의 질문만 작성합니다.\n"
-                "- 서론/결론/설명/면책 조항/날짜 언급(예: 오늘 날짜, 특정 기준일)은 금지합니다.\n"
-                "- 각 질문은 문장 말미에 물음표를 포함합니다.\n"
-                "- 5가지 NCS 역량 영역을 고르게 다루세요:\n"
-                "  1. 직무수행능력 (Job_Competency): 기술적 역량, 문제해결\n"
-                "  2. 의사소통능력 (Communication): 대화, 발표, 경청\n"
-                "  3. 팀워크 및 리더십 (Teamwork_Leadership): 협업, 갈등해결, 리더십\n"
-                "  4. 도덕성/윤리성 (Integrity): 윤리, 책임감, 전문성\n"
-                "  5. 적응력/유연성 (Adaptability): 변화대응, 학습능력, 스트레스 관리\n"
-            )
-            user_prompt = (
-                f"Job description (JD):\n{jd_text}\n\n"
-                f"Resume snippets:\n{resume_text}\n\n"
-                f"Previous Q&A (recent first):\n{qna_text}\n\n"
-                f"Produce {n_questions} questions tailored to the JD and resume.\n"
-                f"질문들이 서로 다른 NCS 역량 영역을 다루도록 하세요."
-            )
-
+            # v2 프롬프트 또는 기본 프롬프트를 그대로 사용해 로컬 LLM을 호출
             messages = [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
+                {"role": "user", "content": formatted_user},
             ]
 
             # 지시문 준수를 높이기 위해 llama-cpp chat completion 사용
@@ -1089,7 +1111,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
             if _korean_ratio(text) < 0.3:
                 strict_messages = [
                     {"role": "system", "content": system_prompt + "\n(주의: 반드시 한국어로만 작성)"},
-                    {"role": "user", "content": user_prompt + "\n출력은 한국어만 사용하세요."},
+                    {"role": "user", "content": formatted_user + "\n출력은 한국어만 사용하세요."},
                 ]
                 t_call2 = time.perf_counter()
                 result2 = llm.create_chat_completion(
