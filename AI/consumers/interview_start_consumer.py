@@ -34,6 +34,9 @@ def _sanitize_payload(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
     # Empty string should be treated as None for optional fields
     if not payload.get("latest_wav_file_url"):
         payload["latest_wav_file_url"] = None
+    interview_id = payload.get("interview_id")
+    if interview_id is not None:
+        payload["interview_id"] = str(interview_id)
     return payload
 
 
