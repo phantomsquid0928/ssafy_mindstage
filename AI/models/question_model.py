@@ -1022,7 +1022,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         "1) 이미 물어본 주제는 반복하지 말고, 필요 시 한 번의 심층 질문만 허용\n"
         "2) 부족한 NCS 역량(intent)을 우선 탐색\n"
         "3) 각 질문은 150자 이내, 반드시 '?'로 끝남\n"
-        "4) 출력에는 괄호/라벨을 포함하지 않음"
+        "4) 질문 본문에는 '(의도: ...)', '(감정: ...)' 등 메타 주석이나 괄호 설명을 절대 넣지 말 것"
     )
 
     # 실제 데이터로 user_prompt를 채운다
