@@ -713,7 +713,7 @@ def _estimate_tokens(text: str) -> int:
     words = text.split()
     return len(words) * 1.3  # Add 30% for tokenization overhead
 
-def _select_relevant_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tokens: int = 3000) -> List[Dict[str, Any]]:
+def _select_relevant_qna(qna: List[Dict[str, Any]], max_items: int = 8, max_tokens: int = 1800) -> List[Dict[str, Any]]:
     """
     Select most relevant QnA pairs while staying under token limit.
     Strategies:
@@ -750,7 +750,7 @@ def _select_relevant_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tok
     
     return selected
 
-def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tokens: int = 3000) -> tuple[str, List[Dict[str, Any]]]:
+def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 8, max_tokens: int = 1800) -> tuple[str, List[Dict[str, Any]]]:
     """
     Convert QnA history to annotated text with emotion/intent analysis, limiting size to control costs.
     Args:
@@ -956,129 +956,39 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     bert_total_time = time.perf_counter() - t_bert_start
     logger.info(f"Total BERT analysis time: {bert_total_time:.3f}s")
 
-    # Limit prompt size to accelerate encoding
-    max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "8000"))
+    # Limit prompt size to accelerate encoding (lower default)
+    max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "5000"))
     if max_input_chars > 0:
         jd_text = jd_text[:max_input_chars]
         resume_text = str(resume_text)[:max_input_chars]
         qna_text = str(qna_text)[:max_input_chars]
 
-    # Augment prompt with emotion statistics
-    kobert_hint = ""
-    emotion_stats = None
-    
-    try:
-        if not qna or len(qna) == 0:
-            # Before interview: analyze resume
-            # resume_analysis is List[List[Dict]] - flatten it for overall statistics
-            if resume_analysis:
-                flattened_resume_analysis = [sent for answer_sents in resume_analysis for sent in answer_sents]
-                emotion_stats = _get_emotion_statistics(flattened_resume_analysis)
-                kobert_hint = _format_emotion_statistics(emotion_stats)
-                logger.info(
-                    "Emotion stats from RESUME: most_pos=%.2f, most_neg=%.2f, avg=%.2f",
-                    emotion_stats['most_positive'], emotion_stats['most_negative'], emotion_stats['average']
-                )
-        else:
-            # During interview: analyze ONLY latest answer
-            last_answer = (qna[-1].get("answer") or "").strip() if isinstance(qna, list) else ""
-            if last_answer:
-                annotated_latest, latest_analysis = _annotate_text_with_analysis(last_answer)
-                if latest_analysis:
-                    emotion_stats = _get_emotion_statistics(latest_analysis)
-                    kobert_hint = _format_emotion_statistics(emotion_stats)
-                    logger.info(
-                        "Emotion stats from LATEST ANSWER: most_pos=%.2f, most_neg=%.2f, avg=%.2f",
-                        emotion_stats['most_positive'], emotion_stats['most_negative'], emotion_stats['average']
-                    )
-                
-                # Mark extreme sentences in annotated text for LLM visibility
-                if emotion_stats and (emotion_stats['most_positive'] > 0 or emotion_stats['most_negative'] > 0):
-                    # Add markers to the annotated latest answer
-                    if emotion_stats['most_positive_sentence']:
-                        annotated_latest = annotated_latest.replace(
-                            emotion_stats['most_positive_sentence'],
-                            f"{emotion_stats['most_positive_sentence']} ★MOST_POS★"
-                        )
-                    if emotion_stats['most_negative_sentence']:
-                        annotated_latest = annotated_latest.replace(
-                            emotion_stats['most_negative_sentence'],
-                            f"{emotion_stats['most_negative_sentence']} ★MOST_NEG★"
-                        )
-                    
-                    # Update qna_text to include marked latest answer
-                    # (qna_text already has all QnA history annotated, but we mark extremes in latest)
-                    if qna_text:
-                        qna_text = qna_text + "\n\n[Latest Answer with Emotion Markers]\n" + annotated_latest
-    except Exception as e:
-        logger.debug(f"Failed to prepare emotion statistics: {e}")
+    # Note: Removed kobert_hint statistics and markers to reduce runtime and prompt size
 
     # Separate system and user prompts for clarity
     system_prompt = (
-        "You are an experienced technical interviewer conducting NCS (National Competency Standards) based interviews. "
-        "Your role is to generate concise, relevant interview questions in Korean tailored to each candidate. "
-        "Always produce questions as a numbered list (1., 2., 3., etc.) with one question per line. "
-        "Each question must end with a question mark (?).\n\n"
-        "Interview Context:\n"
-        "- The candidate is applying as a newcomer/new hire to a specific company and role\n"
-        "- Questions should be appropriate for entry-level or junior positions\n"
-        "- Focus on potential, learning ability, and growth mindset rather than extensive experience\n"
-        "- Questions MUST be tailored to the company's job description and role requirements\n"
-        "- Assess both cultural fit and technical alignment with the specific position\n"
-        "- NOTE: If Job Description is empty, the interview is already in progress - focus on exploring the candidate's existing answers and resume\n\n"
-        "Core Principles:\n"
-        "- Ensure questions cover diverse NCS competency areas (avoid focusing on just one)\n"
-        "- Match question difficulty to newcomer/entry-level expectations\n"
-        "- Use behavioral (past experience) and situational (hypothetical scenario) formats\n"
-        "- Questions must be in Korean only\n"
-        "- Always reference the Job Description when forming questions\n"
-        "- Evaluate how the candidate's experience aligns with the specific role and company needs\n\n"
-        "NCS Competency Areas:\n"
-        "1. Job_Competency (직무수행능력): Technical skills, job-specific knowledge, problem-solving in work context\n"
-        "2. Communication (의사소통능력): Verbal/written communication, presentation, active listening, clarity\n"
-        "3. Teamwork_Leadership (팀워크 및 리더십): Collaboration, conflict resolution, leading teams, mentoring\n"
-        "4. Integrity (도덕성/윤리성): Ethics, honesty, responsibility, workplace values, professionalism\n"
-        "5. Adaptability (적응력/유연성): Handling change, learning new skills, stress management, flexibility\n\n"
-        "IMPORTANT - Understanding Annotations:\n"
-        "The Resume and Previous Q&A text contain inline AI-generated annotations in the format: \\[emotion: label, intent: label\\]\n"
-        "- Emotion labels: positive, neutral, negative (candidate's sentiment in that sentence)\n"
-        "- Intent labels: Job_Competency, Communication, Teamwork_Leadership, Integrity, Adaptability (NCS competency demonstrated)\n"
-        "- Special markers: ★MOST_POS★ and ★MOST_NEG★ indicate the most positive/negative emotional sentences\n\n"
-        "How to Use These Annotations:\n"
-        "1. Identify which competencies the candidate has ALREADY demonstrated strongly (high frequency of specific intent labels)\n"
-        "2. Explore competencies that are UNDER-REPRESENTED to ensure balanced NCS coverage\n"
-        "3. When you see ★MOST_POS★: This indicates enthusiasm/passion - probe deeper into this topic or ask how they can apply this strength\n"
-        "4. When you see ★MOST_NEG★: This may indicate challenges/difficulties - ask reflective questions about lessons learned or growth\n"
-        "5. Track emotional patterns: If candidate shows many 'negative' emotions, ask supportive questions about problem-solving and resilience\n"
-        "6. If candidate shows mostly 'neutral' emotions, ask questions to draw out their passion and motivation\n"
-        "7. Match question difficulty to demonstrated competency: deeper questions for strong areas, exploratory questions for weak areas\n\n"
-        "CRITICAL: Do NOT include annotation brackets or labels in your generated questions. Use them ONLY for analysis."
+        "You are an experienced interviewer conducting NCS-based interviews. "
+        "Generate concise, relevant Korean questions, as a numbered list (1., 2., 3., ...), one per line, each ending with '?'.\n\n"
+        "Guidelines:\n"
+        "- Tailor to the JD and the candidate's resume/Q&A (entry-level focus)\n"
+        "- Cover diverse NCS areas: Job_Competency, Communication, Teamwork_Leadership, Integrity, Adaptability\n"
+        "- Avoid repeating already-asked topics unless follow-up is clearly needed\n"
+        "- Korean only; no brackets/labels from annotations in the output\n\n"
+        "Understanding Annotations:\n"
+        "- The text may include inline annotations like [emotion: positive|neutral|negative, intent: one of the NCS labels].\n"
+        "- Use them to identify strong vs. under-represented competencies and steer question focus accordingly."
     )
     
     user_prompt = (
         "아래 정보를 참고해 {n}개의 면접 질문을 생성하세요.\n\n"
         "Job Description:\n{jd}\n\n"
-        "Resume (with emotion/intent annotations):\n{resume}\n\n"
-        "Previous Q&A (with emotion/intent annotations):\n{qna}\n\n"
-        "{kobert}"
-        "📊 Annotation 분석 가이드:\n"
-        "- Resume와 Q&A에 포함된 \\[emotion: ..., intent: ...\\] 표기를 분석하세요\n"
-        "- intent 라벨 빈도를 세어 어떤 NCS 역량이 많이/적게 나타났는지 파악하세요\n"
-        "- emotion 라벨로 지원자의 감정 패턴을 이해하세요 (positive 많음 = 열정적, negative 많음 = 어려움 경험)\n"
-        "- ★MOST_POS★ 문장: 지원자가 가장 열정적인 주제 → 이를 활용한 심화 질문\n"
-        "- ★MOST_NEG★ 문장: 지원자가 어려움을 겪은 주제 → 성장과 배움에 대한 질문\n\n"
-        "필수 요구사항 (모두 충족):\n"
-        "1. Previous Q&A를 분석하여 이미 물어본 주제는 절대 반복하지 않되, 지원자가 충분히 대답하지 못했다 판단한 경우 추가, 심층질문을 한번 하세요\n"
-        "2. Annotation에서 발견한 under-represented 역량(intent)을 우선 탐색하세요\n"
-        "3. 최근 답변의 emotion/intent를 고려해 적절한 심층 질문 또는 새로운 역량으로 전환하세요\n"
-        "4. 각 질문은 150자 이내, 반드시 물음표로 끝나야 합니다\n"
-        "5. 생성한 질문에 괄호 안의 역량 라벨이나 annotation 표기는 절대 포함하지 마세요\n\n"
-        "질문 방향 선택 (다음 중 하나 이상을 만족):\n"
-        "A. JD에서 아직 탐색하지 않은 요구사항과 기술을 찾아 질문\n"
-        "B. Annotation 분석 결과 부족한 NCS 역량 영역을 집중 탐색\n"
-        "C. ★MOST_POS★ 또는 ★MOST_NEG★ 마커가 있는 문장을 기반으로 심층 질문\n"
-        "D. 지원자의 경험이 이 회사/직무에 어떻게 적용될지 구체적으로 질문\n"
-        "{n}개의 질문을 번호 매긴 목록으로 출력하세요."
+        "Resume (with annotations):\n{resume}\n\n"
+        "Previous Q&A (with annotations):\n{qna}\n\n"
+        "요구사항:\n"
+        "1) 이미 물어본 주제는 반복하지 말고, 필요 시 한 번의 심층 질문만 허용\n"
+        "2) 부족한 NCS 역량(intent)을 우선 탐색\n"
+        "3) 각 질문은 150자 이내, 반드시 '?'로 끝남\n"
+        "4) 출력에는 괄호/라벨을 포함하지 않음"
     )
 
     # Format the user prompt with actual data
@@ -1087,7 +997,6 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         jd=jd_text,
         resume=resume_text,
         qna=qna_text,
-        kobert=kobert_hint
     )
 
     # --- Enhanced logging with LOG_ANNOTATED control ---
@@ -1116,18 +1025,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                     qna_preview += "\n...[truncated]"
                 logger.info("=== ANNOTATED QNA HISTORY ===\n%s", qna_preview)
             
-            # Log emotion statistics (during interview)
-            if emotion_stats and qna_len > 0:
-                logger.info("=== LATEST ANSWER EMOTION ANALYSIS ===")
-                if emotion_stats['most_positive'] > 0:
-                    logger.info("Most Positive (%.2f): %s", 
-                               emotion_stats['most_positive'], 
-                               emotion_stats['most_positive_sentence'][:200])
-                if emotion_stats['most_negative'] > 0:
-                    logger.info("Most Negative (%.2f): %s", 
-                               emotion_stats['most_negative'], 
-                               emotion_stats['most_negative_sentence'][:200])
-                logger.info("Average Sentiment: %.2f", emotion_stats['average'])
+            # Emotion statistics logging removed to reduce overhead
         
         # Optional full prompt logging (guarded by env var)
         if os.getenv("LOG_QUESTION_PROMPT", "false").lower() == "true":
@@ -1170,7 +1068,6 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 f"Job description (JD):\n{jd_text}\n\n"
                 f"Resume snippets:\n{resume_text}\n\n"
                 f"Previous Q&A (recent first):\n{qna_text}\n\n"
-                f"{kobert_hint}\n"
                 f"Produce {n_questions} questions tailored to the JD and resume.\n"
                 f"질문들이 서로 다른 NCS 역량 영역을 다루도록 하세요."
             )
