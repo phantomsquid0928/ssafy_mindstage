@@ -10,6 +10,7 @@ LangChain + LLM이 설정되어 있으면 해당 경로를 사용하며,
 사용 불가할 경우 규칙 기반의 결정적 생성기로 합리적인 질문을 만든다.
 """
 from typing import Dict, Any, List, Optional
+import json
 import os
 import re
 from threading import Lock
@@ -18,7 +19,7 @@ import logging
 import requests
 from pathlib import Path
 
-from .s1_logic_v2 import build_s1_prompt_payload, PromptPayload
+from .s1_develop_v2 import build_s1_prompt_payload, PromptPayload
 from .prompt_version import get_prompt_version
 
 logger = logging.getLogger(__name__)
@@ -823,6 +824,22 @@ def _parse_interviewer_types_output(text: str, n: int) -> List[int]:
     return types
 
 
+def _generate_resume_summary_via_llm(system_prompt: str, user_prompt: str) -> Optional[Dict[str, Any]]:
+    """LLM을 호출해 JSON 형태의 이력서 요약을 생성한다."""
+    try:
+        raw = _chat_completion_via_gms([
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ])
+        if not raw:
+            return None
+        summary = json.loads(raw)
+        return summary if isinstance(summary, dict) else None
+    except Exception as exc:
+        logger.warning("Resume summary generation failed: %s", exc)
+        return None
+
+
 def determine_interviewer_types(questions: List[str], jd: str, qna_history: List[Dict[str, Any]] | None = None) -> List[int]:
     """
     여러 질문에 대한 면접관 타입을 한 번에 산출한다.
@@ -1022,7 +1039,8 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         "1) 이미 물어본 주제는 반복하지 말고, 필요 시 한 번의 심층 질문만 허용\n"
         "2) 부족한 NCS 역량(intent)을 우선 탐색\n"
         "3) 각 질문은 150자 이내, 반드시 '?'로 끝남\n"
-        "4) 질문 본문에는 '(의도: ...)', '(감정: ...)' 등 메타 주석이나 괄호 설명을 절대 넣지 말 것"
+        "4) 질문 본문에는 '(의도: ...)', '(감정: ...)' 등 메타 주석이나 괄호 설명을 절대 넣지 말 것\n"
+        "5) 면접관이 힌트를 주는 듯한 상세 지시(예: 계량 수치 제시, 답변 구조 안내, 특정 키워드 나열)는 피하고 자연스럽게 묻기"
     )
 
     # 실제 데이터로 user_prompt를 채운다
@@ -1036,6 +1054,12 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     if prompt_payload:
         system_prompt = prompt_payload.system
         formatted_user = prompt_payload.user
+        summary_payload = _generate_resume_summary_via_llm(
+            prompt_payload.summary_system,
+            prompt_payload.summary_user,
+        )
+        if summary_payload:
+            context["t1_summary"] = summary_payload
 
     # --- LOG_ANNOTATED 설정에 따른 확장 로깅 ---
     try:

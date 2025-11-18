@@ -108,6 +108,8 @@ async def consume_start_events(stop_event: asyncio.Event) -> None:
                 logger.warning("Skipping message without payload: %s", message)
                 continue
             interview_id = message.get("interviewId") or payload.get("interview_id")
+            if interview_id and isinstance(payload, dict):
+                payload.setdefault("interview_id", interview_id)
             try:
                 response = await handle_interview_start(payload)
                 result_msg = _build_result_message(
