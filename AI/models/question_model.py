@@ -785,63 +785,98 @@ def _parse_numbered_list(text: str) -> List[str]:
     return items
 
 
-def determine_interviewer_type(question: str, jd: str, qna_history: List[Dict[str, Any]] = None) -> int:
+
+def _parse_interviewer_types_output(text: str, n: int) -> List[int]:
+    """Parse a model output into a list of 0/1 types of length n.
+    Accepts formats like "0 1 1 0", "0,1,1,0", or lines with digits.
+    Fills missing with 1 (friendly) if fewer than n parsed.
     """
-    Determine the interviewer type for a given question.
-    Returns: 0 for strict, 1 for friendly
+    # Find all 0/1 digits in order
+    digits = re.findall(r"[01]", text)
+    types: List[int] = [int(d) for d in digits[:n]]
+    while len(types) < n:
+        types.append(1)
+    return types
+
+
+def determine_interviewer_types(questions: List[str], jd: str, qna_history: List[Dict[str, Any]] | None = None) -> List[int]:
     """
+    Determine interviewer types for multiple questions at once.
+    Returns a list of length len(questions) with 0=strict, 1=friendly.
+    """
+    if not questions:
+        return []
+
+    # Fast heuristic path if no LLM configured
     if not _HAS_LANGCHAIN or not os.getenv("OPENAI_API_KEY"):
-        # Fallback logic without LangChain
-        question_lower = question.lower()
-        # Default to strict (0) for technical/performance questions
-        if any(word in question_lower for word in ['technical', 'explain', 'how did you', 'performance', 'challenging']):
-            return 0
-        # Default to friendly (1) for behavioral/motivation questions
-        return 1
+        types: List[int] = []
+        for q in questions:
+            ql = (q or "").lower()
+            if any(w in ql for w in ["technical", "explain", "how did you", "performance", "challenging"]):
+                types.append(0)
+            else:
+                types.append(1)
+        return types
 
-    prompt = (
-        "Given this interview question and context, determine if a strict (formal, professional) "
-        "or friendly (warm, encouraging) interviewer would be more appropriate.\n\n"
-        "Question: {question}\n"
-        "Job Description: {jd}\n"
-        "Previous responses: {history}\n\n"
-        "Consider:\n"
-        "1. Technical questions often need formality (strict)\n"
-        "2. Behavioral questions benefit from warmth (friendly)\n"
-        "3. Past nervous responses suggest need for friendly approach\n"
-        "4. Strong technical answers allow for more formal follow-up\n\n"
-        "Respond with only a single number:\n"
-        "0 - for strict/formal interviewer\n"
-        "1 - for friendly/warm interviewer"
-    )
-
+    # Prepare context
     history_text = ""
     if qna_history:
-        last_qa = qna_history[-1] if qna_history else None
-        if last_qa:
-            history_text = f"Last answer: {last_qa.get('answer', '')}"
+        last_qa = qna_history[-1]
+        history_text = f"Last answer: {last_qa.get('answer', '')}"
 
-    template = PromptTemplate(input_variables=["question", "jd", "history"], template=prompt)
+    # Try LangChain chat first
     llm = _get_openai_chat()
     if llm is not None:
-        chain = LLMChain(llm=llm, prompt=template)
         try:
-            result = chain.run(question=question, jd=jd, history=history_text)
-            return int(result.strip())
-        except Exception:
-            pass
-    # Fallback: direct GMS chat
+            # Avoid importing langchain message classes; pass raw strings instead if supported
+            sys_msg = (
+                "You output only a sequence of 0/1 digits (no words). Each digit corresponds to the interviewer style for the numbered question in order. "
+                "0=strict, 1=friendly. Output exactly N digits separated by spaces or commas."
+            )
+            q_block = "\n".join(f"{i+1}) {q}" for i, q in enumerate(questions))
+            jd_block = jd if (jd and jd.strip()) else "[JD not provided]"
+            user_msg = (
+                f"Job Description:\n{jd_block}\n\n"
+                f"Previous responses:\n{history_text}\n\n"
+                f"Questions ({len(questions)}):\n{q_block}\n\n"
+                f"Respond with exactly {len(questions)} digits (0 or 1) in order."
+            )
+            # Use _chat_completion_via_gms-compatible format even when llm is available, for consistency
+            out = _chat_completion_via_gms([
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": user_msg},
+            ])
+            return _parse_interviewer_types_output(out, len(questions))
+        except Exception as e:
+            logger.debug(f"LangChain batch interviewer type failed: {e}")
+
+    # Fallback to GMS direct chat
     try:
-        system = "You are to output only a single digit (0 or 1) based on the instruction."
-        user = template.template.format(question=question, jd=jd, history=history_text)  # type: ignore
+        sys_msg = (
+            "You output only a sequence of 0/1 digits (no extra text). Each digit corresponds to the interviewer style for the numbered question in order. "
+            "0=strict, 1=friendly. Output exactly N digits separated by spaces or commas."
+        )
+        q_block = "\n".join(f"{i+1}) {q}" for i, q in enumerate(questions))
+        jd_block = jd if (jd and jd.strip()) else "[JD not provided]"
+        user_msg = (
+            f"Job Description:\n{jd_block}\n\n"
+            f"Previous responses:\n{history_text}\n\n"
+            f"Questions ({len(questions)}):\n{q_block}\n\n"
+            f"Respond with exactly {len(questions)} digits (0 or 1) in order."
+        )
         out = _chat_completion_via_gms([
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_msg},
         ])
-        return int(out.strip())
+        return _parse_interviewer_types_output(out, len(questions))
     except Exception as e:
-        logger.warning(f"Interviewer type via GMS fallback failed: {e}")
-        return 1  # Default to friendly on error
+        logger.warning(f"Batch interviewer types via GMS failed: {e}")
+        # Final fallback: heuristic per question
+        types: List[int] = []
+        for q in questions:
+            ql = (q or "").lower()
+            types.append(0 if any(w in ql for w in ["technical", "explain", "how did you", "performance", "challenging"]) else 1)
+        return types
 
 def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 3) -> List[str]:
     """

@@ -249,9 +249,15 @@ async def _extract_jd_text_from_presigned_url(presigned_url: str) -> str:
             except Exception as e:
                 logger.warning(f"Failed to cleanup JD file {local_path}: {e}")
 
-async def text_to_speech(text: str, lang: str = 'en') -> str:
+async def text_to_speech(text: str, lang: str = 'en', talker: int = 0) -> str:
     """
     Convert text to speech. In test mode, generate a silent WAV stub.
+    
+    Args:
+        text: Text to convert to speech
+        lang: Language code (not used for GMS TTS)
+        talker: Interviewer type (0: strict/male, 1: friendly/female)
+    
     Returns: path to temporary wav file
     """
     try:
@@ -278,10 +284,14 @@ async def text_to_speech(text: str, lang: str = 'en') -> str:
             "Content-Type": "application/json",
             "Authorization": f"Bearer {GMS_KEY}"
         }
+        # Select voice based on talker type
+        # 0: strict interviewer -> echo (male voice)
+        # 1: friendly interviewer -> nova (female voice)
+        voice = "echo" if talker == 0 else "nova"
         payload = {
             "model": "gpt-4o-mini-tts",
             "input": text,
-            "voice": "echo",
+            "voice": voice,
             "response_format": "mp3"
         }
         start_tts = time.perf_counter()
@@ -289,7 +299,7 @@ async def text_to_speech(text: str, lang: str = 'en') -> str:
         response.raise_for_status()
         with open(temp_file, "wb") as f:
             f.write(response.content)
-        logger.info(f"GMS TTS generated in {time.perf_counter() - start_tts:.3f}s -> {temp_file}")
+        logger.info(f"GMS TTS generated with voice '{voice}' in {time.perf_counter() - start_tts:.3f}s -> {temp_file}")
         return temp_file
     except Exception as e:
         logger.exception(f"TTS generation failed: {e}")
@@ -463,19 +473,27 @@ def _build_context(jd_text: str, resume_list: List[ResumeQAItem], qna_history: L
         "qna": qna_history,
     }
 
-async def _generate_and_upload_tts_for_questions(questions: List[str], upload_urls: List[str]):
-    """Generate TTS for questions and upload to provided pre-signed URLs in order."""
+async def _generate_and_upload_tts_for_questions(questions: List[str], upload_urls: List[str], talker_types: List[int]):
+    """Generate TTS for questions and upload to provided pre-signed URLs in order.
+    
+    Args:
+        questions: List of questions to generate TTS for
+        upload_urls: List of pre-signed URLs to upload to
+        talker_types: List of talker types (0: strict/male, 1: friendly/female) for each question
+    """
     provided_urls = upload_urls or []
     for idx, question in enumerate(questions):
         if idx >= len(provided_urls):
             logger.info(f"No upload URL provided for question {idx+1}; skipping TTS upload")
             continue
         upload_url = provided_urls[idx]
-        logger.info(f"Uploading TTS for Q{idx+1} to: {upload_url}")
+        # Get talker type for this question (default to 0 if not provided)
+        talker = talker_types[idx] if idx < len(talker_types) else 0
+        logger.info(f"Uploading TTS for Q{idx+1} (talker={talker}) to: {upload_url}")
         tts_file = None
         try:
             # Generate Korean TTS to match Korean questions
-            tts_file = await text_to_speech(question, lang='ko')
+            tts_file = await text_to_speech(question, lang='ko', talker=talker)
             logger.info(
                 f"TTS: generated file at {tts_file}, exists={os.path.exists(tts_file) if tts_file else False}"
             )
@@ -578,14 +596,29 @@ async def s1(input_data: InterviewInput):
         if not questions:
             raise HTTPException(status_code=500, detail="Failed to generate questions")
         
+        # Determine interviewer type for ALL questions in a single batch call
+        try:
+            from .models.question_model import determine_interviewer_types
+            talker_types = determine_interviewer_types(questions, jd_text, qna_history)
+            # Ensure length matches
+            if len(talker_types) != len(questions):
+                logger.warning("S1: interviewer_types length mismatch; falling back to random for remaining")
+                import random
+                while len(talker_types) < len(questions):
+                    talker_types.append(random.randint(0, 1))
+            logger.info("S1: Determined interviewer types per question: %s", talker_types)
+        except Exception as e:
+            # If the batch determination fails, fall back to random per question
+            import random
+            talker_types = [random.randint(0, 1) for _ in questions]
+            logger.warning(f"S1: interviewer_type batch determination unavailable; using random types: {talker_types}. Error: {e}")
+        
         # Generate and upload TTS files. If multiple questions are generated,
         # we'll upload up to the number of provided URLs (in order).
-        await _generate_and_upload_tts_for_questions(questions, provided_urls)
+        await _generate_and_upload_tts_for_questions(questions, provided_urls, talker_types)
         
         # Store generated questions
         generated_questions = questions
-        # Generate talker types (0: strict, 1: friendly)
-        talker_types = _generate_talker_types(len(generated_questions))
             
         return InterviewResponse(
             status="success",
@@ -638,13 +671,14 @@ async def s2(input_data: InterviewInput):
         if not questions:
             raise HTTPException(status_code=500, detail="Failed to generate questions")
         
+        # Generate talker types (0: strict, 1: friendly) BEFORE TTS generation
+        talker_types = _generate_talker_types(len(questions))
+        
         # Generate and upload TTS files
-        await _generate_and_upload_tts_for_questions(questions, provided_urls)
+        await _generate_and_upload_tts_for_questions(questions, provided_urls, talker_types)
         
         # Store generated questions
         generated_questions = questions
-        # Generate talker types (0: strict, 1: friendly)
-        talker_types = _generate_talker_types(len(generated_questions))
             
         return InterviewResponse(
             status="success",
