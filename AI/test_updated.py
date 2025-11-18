@@ -72,6 +72,7 @@ sys.path.append(str(Path(__file__).parent))
 from models.question_model import generate_questions_from_context
 from models.analysis_service import compute_intent_scores_and_emotion_labels, generate_final_report
 from models.prompt_version import get_prompt_version
+from models.cache_service import store_resume_summary
 from consumers.interview_start_consumer import consume_start_events
 
 # 요청/응답 모델 정의
@@ -91,6 +92,7 @@ class ResumeQAItem(BaseModel):
     content: Optional[str] = None
 
 class InterviewInput(BaseModel):
+    interview_id: Optional[str] = None
     jd_presigned_url: Optional[str] = None  # JD PDF/이미지 프리사인드 URL (s1에서만 사용)
     resume: List[ResumeQAItem]
     qna_history: List[Dict[str, str]] = []  # {question, answer} 형태의 이력
@@ -552,6 +554,30 @@ async def _generate_and_upload_tts_for_questions(questions: List[str], upload_ur
             if not TTS_DEBUG_KEEP_LATEST and tts_file and os.path.exists(tts_file):
                 os.remove(tts_file)
 
+
+async def _cache_resume_summary(
+    *,
+    interview_id: Optional[str],
+    summary_payload: Optional[Dict[str, Any]],
+    questions: List[str],
+) -> None:
+    """P1 요약 정보를 Redis에 저장한다."""
+    if not summary_payload:
+        return
+    if not interview_id:
+        logger.warning("resumeSummaryInfo 생성 완료, 그러나 interview_id가 없어 캐시에 저장하지 않습니다.")
+        return
+
+    ttl = 1200  # 20 minutes
+    envelope = {
+        "resumeSummaryInfo": summary_payload,
+        "initialQuestions": questions,
+    }
+    try:
+        await store_resume_summary(interview_id, envelope, ttl_seconds=ttl)
+    except Exception as exc:
+        logger.warning("Redis 저장 실패(key=interview:%s:p1_summary): %s", interview_id, exc)
+
 def _generate_talker_types(n: int) -> List[int]:
     import random
     return [random.randint(0, 1) for _ in range(n)]
@@ -627,11 +653,21 @@ async def s1(input_data: InterviewInput):
         # 다음 질문 생성
         start_llm = time.perf_counter()
         questions = await generate_questions_async(context, n_questions=n_questions)
+        if not questions:
+            raise HTTPException(status_code=500, detail="Failed to generate questions")
+
+        # Q1은 고정된 인사 질문으로 단순화
+        questions[0] = "자기소개 부탁드립니다."
+
+        await _cache_resume_summary(
+            interview_id=input_data.interview_id,
+            summary_payload=context.get("t1_summary"),
+            questions=questions,
+        )
+
         logger.info(f"LLM: generated {len(questions)} question(s) in {time.perf_counter() - start_llm:.3f}s")
         for q in questions:
             logger.info(f"Generated question: {q}")
-        if not questions:
-            raise HTTPException(status_code=500, detail="Failed to generate questions")
         
         # 모든 질문에 대해 한 번에 면접관 타입 계산
         try:
