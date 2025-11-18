@@ -1,6 +1,7 @@
 package com.ssafy.s13p21b204.report.service;
 
 import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewResponse;
+import com.ssafy.s13p21b204.heartBeat.dto.HeartbeatQuestionAvgDto;
 import com.ssafy.s13p21b204.report.dto.ReportResponseDetailDto;
 import com.ssafy.s13p21b204.report.dto.ReportResponseSummaryDto;
 import java.util.List;
@@ -29,4 +30,10 @@ public interface ReportService {
    * @param reportId 리포트 ID
    */
   void deleteReport(Long userId, String reportId);
+
+  /**
+   * reportId만으로 질문별 평균 심박 데이터를 조회한다.
+   * 내부에서 reportId -> interviewId를 해석해 HeartbeatService에 위임한다.
+   */
+  List<HeartbeatQuestionAvgDto> getQuestionHeartbeatAvg(Long userId, String reportId);
 }

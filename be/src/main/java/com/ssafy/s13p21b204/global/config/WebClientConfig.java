@@ -21,11 +21,13 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public class WebClientConfig {
 
-    @Value("${ai.fastapi.base-url:http://localhost:8000}")
+    // 환경변수 AI_FASTAPI_BASE_URL > application.* (ai.fastapi.base-url) > 기본값 순서로 적용
+    @Value("${AI_FASTAPI_BASE_URL:${ai.fastapi.base-url:http://localhost:8000}}")
     private String fastApiBaseUrl;
 
     @Bean
     public WebClient fastApiWebClient() {
+        log.info("[WebClient] FastAPI baseUrl: {}", fastApiBaseUrl);
         // 커넥션 풀 설정
         ConnectionProvider connectionProvider = ConnectionProvider.builder("fastapi-pool")
             .maxConnections(100)              // 최대 커넥션 수

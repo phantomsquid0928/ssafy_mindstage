@@ -2,7 +2,7 @@ package com.ssafy.s13p21b204.heartBeat.controller;
 
 import com.ssafy.s13p21b204.global.util.ApiResult;
 import com.ssafy.s13p21b204.heartBeat.dto.HeartbeatBatchRequestDto;
-import com.ssafy.s13p21b204.heartBeat.dto.HeartbeatResponseDto;
+import com.ssafy.s13p21b204.heartBeat.dto.HeartbeatQuestionAvgDto;
 import com.ssafy.s13p21b204.heartBeat.service.HeartbeatService;
 import com.ssafy.s13p21b204.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
@@ -83,6 +83,19 @@ public class HeartBeatController {
       @Valid @RequestBody HeartbeatBatchRequestDto request) {
     heartbeatService.saveHeartbeatBatch(request);
     return ResponseEntity.ok(ApiResult.success(null));
+  }
+
+  @Operation(
+      summary = "인터뷰 기반 자동 매핑",
+      description = "인터뷰의 질문/답변 생성 시각과 심박 데이터를 이용해 자동으로 구간을 추론하여 통계를 반환합니다."
+  )
+  @GetMapping("/map-by-interview/{interviewId}")
+  public ResponseEntity<ApiResult<List<HeartbeatQuestionAvgDto>>> mapByInterview(
+      @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @PathVariable Long interviewId
+  ) {
+    List<HeartbeatQuestionAvgDto> mapped = heartbeatService.mapBpmByInterview(interviewId);
+    return ResponseEntity.ok(ApiResult.success(mapped));
   }
 
 }
