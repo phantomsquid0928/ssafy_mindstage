@@ -84,17 +84,25 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
         Api.setUuidProvider { deviceUuid() }
         Api.setDeviceSecretProvider { prefs.getString(KEY_DEVICE_SECRET, null) }
 
-        // 디바이스 시크릿 없을 때만 토큰 커밋 (중복 방지)
-        if (prefs.getString(KEY_DEVICE_SECRET, null).isNullOrBlank()) {
-            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-                if (task.isSuccessful) {
-                    val t = task.result
-                    if (!t.isNullOrBlank()) {
+        // 앱 시작 시 토큰 동기화: 토큰 변경, 시크릿 없음, 마지막 커밋 오래됨이면 서버에 커밋
+        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+            if (task.isSuccessful) {
+                val t = task.result
+                if (!t.isNullOrBlank()) {
+                    val savedToken = prefs.getString(KEY_FCM_TOKEN, null)
+                    val lastCommitAt = prefs.getLong(KEY_LAST_COMMIT_AT, 0L)
+                    val now = System.currentTimeMillis()
+                    val stale = now - lastCommitAt > 6L * 60L * 60L * 1000L // 6시간
+                    val needCommit = (savedToken != t) || prefs.getString(KEY_DEVICE_SECRET, null).isNullOrBlank() || stale
+                    if (needCommit) {
                         CoroutineScope(Dispatchers.IO).launch {
                             try {
                                 val res = Api.galaxy.commitFcmToken(
                                     TokenCommitRequest(uuid = deviceUuid(), token = t)
                                 )
+                                // 성공 시 토큰/시크릿 저장
+                                prefs.edit().putString(KEY_FCM_TOKEN, t).apply()
+                                prefs.edit().putLong(KEY_LAST_COMMIT_AT, System.currentTimeMillis()).apply()
                                 res.data?.deviceSecret?.let { secret ->
                                     prefs.edit().putString(KEY_DEVICE_SECRET, secret).apply()
                                     Api.setDeviceSecretProvider { secret }
@@ -314,6 +322,8 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
     companion object {
         private const val KEY_INTERVIEW_ID = "interview_id"
         private const val KEY_DEVICE_SECRET = "device_secret"
+        private const val KEY_FCM_TOKEN = "fcm_token"
+        private const val KEY_LAST_COMMIT_AT = "last_commit_at"
         // Service action constants
         const val ACTION_START = "com.example.mindstagewatch.START"
         const val ACTION_STOP_AND_POST = "com.example.mindstagewatch.STOP_AND_POST"
