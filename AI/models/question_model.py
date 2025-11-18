@@ -23,6 +23,10 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+# Suppress verbose HuggingFace HTTP debug logs
+logging.getLogger("urllib3.connectionpool").setLevel(logging.WARNING)
+logging.getLogger("transformers.tokenization_utils_base").setLevel(logging.WARNING)
+
 # Normalize credentials and base URL for GMS API gateway
 if os.getenv("GMS_KEY") and not os.getenv("OPENAI_API_KEY"):
     os.environ["OPENAI_API_KEY"] = os.environ["GMS_KEY"]
@@ -922,8 +926,35 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     resume = context.get("resume") or context.get("resume_text") or []
     qna = context.get("qna") or context.get("qna_history") or []
 
-    resume_text, resume_analysis = (resume, []) if isinstance(resume, str) else _flatten_resume(resume)
+    # Track total BERT analysis time for this request
+    t_bert_start = time.perf_counter()
+
+    # Only analyze resume if we have NO QnA history (i.e., s1 - start of interview)
+    # In s2 (during interview), skip resume analysis to save processing time
+    if not qna or len(qna) == 0:
+        # s1: analyze resume since we don't have interview responses yet
+        resume_text, resume_analysis = (resume, []) if isinstance(resume, str) else _flatten_resume(resume)
+    else:
+        # s2: skip resume analysis, just format as plain text (no BERT calls)
+        if isinstance(resume, str):
+            resume_text, resume_analysis = resume, []
+        else:
+            # Simple text formatting without analysis
+            parts = []
+            for item in resume:
+                if isinstance(item, dict):
+                    if "question" in item and "answer" in item:
+                        parts.append(f"Q: {item['question']}\nA: {item['answer']}")
+                    else:
+                        for k, v in item.items():
+                            parts.append(f"{k}: {v}")
+            resume_text, resume_analysis = "\n".join(parts), []
+    
     qna_text, qna_analysis = (qna, []) if isinstance(qna, str) else _flatten_qna(qna)
+
+    # Log total BERT analysis time
+    bert_total_time = time.perf_counter() - t_bert_start
+    logger.info(f"Total BERT analysis time: {bert_total_time:.3f}s")
 
     # Limit prompt size to accelerate encoding
     max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "8000"))
