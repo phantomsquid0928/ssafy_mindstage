@@ -1,6 +1,7 @@
 package com.ssafy.s13p21b204.report.controller;
 
 import com.ssafy.s13p21b204.global.util.ApiResult;
+import com.ssafy.s13p21b204.heartBeat.dto.HeartbeatQuestionAvgDto;
 import com.ssafy.s13p21b204.report.dto.ReportResponseDetailDto;
 import com.ssafy.s13p21b204.report.dto.ReportResponseSummaryDto;
 import com.ssafy.s13p21b204.report.service.ReportService;
@@ -170,6 +171,21 @@ public class ReportController {
       @PathVariable String reportId) {
     reportService.deleteReport(userPrincipal.getUserId(), reportId);
     return ResponseEntity.ok(ApiResult.success(null));
+  }
+
+  @Operation(
+      summary = "질문별 평균 심박 조회(Report 기반)",
+      description = "reportId만으로 해당 인터뷰의 질문 구간별 평균 심박(BPM)을 반환합니다."
+  )
+  @GetMapping("/{reportId}/heartbeat/questions-avg")
+  public ResponseEntity<ApiResult<List<HeartbeatQuestionAvgDto>>> getQuestionHeartbeatAvg(
+      @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @Parameter(description = "레포트 ID", example = "507f1f77bcf86cd799439011", required = true)
+      @PathVariable String reportId
+  ) {
+    return ResponseEntity.ok(ApiResult.success(
+        reportService.getQuestionHeartbeatAvg(userPrincipal.getUserId(), reportId)
+    ));
   }
 
 }
