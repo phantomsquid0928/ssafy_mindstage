@@ -176,4 +176,42 @@ public class ResumeServiceImpl implements ResumeService {
       
       log.info("[ResumeService] 자소서 삭제 완료 ");
   }
+
+  @Override
+  @Transactional
+  public void registerResumeV2(Long userId, ResumeRequestDto resumeRequestDto) {
+        log.info("[ResumeService] 자소서 등록 시도 (Kafka 비동기 버전)");
+
+        // 채용공고 존재 여부 및 상태 확인
+        JobPosting jobPosting = jobPostingRepository.findById(resumeRequestDto.jobPostingId())
+            .orElseThrow(() -> {
+                log.warn("[ResumeService] 자소서 등록 실패 - 채용공고 없음");
+                return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.JOB_POSTING_NOT_FOUND);
+            });
+
+        if (!jobPosting.getStatus().equals(Status.ACTIVE)) {
+            log.warn("[ResumeService] 자소서 등록 실패 - 만료된 채용공고");
+            throw ApiException.of(HttpStatus.GONE, ErrorMessage.JOB_POSTING_EXPIRED);
+        }
+
+        // 자소서 생성 및 저장
+        Resume savedResume = resumeRepository.save(
+            Resume.builder()
+                .userId(userId)
+                .jobPosting(jobPosting)
+                .build()
+        );
+
+        eventPublisher.publishEvent(
+            new ResumeCreatedEvent(
+                savedResume.getResumeId(),
+                userId,
+                resumeRequestDto.jobPostingId(),
+                resumeRequestDto.answerRequestDtos()
+            )
+        );
+
+        log.info("[ResumeService] 자소서 등록 완료 (Kafka 비동기 버전) - resumeId={}, 백그라운드 처리 시작", 
+            savedResume.getResumeId());
+  }
 }

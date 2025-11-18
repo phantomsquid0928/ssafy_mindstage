@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "자소서", description = "자소서 관련 API")
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/resume")
+@RequestMapping("/api")
 public class ResumeController {
 
   private final ResumeService resumeService;
@@ -93,11 +93,78 @@ public class ResumeController {
           )
       )
   })
-  @PostMapping("/register")
+  @PostMapping("/resume/register")
   public ResponseEntity<ApiResult<Void>> createResume(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
       @Valid @RequestBody ResumeRequestDto resumeRequestDto) {
     resumeService.registerResume(userPrincipal.getUserId(), resumeRequestDto);
+    return ResponseEntity.ok(ApiResult.success(null));
+  }
+
+  @Operation(
+      summary = "자소서 & 답변 등록 (Kafka 비동기 버전)",
+      description = "자소서를 생성하여 저장하고, 각 문항에 대한 답변들을 저장합니다. Kafka를 통해 비동기로 면접 질문을 생성합니다."
+  )
+  @ApiResponses({
+      @ApiResponse(
+          responseCode = "200",
+          description = "자소서 등록 성공"
+      ),
+      @ApiResponse(
+          responseCode = "400",
+          description = """
+              • 채용공고 ID는 필수입니다.
+              • 채용공고 ID는 양수여야 합니다.
+              • 답변은 최소 1개 이상 필요합니다.
+              • 답변 내용은 필수입니다.
+              • 답변은 최대 N자까지 작성 가능합니다. (현재: M자) - N은 각 질문의 글자수 제한
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"답변은 최대 1000자까지 작성 가능합니다. (현재: 1234자)\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "410",
+          description = """
+              • 채용공고가 만료되었습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"채용공고가 만료되었습니다.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "422",
+          description = """
+              • 답변은 최소 10자 이상 작성해주세요.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"답변은 최소 10자 이상 작성해주세요.\"}"
+              )
+          )
+      ),
+      @ApiResponse(
+          responseCode = "404",
+          description = """
+              • 채용 공고를 찾을 수 없습니다.
+              • 해당 질문을 찾을 수 없습니다.
+              """,
+          content = @Content(
+              examples = @ExampleObject(
+                  value = "{\"success\": false, \"message\": \"채용 공고를 찾을 수 없습니다.\"}"
+              )
+          )
+      )
+  })
+  @PostMapping("/v2/resume/register")
+  public ResponseEntity<ApiResult<Void>> createResumeV2(
+      @AuthenticationPrincipal UserPrincipal userPrincipal,
+      @Valid @RequestBody ResumeRequestDto resumeRequestDto) {
+    resumeService.registerResumeV2(userPrincipal.getUserId(), resumeRequestDto);
     return ResponseEntity.ok(ApiResult.success(null));
   }
 
@@ -120,7 +187,7 @@ public class ResumeController {
           )
       )
   })
-  @GetMapping("/me")
+  @GetMapping("/resume/me")
   public ResponseEntity<ApiResult<List<ResumeResponseDto>>> me(@AuthenticationPrincipal UserPrincipal userPrincipal) {
     return ResponseEntity.ok(ApiResult.success(resumeService.getResumes(userPrincipal.getUserId())));
   }
@@ -162,7 +229,7 @@ public class ResumeController {
           )
       )
   })
-  @GetMapping("/{resumeId}")
+  @GetMapping("/resume/{resumeId}")
   public ResponseEntity<ApiResult<ResumeDetailWrapperDto>> getResume(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
       @Parameter(description = "자소서 ID", example = "1", required = true)
@@ -198,7 +265,7 @@ public class ResumeController {
           )
       )
   })
-  @DeleteMapping("/{resumeId}")
+  @DeleteMapping("/resume/{resumeId}")
   public ResponseEntity<ApiResult<Void>> deleteResume(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
       @Parameter(description = "자소서 ID", example = "1", required = true)
