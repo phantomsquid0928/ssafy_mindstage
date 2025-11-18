@@ -127,12 +127,14 @@ out/
 __pycache__/
 *.py[cod]
 *$py.class
+aihubshell
 
 # 가상환경
 .venv/
 venv/
 ENV/
 env/
+aienv/
 
 # 패키징/배포
 dist/
@@ -159,7 +161,6 @@ htmlcov/
 data/raw/
 data/interim/
 data/processed/
-models/
 checkpoints/
 runs/
 *.pt
@@ -167,3 +168,22 @@ runs/
 *.onnx
 *.ckpt
 *.h5
+
+*.csv
+*.wav
+*.zip
+
+############################################
+# 데이터/모델(대용량 산출물 예시)
+############################################
+kobert_emotion_model/
+kobert_emotion_model/
+kobert_intent_multilabel_model/
+csv_collection/
+/model_test/
+Code/
+ai/model_test/mistral-7b-instruct-v0.1.Q4_K_M.gguf
+ai/model_test/qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf
+ai/model_test/qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf
+
+model_test/
