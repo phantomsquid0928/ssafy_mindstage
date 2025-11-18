@@ -1,14 +1,14 @@
-"""Async analysis service for interview end (s3) endpoint.
+"""s3 엔드포인트용 비동기 분석 서비스.
 
-Computes:
-1. Intent scores (5 NCS competencies) averaged across all sentences
-2. Emotion labels for each sentence (uncertain=0, positive=1, negative=2)
-3. Overall report text combining scores, labels, and LLM analysis
+수행 내용:
+1. 모든 문장에 대한 5대 NCS 역량 점수(평균)
+2. 문장별 감정 라벨(uncertain=0, positive=1, negative=2)
+3. 점수/라벨/LLM 분석을 결합한 종합 리포트 텍스트
 
-This version is async-safe:
- - Models are loaded once and cached globally
- - Loading and inference run in thread pool executors to avoid blocking the event loop
- - Multiple concurrent requests share the same loaded models safely
+비동기 안전성:
+ - 모델은 한 번만 로드해 전역 캐시에 보관
+ - 로딩·추론은 스레드 풀에서 실행해 이벤트 루프 블로킹 방지
+ - 동시 요청도 동일 모델을 안전하게 공유
 """
 import logging
 from typing import Dict, Any, List, Tuple
@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 logger = logging.getLogger(__name__)
 
-# Global cache & lock for async-safe lazy loading
+# 비동기 안전한 지연 로딩을 위한 전역 캐시와 락
 _MODEL_CACHE: Dict[str, Any] = {}
 _MODEL_LOCK = asyncio.Lock()
 _EXECUTOR: ThreadPoolExecutor | None = None
@@ -27,13 +27,13 @@ _EXECUTOR: ThreadPoolExecutor | None = None
 def _get_executor() -> ThreadPoolExecutor:
     global _EXECUTOR
     if _EXECUTOR is None:
-        # Create a small pool; quantized models are light CPU tasks
+        # 양자화 모델은 CPU 부하가 적으므로 작은 풀을 사용
         _EXECUTOR = ThreadPoolExecutor(max_workers=int(os.getenv("ANALYSIS_WORKERS", "4")))
     return _EXECUTOR
 
 def _load_models_sync() -> Dict[str, Any]:
-    """Synchronous part: import and load models + tokenizer.
-    Returns a dict containing intent_model, emotion_model module refs, tokenizer, label_map.
+    """동기 방식으로 모델과 토크나이저를 로드한다.
+    intent_model, emotion_model, tokenizer, label_map을 담은 dict를 반환한다.
     """
     from . import intent_model as im
     from . import emotion_model as emo
@@ -57,7 +57,7 @@ def _load_models_sync() -> Dict[str, Any]:
     }
 
 async def _ensure_models_loaded() -> Dict[str, Any]:
-    """Async-safe lazy loader. Ensures models are loaded exactly once."""
+    """비동기 안전한 지연 로더. 모델을 단 한 번만 로드하도록 보장한다."""
     if _MODEL_CACHE:
         return _MODEL_CACHE
     async with _MODEL_LOCK:
@@ -76,7 +76,7 @@ async def _ensure_models_loaded() -> Dict[str, Any]:
         return _MODEL_CACHE
 
 def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]]) -> Tuple[Dict[str, int], List[int]]:
-    """Synchronous CPU-bound inference logic. Run in thread pool."""
+    """CPU 바운드 추론 로직(동기). 스레드 풀에서 실행."""
     im = cache["intent_mod"]
     emo = cache["emotion_mod"]
     model = cache["intent_model"]
@@ -92,19 +92,19 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
         if not answer:
             continue
         
-        # Process full answer at once using analyze_paragraph (more efficient)
-        # Intent analysis
+        # 전체 답변을 analyze_paragraph로 처리(효율적)
+        # 의도 분석
         try:
-            # analyze_paragraph returns list of per-sentence results
+            # analyze_paragraph는 문장별 결과 리스트를 반환
             intent_results = im.analyze_paragraph(model, tokenizer, answer, label_map)
             for result in intent_results:
-                # Aggregate probabilities for competency scoring
+                # 역량 점수 계산을 위해 확률 누적
                 probs = result['probabilities']
                 for idx, prob_val in enumerate(probs):
                     intent_probs_sum[label_map[idx]] += float(prob_val)
                 intent_count += 1
                 try:
-                    # Optional debug: log top-2 intents
+                    # 선택적 디버그: 상위 2개 의도를 로그로 출력
                     top2 = result.get('top2')
                     if top2:
                         logger.debug("Top-2 intents for sentence: %s", ", ".join(f"{lbl}={val:.2f}" for lbl, val in top2))
@@ -113,7 +113,7 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
         except Exception as e:
             logger.warning(f"Intent prediction failed for answer: {e}")
         
-        # Emotion analysis - pass full answer as list of sentences
+        # 감정 분석 - 답변을 문장 리스트로 전달
         try:
             sentences = emo.split_sentences(answer)
             sent_results, _ = emo.predict_sentences(sentences)
@@ -136,12 +136,12 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
     return scores, emotion_labels
 
 async def compute_intent_scores_and_emotion_labels(qna_history: List[Dict[str, str]]) -> tuple[Dict[str, int], List[int]]:
-    """Async entrypoint for computing intent scores and emotion labels.
+    """의도 점수와 감정 라벨을 계산하는 비동기 진입점.
 
     Returns:
       (scores, labels)
-        scores: dict competency -> 0-100 int
-        labels: list of emotion ints (0=uncertain, 1=positive, 2=negative)
+        scores: 역량명 -> 0-100 정수
+        labels: 감정 라벨 리스트(0=uncertain, 1=positive, 2=negative)
     """
     try:
         cache = await _ensure_models_loaded()
@@ -166,12 +166,12 @@ def generate_final_report(
     jd_text: str
 ) -> str:
     """
-    Generate a textual report combining scores, emotion labels, and LLM analysis.
+    점수·감정 라벨·LLM 분석을 결합해 텍스트 리포트를 생성한다.
     
-    Returns a string summary suitable for the 'report' field.
+    report 필드에 넣기 적합한 문자열 요약을 반환한다.
     """
     try:
-        # Build prompt for LLM (scores are now 0-5 scale)
+        # LLM 프롬프트 구성(점수는 0-5 스케일)
         scores_text = "\n".join(f"- {k}: {v}/5" for k, v in scores.items())
         
         emotion_summary = f"{len(emotion_labels)} sentences analyzed"
@@ -187,10 +187,10 @@ def generate_final_report(
             for qa in qna_history
         )
         
-        # Compute thresholds and indicators for LLM context (adjusted for 0-5 scale)
+        # 0-5 스케일에 맞춰 LLM 컨텍스트용 지표 계산
         avg_score = sum(scores.values()) / len(scores) if scores else 0
-        high_scores = [k for k, v in scores.items() if v >= 4]  # 4-5: high performance
-        low_scores = [k for k, v in scores.items() if v <= 2]   # 0-2: needs improvement
+        high_scores = [k for k, v in scores.items() if v >= 4]  # 4-5: 높은 역량
+        low_scores = [k for k, v in scores.items() if v <= 2]   # 0-2: 개선 필요
         
         emo_counts = {"uncertain": 0, "positive": 0, "negative": 0}
         if emotion_labels:
@@ -202,7 +202,7 @@ def generate_final_report(
         positive_ratio = emo_counts["positive"] / total_sents if total_sents > 0 else 0
         negative_ratio = emo_counts["negative"] / total_sents if total_sents > 0 else 0
         
-        # Build guidance for LLM based on thresholds (0-5 scale)
+        # 0-5 기준에 따라 LLM 안내 문구 작성
         performance_note = ""
         if avg_score >= 4.0:
             performance_note = "전반적으로 높은 역량 점수를 보임 (평균 4점 이상). 강점을 중심으로 긍정적 평가."
@@ -219,7 +219,8 @@ def generate_final_report(
         else:
             emotion_note = "감정적으로 중립적이고 안정적인 답변."
         
-        # Separate system and user prompts for clarity
+        # 프롬프트 설명: system_prompt는 NCS 신입 평가 원칙을 안내하고,
+        # user_prompt는 점수/감정/JD/QnA를 채워 450~500자 리포트를 요청한다.
         system_prompt = (
             "당신은 NCS(국가직무능력표준) 기반 면접 평가 전문가입니다. "
             "역량 점수, 감정 분석, 직무 설명을 종합하여 전문적이고 건설적인 면접 평가 보고서를 한국어로 작성합니다.\n\n"
@@ -270,14 +271,14 @@ def generate_final_report(
 2. **개선 영역**: 낮은 점수(2점 이하)를 받은 역량과 보완이 필요한 부분
 """
         
-        # Try using LLM with proper message structure
+        # 올바른 메시지 구조로 LLM 호출을 시도
         try:
             from . import question_model as qm
             llm = qm._get_openai_chat()
             if llm is None:
                 raise RuntimeError("Chat model unavailable")
             
-            # Use chat message format
+            # 채팅 메시지 포맷 사용
             from langchain.schema import SystemMessage, HumanMessage
             messages = [
                 SystemMessage(content=system_prompt),
@@ -290,7 +291,7 @@ def generate_final_report(
             return report
         except Exception as e:
             logger.warning(f"LLM report generation failed, using fallback: {e}")
-            # Fallback: basic text report
+            # 실패 시 기본 텍스트 리포트로 대체
             fallback_report = f"""
 면접 평가 보고서
 

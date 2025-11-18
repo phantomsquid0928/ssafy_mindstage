@@ -1,16 +1,13 @@
-"""Question generation helpers.
+"""질문 생성 헬퍼 모듈.
 
-This module provides a function to generate interview questions from a
-context that contains:
+이 모듈은 다음 요소를 포함하는 컨텍스트로부터 면접 질문을 생성한다:
 
 - jd: str
-- resume: list[dict]  -- example: [{"1_q": "Question text"}, {"1_a": "Answer text"}, ...]
-- qna: list[dict]     -- example: [{"question": "...", "answer": "..."}, ...]
+- resume: list[dict]  -- 예시: [{"1_q": "질문"}, {"1_a": "답변"}, ...]
+- qna: list[dict]     -- 예시: [{"question": "...", "answer": "..."}, ...]
 
-The implementation will attempt to use LangChain + an LLM if available and
-configured (e.g. OpenAI via environment variable). If LangChain or an API
-key are not available, it falls back to a deterministic, rule-based generator
-that produces reasonable starter questions.
+LangChain + LLM이 설정되어 있으면 해당 경로를 사용하며,
+사용 불가할 경우 규칙 기반의 결정적 생성기로 합리적인 질문을 만든다.
 """
 from typing import Dict, Any, List
 import os
@@ -23,46 +20,46 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# Suppress verbose HuggingFace HTTP debug logs
+# HuggingFace HTTP 디버그 로그 과다 출력 억제
 logging.getLogger("urllib3.connectionpool").setLevel(logging.WARNING)
 logging.getLogger("transformers.tokenization_utils_base").setLevel(logging.WARNING)
 
-# Normalize credentials and base URL for GMS API gateway
+# GMS API 게이트웨이용 자격 증명과 기본 URL 정규화
 if os.getenv("GMS_KEY") and not os.getenv("OPENAI_API_KEY"):
     os.environ["OPENAI_API_KEY"] = os.environ["GMS_KEY"]
 if not os.getenv("OPENAI_API_BASE"):
     os.environ["OPENAI_API_BASE"] = "https://gms.ssafy.io/gmsapi/api.openai.com/v1"
 
 def _korean_ratio(text: str) -> float:
-    """Approximate ratio of Korean Hangul characters in text."""
+    """주어진 텍스트에서 한글 비율을 대략 계산한다."""
     if not text:
         return 0.0
     hangul = sum(1 for ch in text if '\uac00' <= ch <= '\ud7a3')
     return hangul / max(1, len(text))
 
-# Try importing LangChain; keep module usable even if it's not installed.
+# LangChain 임포트를 시도하되, 미설치 환경에서도 모듈을 사용할 수 있도록 처리
 _HAS_LANGCHAIN = True
 _HAS_CHAT = True
 try:
     from langchain.prompts import PromptTemplate
     from langchain.chains import LLMChain
-    # Prefer chat models via LangChain for GMS compatibility
+    # GMS 호환을 위해 LangChain 기반의 챗 모델을 우선 사용
     try:
-        # Newer unified initializer
+        # 최신 통합 초기화 함수
         from langchain.chat_models import init_chat_model, ChatOpenAI  # type: ignore
     except Exception:
-        # Provider package fallback (for newer LangChain setups)
+        # 최신 LangChain 구성에서의 provider 패키지 대체
         try:
             from langchain_openai import ChatOpenAI  # type: ignore
             init_chat_model = None  # type: ignore
         except Exception:
-            # Legacy fallback (some versions exposed ChatOpenAI here)
+            # 구버전 호환: 해당 위치에 ChatOpenAI가 있었던 경우
             try:
                 from langchain.chat_models import ChatOpenAI  # type: ignore
                 init_chat_model = None  # type: ignore
             except Exception:
                 _HAS_CHAT = False
-    # Keep legacy LLM import available as a last resort (not preferred for GMS)
+    # GMS에 비권장되지만 최후 수단으로 레거시 LLM 임포트를 유지
     try:
         from langchain_community.llms import OpenAI  # type: ignore
     except Exception:
@@ -74,7 +71,7 @@ except Exception:
     _HAS_LANGCHAIN = False
     _HAS_CHAT = False
 
-# --- Singleton caches ---
+# --- 싱글톤 캐시 정의 ---
 _LLAMA_INSTANCE = None
 _LLAMA_LOCK = Lock()
 _OPENAI_LLM = None
@@ -82,7 +79,7 @@ _OPENAI_LOCK = Lock()
 _OPENAI_CHAT = None
 _OPENAI_CHAT_LOCK = Lock()
 
-# --- Optional KoBERT analysis (emotion + intent) ---
+# --- 선택적 KoBERT 분석(감정 + 의도) ---
 _KOBERT_ENABLE = os.getenv("KOBERT_ANALYSIS", "true").lower() == "true"
 _INTENT_CACHE = {
     "loaded": False,
@@ -93,10 +90,10 @@ _INTENT_CACHE = {
 _INTENT_LOCK = Lock()
 
 def _safe_analyze_emotion(text: str) -> Dict[str, Any] | None:
-    """Analyze sentiment (positive/neutral/negative) using KoBERT emotion model.
+    """KoBERT 감정 모델을 이용해 긍정/중립/부정을 분석한다.
 
-    Returns a dict like {label: str, probs: {positive: float, neutral: float, negative: float}}
-    or None on failure/disabled.
+    반환값은 {label: str, probs: {positive: float, neutral: float, negative: float}}
+    형태이며 실패하거나 비활성화된 경우 None을 반환한다.
     """
     if not _KOBERT_ENABLE or not text:
         try:
@@ -107,19 +104,19 @@ def _safe_analyze_emotion(text: str) -> Dict[str, Any] | None:
             pass
         return None
     try:
-        # Lazy import to avoid startup cost when disabled
+        # 비활성 상태에서 불필요한 초기 비용을 줄이기 위해 지연 임포트
         from . import emotion_model as emo
-        # Use sentence splitter for better stability
+        # 문장 분리기를 사용해 안정성을 높인다
         sents = emo.split_sentences(text) if hasattr(emo, "split_sentences") else [text]
         t_emo = time.perf_counter()
         sent_results, para = emo.predict_sentences(sents)  # type: ignore
         dur_emo = time.perf_counter() - t_emo
         if not para:
-            # Fallback: aggregate from first result
+            # 대체 경로: 첫 결과를 이용해 집계
             res = sent_results[0] if sent_results else None
             if not res:
                 return None
-            # map labels (uncertain -> neutral)
+            # 라벨 보정(uncertain -> neutral)
             probs = res.get("probs", {})
             out = {
                 "label": "neutral" if res.get("pred_label") in ("uncertain", "neutral") else res.get("pred_label"),
@@ -137,7 +134,7 @@ def _safe_analyze_emotion(text: str) -> Dict[str, Any] | None:
             except Exception:
                 pass
             return out
-        # Paragraph summary path
+        # 문단 단위 요약 경로
         plabel = para.get("paragraph_pred_label")
         probs = para.get("paragraph_probs", {})
         out = {
@@ -168,7 +165,7 @@ def _ensure_intent_loaded():
             return
         try:
             from . import intent_model as im
-            # Default paths in repo
+            # 저장소 내 기본 경로 설정
             repo_root = Path(__file__).resolve().parents[2]
             model_path = os.getenv(
                 "INTENT_MODEL_PATH",
@@ -198,13 +195,12 @@ def _ensure_intent_loaded():
             _INTENT_CACHE["loaded"] = False
 
 def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
-    """Analyze intent distribution using KoBERT intent model.
+    """KoBERT 의도 모델로 의도 분포를 분석한다.
 
-    Returns a dict like {top_label: str, confidence: float, probs: {label: score, ...}}
-    or None on failure/disabled.
+    {top_label: str, confidence: float, probs: {label: score, ...}} 형태의 딕셔너리를
+    반환하며, 실패하거나 비활성화되면 None을 반환한다.
     
-    Note: Now uses analyze_paragraph() for multi-sentence text instead of predict_intent()
-    for single sentences, which is more efficient.
+    참고: 단일 문장용 predict_intent() 대신 다문장 텍스트에 효율적인 analyze_paragraph()를 사용한다.
     """
     if not _KOBERT_ENABLE or not text:
         try:
@@ -224,15 +220,15 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
         label_map = _INTENT_CACHE["label_map"]
         
         t_int = time.perf_counter()
-        # Use analyze_paragraph for full text (handles sentence splitting internally)
+        # 전체 텍스트를 analyze_paragraph에 전달(내부적으로 문장 분리 처리)
         results = im.analyze_paragraph(model, tok, text, label_map)  # type: ignore
         dur_int = time.perf_counter() - t_int
         
-        # Aggregate results from all sentences to get overall intent
+        # 모든 문장 결과를 합쳐 전체 의도를 계산
         if not results or len(results) == 0:
             return None
         
-        # If single sentence, use its result directly
+        # 문장이 하나면 해당 결과만 사용
         if len(results) == 1:
             res = results[0]
             probs_map = {label_map[i]: float(res['probabilities'][i]) for i in range(len(res['probabilities']))}
@@ -243,7 +239,7 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
                 "top2": res['top2']
             }
         else:
-            # Multiple sentences: aggregate by averaging probabilities
+            # 여러 문장일 때는 확률 평균으로 집계
             num_labels = len(label_map)
             avg_probs = [0.0] * num_labels
             for res in results:
@@ -251,12 +247,12 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
                     avg_probs[i] += res['probabilities'][i]
             avg_probs = [p / len(results) for p in avg_probs]
             
-            # Find top label and confidence
+            # 최고 라벨과 신뢰도를 계산
             max_idx = avg_probs.index(max(avg_probs))
             pred_label = label_map[max_idx]
             conf = avg_probs[max_idx]
             
-            # Build top-2
+            # 상위 2개 항목 구성
             sorted_indices = sorted(range(num_labels), key=lambda i: avg_probs[i], reverse=True)
             top2 = [(label_map[i], avg_probs[i]) for i in sorted_indices[:2]]
             
@@ -277,10 +273,10 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
         return None
 
 def _analyze_sentence_with_models(sentence: str) -> Dict[str, Any]:
-    """Analyze a single sentence with emotion and intent models.
+    """한 문장을 감정·의도 모델로 분석한다.
     
     Returns:
-        Dict with keys: sentence, emotion, emotion_score, intent, intent_score, top2_intents
+        sentence, emotion, emotion_score, intent, intent_score, top2_intents 키를 가진 dict
     """
     result = {
         "sentence": sentence,
@@ -291,15 +287,15 @@ def _analyze_sentence_with_models(sentence: str) -> Dict[str, Any]:
         "top2_intents": []
     }
     
-    # Analyze emotion
+    # 감정 분석
     emo = _safe_analyze_emotion(sentence)
     if emo:
         result["emotion"] = emo.get("label", "neutral")
         probs = emo.get("probs", {})
-        # Get score for the predicted emotion label
+        # 예측된 감정 라벨의 점수를 추출
         result["emotion_score"] = float(probs.get(result["emotion"], 0.0))
     
-    # Analyze intent
+    # 의도 분석
     inten = _safe_analyze_intent(sentence)
     if inten:
         result["intent"] = inten.get("top_label", "Unknown")
@@ -310,32 +306,30 @@ def _analyze_sentence_with_models(sentence: str) -> Dict[str, Any]:
 
 
 def _annotate_text_with_analysis(text: str) -> tuple[str, List[Dict[str, Any]]]:
-    """Annotate text with emotion and intent analysis for each sentence.
+    """문장을 감정·의도 분석 결과로 주석화한다.
     
     Args:
-        text: Input text to analyze (can be full paragraph/answer)
+        text: 분석할 입력 텍스트(문단/답변 전체 가능)
         
     Returns:
-        Tuple of (annotated_text, analysis_list)
-        - annotated_text: Text with inline annotations
-        - analysis_list: List of analysis dicts for statistics
+        (annotated_text, analysis_list) 튜플
+        - annotated_text: 인라인 주석이 포함된 텍스트
+        - analysis_list: 통계용 분석 딕셔너리 리스트
         
-    Note: This function now passes the full text to analysis functions,
-    which internally use KoBERT's sentence splitter for efficiency.
-    Pre-splitting sentences was causing redundant BERT calls.
+    참고: KoBERT 문장 분리기를 활용하기 위해 전체 텍스트를 그대로 전달한다.
+    사전 분할 방식은 BERT 호출을 불필요하게 증가시켰다.
     """
     if not text or not text.strip():
         return "", []
     
-    # Pass full text directly - let KoBERT's models handle sentence splitting internally
-    # This avoids double-splitting (regex then emo.split_sentences) which caused excessive BERT calls
+    # 전체 텍스트를 그대로 전달하여 KoBERT 내부 문장 분리를 활용
+    # (정규식+emo.split_sentences로 이중 분할 시 과도한 BERT 호출 발생)
     analysis = _analyze_sentence_with_models(text)
     
-    # The analysis now represents the entire text (not individual sentences)
-    # For backward compatibility, wrap in a list
+    # 분석 결과는 전체 텍스트 기준이며, 하위 호환을 위해 리스트로 감싼다
     analysis_list = [analysis]
     
-    # Create annotation for the full text
+    # 전체 텍스트에 대한 주석 문자열 작성
     annotation = f"\\[emotion: {analysis['emotion']}, intent: {analysis['intent']}\\]"
     annotated_text = f"{text.strip()} {annotation}"
     
@@ -343,10 +337,10 @@ def _annotate_text_with_analysis(text: str) -> tuple[str, List[Dict[str, Any]]]:
 
 
 def _get_emotion_statistics(analysis_list: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Calculate emotion statistics from analysis list.
+    """분석 리스트에서 감정 통계를 계산한다.
     
     Returns:
-        Dict with most_positive, most_negative, average, and sentence texts
+        most_positive, most_negative, average 및 문장 텍스트를 포함한 dict
     """
     if not analysis_list:
         return {
@@ -358,41 +352,41 @@ def _get_emotion_statistics(analysis_list: List[Dict[str, Any]]) -> Dict[str, An
             "total_sentences": 0
         }
     
-    # Map emotion labels to scores (positive=1, neutral=0, negative=-1)
+    # 감정 라벨을 점수(positive=1, neutral=0, negative=-1)에 매핑
     emotion_scores = []
     most_pos_idx = 0
     most_neg_idx = 0
     max_pos_score = -1.0
-    max_neg_score = 2.0  # Start high for finding minimum
+    max_neg_score = 2.0  # 최소값 탐색을 위해 큰 값으로 초기화
     
     for idx, analysis in enumerate(analysis_list):
         emotion = analysis["emotion"]
         score = analysis["emotion_score"]
         
-        # Calculate sentiment value
+        # 감정 점수 계산
         if emotion == "positive":
             sentiment = score
         elif emotion == "negative":
             sentiment = -score
-        else:  # neutral
+        else:  # 중립인 경우
             sentiment = 0.0
         
         emotion_scores.append(sentiment)
         
-        # Track most positive (highest positive sentiment)
+        # 가장 긍정적인 문장을 추적
         if emotion == "positive" and score > max_pos_score:
             max_pos_score = score
             most_pos_idx = idx
         
-        # Track most negative (highest negative sentiment)
+        # 가장 부정적인 문장을 추적
         if emotion == "negative" and score > max_neg_score:
             max_neg_score = score
             most_neg_idx = idx
     
-    # Calculate average
+    # 평균 감정 점수 계산
     avg_sentiment = sum(emotion_scores) / len(emotion_scores) if emotion_scores else 0.0
     
-    # Get actual scores and sentences
+    # 최종 점수와 대응 문장 도출
     most_pos_score = max_pos_score if max_pos_score >= 0 else 0.0
     most_neg_score = max_neg_score if max_neg_score < 2.0 else 0.0
     
@@ -407,7 +401,7 @@ def _get_emotion_statistics(analysis_list: List[Dict[str, Any]]) -> Dict[str, An
 
 
 def _format_emotion_statistics(stats: Dict[str, Any]) -> str:
-    """Format emotion statistics for inclusion in prompt."""
+    """프롬프트에 포함할 수 있도록 감정 통계를 문자열로 포맷한다."""
     if not stats or stats["total_sentences"] == 0:
         return ""
     
@@ -426,7 +420,7 @@ def _format_emotion_statistics(stats: Dict[str, Any]) -> str:
 
 
 def _get_llama_instance():
-    """Lazily initialize and cache a llama-cpp Llama instance."""
+    """지연 초기화 방식으로 llama-cpp Llama 인스턴스를 생성·캐시한다."""
     global _LLAMA_INSTANCE
     if _LLAMA_INSTANCE is not None:
         return _LLAMA_INSTANCE
@@ -436,12 +430,12 @@ def _get_llama_instance():
         from pathlib import Path
         from llama_cpp import Llama
 
-        # Resolve model path: prefer env; else try auto-detect Qwen/Yi/Llama/Mistral in common folders
+        # 모델 경로 결정: 환경 변수를 우선하고, 없으면 공통 폴더에서 Qwen/Yi/Llama/Mistral을 탐색
         model_path = os.getenv("LOCAL_LLM_MODEL", "mistral-7b-instruct-v0.1.Q4_K_M.gguf")
         mp = Path(model_path)
         repo_root = Path(__file__).resolve().parents[2]
         if not mp.exists():
-            # Try common locations with the exact name
+            # 동일한 파일명을 가진 경로를 순회
             direct_candidates = [
                 repo_root / "models" / mp.name,
                 repo_root / "ai" / "model_test" / mp.name,
@@ -452,7 +446,7 @@ def _get_llama_instance():
                     mp = c
                     break
         if not mp.exists():
-            # Try to auto-discover a better Korean model (Qwen) or any instruct gguf
+            # 더 적합한 한국어 모델(Qwen) 또는 instruct gguf 자동 탐색
             search_dirs = [repo_root / "ai" / "model_test", repo_root / "models", repo_root]
             found = None
             for d in search_dirs:
@@ -469,7 +463,7 @@ def _get_llama_instance():
             if found:
                 mp = found
             else:
-                # Try on-demand download from Hugging Face (first-run only)
+                # 처음 실행 시 Hugging Face에서 다운로드 시도
                 try:
                     from huggingface_hub import hf_hub_download
                     repo_id = os.getenv("HF_GGUF_REPO", "Qwen/Qwen2.5-7B-Instruct-GGUF")
@@ -487,18 +481,17 @@ def _get_llama_instance():
                     mp = Path(dl_path)
                     logger.info(f"Downloaded model to {mp}")
                 except Exception as dl_e:
-                    # As a last resort, raise with the original path
+                    # 마지막 수단: 원래 경로로 예외 발생
                     raise FileNotFoundError(
                         f"Model path does not exist: {model_path}. "
                         "Tried common folders and auto-download failed. "
                         f"Error: {dl_e}. Set LOCAL_LLM_MODEL to an existing .gguf"
                     )
 
-        # Performance tunables via env
+        # 환경 변수 기반 성능 설정
         n_ctx = int(os.getenv("LLM_N_CTX", "4096"))
-        # Prefer GPU offload by default if available. If LLM_N_GPU_LAYERS is unset,
-        # try a large value ("as many as possible"). If GPU init fails, we will
-        # automatically retry with CPU only.
+        # 가능하면 GPU 오프로딩을 기본 사용. LLM_N_GPU_LAYERS가 없으면 큰 값을 시도하며
+        # GPU 초기화에 실패하면 자동으로 CPU 전용으로 재시도한다.
         n_gpu_layers_env = os.getenv("LLM_N_GPU_LAYERS")
         if n_gpu_layers_env is not None and n_gpu_layers_env.strip() != "":
             n_gpu_layers = int(n_gpu_layers_env)
@@ -508,12 +501,12 @@ def _get_llama_instance():
         n_batch = int(os.getenv("LLM_N_BATCH", "192"))
         n_threads = int(os.getenv("LLM_N_THREADS", "0")) or (os.cpu_count() or 4)
 
-        # Chat format auto-detection with override
+        # 채팅 포맷 자동 감지(필요 시 수동 지정)
         chat_format = os.getenv("LLM_CHAT_FORMAT")
         if not chat_format:
             name = mp.name.lower()
             if "qwen" in name:
-                # llama.cpp chat handler expects 'qwen' (not 'qwen2')
+                # llama.cpp 핸들러는 'qwen2' 대신 'qwen' 문자열을 기대
                 chat_format = "qwen"
             elif "llama-3" in name or "llama3" in name:
                 chat_format = "llama-3"
@@ -539,7 +532,7 @@ def _get_llama_instance():
                 f"Loaded GGUF model {mp.name} (ctx={n_ctx}, batch={n_batch}, gpu_layers={n_gpu_layers}, threads={n_threads}, chat_format={chat_format}) in {time.perf_counter() - t0:.3f}s"
             )
         except Exception as gpu_e:
-            # If GPU offload failed (e.g., CPU-only build), retry with CPU and warn
+            # GPU 오프로딩 실패 시(CPU 전용 빌드 등) CPU 모드로 재시도하며 경고
             if n_gpu_layers > 0:
                 logger.warning(
                     "GPU offload requested (n_gpu_layers=%s) but initialization failed: %s. "
@@ -564,7 +557,7 @@ def _get_llama_instance():
         return _LLAMA_INSTANCE
 
 def _get_openai_llm():
-    """Lazily initialize and cache a LangChain OpenAI LLM instance."""
+    """LangChain OpenAI LLM 인스턴스를 지연 초기화·캐시한다."""
     global _OPENAI_LLM
     if _OPENAI_LLM is not None:
         return _OPENAI_LLM
@@ -574,7 +567,7 @@ def _get_openai_llm():
         if not _HAS_LANGCHAIN:
             return None
         t0 = time.perf_counter()
-        # Use GMS API gateway for OpenAI calls (legacy LLM path - not preferred)
+        # GMS API 게이트웨이를 통한 OpenAI 호출(레거시 경로, 권장하지 않음)
         if OpenAI is None:
             logger.warning("Legacy OpenAI LLM class unavailable; prefer chat model path")
             return None
@@ -584,10 +577,10 @@ def _get_openai_llm():
         return _OPENAI_LLM
 
 def _get_openai_chat():
-    """Lazily initialize and cache a LangChain Chat model configured for GMS.
+    """GMS 구성에 맞춘 LangChain Chat 모델을 지연 초기화·캐시한다.
 
-    Uses init_chat_model('gpt-4o-mini', model_provider='openai') when available,
-    otherwise falls back to ChatOpenAI with openai_api_base configured.
+    가능하면 init_chat_model('gpt-4o-mini', model_provider='openai')를 사용하고,
+    그렇지 않으면 openai_api_base가 설정된 ChatOpenAI로 대체한다.
     """
     global _OPENAI_CHAT
     if _OPENAI_CHAT is not None:
@@ -601,7 +594,7 @@ def _get_openai_chat():
         base_url = os.environ.get("OPENAI_API_BASE", "https://gms.ssafy.io/gmsapi/api.openai.com/v1")
         t0 = time.perf_counter()
         try:
-            # Prefer ChatOpenAI path unless explicitly opting into init_chat_model
+            # 명시적으로 init_chat_model을 사용하지 않는 한 ChatOpenAI 경로를 우선 사용
             use_init = os.getenv("USE_INIT_CHAT_MODEL", "false").lower() == "true"
             if use_init and 'init_chat_model' in globals() and callable(init_chat_model):  # type: ignore
                 try:
@@ -610,8 +603,8 @@ def _get_openai_chat():
                     return _OPENAI_CHAT
                 except Exception as e:
                     logger.warning(f"init_chat_model failed, falling back to ChatOpenAI: {e}")
-            # Fall back to ChatOpenAI; prefer provider signature (base_url, api_key)
-            # Note: GPT-5+ models via GMS only accept default temperature (1)
+            # provider 시그니처(base_url, api_key)를 사용하는 ChatOpenAI로 대체
+            # 참고: GMS 경유 GPT-5+ 모델은 temperature=1만 허용
             api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
             try:
                 _OPENAI_CHAT = ChatOpenAI(
@@ -636,7 +629,7 @@ def _get_openai_chat():
         return _OPENAI_CHAT
 
 def _chat_completion_via_gms(messages: List[Dict[str, str]]) -> str:
-    """Directly call GMS chat completions endpoint as a fallback when LangChain chat isn't available."""
+    """LangChain 채팅 경로를 사용할 수 없을 때 GMS chat completions 엔드포인트를 직접 호출한다."""
     api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GMS_KEY")
     if not api_key:
         raise RuntimeError("GMS/OpenAI API key not configured")
@@ -664,41 +657,41 @@ def _chat_completion_via_gms(messages: List[Dict[str, str]]) -> str:
 
 
 def _flatten_resume(resume: List[Dict[str, Any]]) -> tuple[str, List[List[Dict[str, Any]]]]:
-    """Convert resume list-of-dicts into annotated text with emotion/intent analysis.
+    """이력서 딕셔너리 리스트를 감정/의도 주석이 붙은 텍스트로 변환한다.
 
-    Expected resume format (flexible):
+    예상 이력서 포맷(유연):
       [{"1_q": "..."}, {"1_a": "..."}, {"2_q": "..."}, {"2_a": "..."}]
-    or
+    또는
       [{"num": 1, "question": "...", "answer": "..."}, ...]
       
     Returns:
-        Tuple of (annotated_text, per_answer_analysis_list)
-        - per_answer_analysis_list: [[sentences_for_answer1], [sentences_for_answer2], ...]
+        (annotated_text, per_answer_analysis_list) 튜플
+        - per_answer_analysis_list: [[첫 답변 분석], [둘째 답변 분석], ...]
     """
     parts: List[str] = []
     per_answer_analysis: List[List[Dict[str, Any]]] = []
     
-    # try common shapes
+    # 자주 등장하는 형태를 처리
     for item in resume:
         if not isinstance(item, dict):
             continue
         
-        # if item contains explicit fields
+        # question/answer가 명시된 경우
         if "question" in item and "answer" in item:
             q = item['question']
             a = item['answer']
-            # Annotate answer
+            # 답변에 주석 추가
             annotated_answer, analysis = _annotate_text_with_analysis(a)
-            per_answer_analysis.append(analysis)  # Keep structure: one list per answer
+            per_answer_analysis.append(analysis)  # 답변별 리스트 구조 유지
             parts.append(f"Q: {q}\nA: {annotated_answer}")
             continue
         
-        # if keys encode q/a pair e.g. "1_q" or separate single-key dicts
+        # "1_q"와 같이 키에 q/a가 암호화된 경우
         for k, v in item.items():
-            # If it's an answer field, annotate it
+            # 답변 필드면 주석을 붙인다
             if k.endswith('_a') or 'answer' in k.lower():
                 annotated_v, analysis = _annotate_text_with_analysis(str(v))
-                per_answer_analysis.append(analysis)  # Keep structure: one list per answer
+                per_answer_analysis.append(analysis)  # 답변별 리스트 구조 유지
                 parts.append(f"{k}: {annotated_v}")
             else:
                 parts.append(f"{k}: {v}")
@@ -707,64 +700,63 @@ def _flatten_resume(resume: List[Dict[str, Any]]) -> tuple[str, List[List[Dict[s
 
 
 def _estimate_tokens(text: str) -> int:
-    """Rough estimation of token count. Not exact but good enough for limiting."""
-    # Approximate token count: split on spaces and punctuation
-    # This is a rough estimate - real tokenization depends on the model
+    """토큰 수를 대략 추정한다. 제한 용도로 충분한 정확도."""
+    # 공백·구두점 기준으로 분리해 토큰 수를 대략 계산한다
+    # 실제 토크나이저와 다를 수 있으나 제한 용도로 충분하다
     words = text.split()
-    return len(words) * 1.3  # Add 30% for tokenization overhead
+    return len(words) * 1.3  # 토크나이징 오버헤드를 고려해 30% 가산
 
 def _select_relevant_qna(qna: List[Dict[str, Any]], max_items: int = 8, max_tokens: int = 1800) -> List[Dict[str, Any]]:
     """
-    Select most relevant QnA pairs while staying under token limit.
-    Strategies:
-    1. Always keep the most recent N questions
-    2. Keep questions until we hit token limit
+    토큰 한도 내에서 가장 관련성 높은 QnA를 선택한다.
+    전략:
+    1. 가장 최근 QnA N개는 항상 유지
+    2. 토큰 한도에 맞을 때까지 과거 질문 포함
     """
     if not qna:
         return []
     
-    # Always include the last 2 QnA pairs for immediate context
+    # 최신 컨텍스트 확보를 위해 마지막 2개 QnA는 항상 포함
     recent_context = qna[-2:] if len(qna) > 2 else qna
     remaining_slots = max_items - len(recent_context)
     
     if remaining_slots <= 0:
         return recent_context
     
-    # For remaining slots, select earlier QnA pairs
-    # but check token count
-    selected = list(recent_context)  # Make a copy
+    # 남은 슬롯은 과거 QnA에서 선택하되 토큰 수를 점검
+    selected = list(recent_context)  # 복사본 생성
     current_tokens = sum(_estimate_tokens(f"{q['question']}\n{q['answer']}")
                         for q in selected)
     
-    # Go through earlier QnA pairs (in reverse order to prefer recent ones)
-    for item in reversed(qna[:-2]):  # Skip the last 2 we already included
+    # 보다 최근 항목을 우선하기 위해 역순 순회(이미 포함된 최근 2개 제외)
+    for item in reversed(qna[:-2]):  # 이미 선택한 마지막 2개는 건너뜀
         q_tokens = _estimate_tokens(f"{item['question']}\n{item['answer']}")
         
-        # Check if adding this QnA would exceed our limits
+        # 추가 시 한도를 초과하는지 확인
         if (len(selected) >= max_items or 
             current_tokens + q_tokens > max_tokens):
             break
             
-        selected.insert(0, item)  # Add at beginning to maintain order
+        selected.insert(0, item)  # 순서를 유지하기 위해 앞에 삽입
         current_tokens += q_tokens
     
     return selected
 
 def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 8, max_tokens: int = 1800) -> tuple[str, List[Dict[str, Any]]]:
     """
-    Convert QnA history to annotated text with emotion/intent analysis, limiting size to control costs.
+    QnA 이력을 감정/의도 주석이 있는 텍스트로 변환하면서 크기를 제한한다.
     Args:
-        qna: List of QnA dictionaries
-        max_items: Maximum number of QnA pairs to include
-        max_tokens: Approximate maximum tokens to include
+        qna: QnA 딕셔너리 리스트
+        max_items: 포함할 최대 QnA 개수
+        max_tokens: 포함할 대략적 최대 토큰 수
         
     Returns:
-        Tuple of (annotated_text, analysis_list)
+        (annotated_text, analysis_list) 튜플
     """
-    # First select relevant QnA pairs
+    # 먼저 관련도가 높은 QnA를 선택
     selected_qna = _select_relevant_qna(qna, max_items, max_tokens)
     
-    # Then format and annotate them
+    # 이후 포맷을 맞추고 주석을 추가
     parts: List[str] = []
     all_analysis: List[Dict[str, Any]] = []
     
@@ -774,7 +766,7 @@ def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 8, max_tokens: int 
         q = item.get("question") or item.get("q") or list(item.keys())[0]
         a = item.get("answer") or item.get("a") or item.get(q)
         
-        # Annotate answer
+        # 답변에 주석 추가
         annotated_answer, analysis = _annotate_text_with_analysis(str(a))
         all_analysis.extend(analysis)
         
@@ -782,7 +774,7 @@ def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 8, max_tokens: int 
     
     result = "\n".join(parts)
     
-    # If we have omitted some QnA pairs, add a note
+    # 누락된 QnA가 있다면 안내 문구 추가
     if len(selected_qna) < len(qna):
         omitted = len(qna) - len(selected_qna)
         result = f"[{omitted} earlier questions omitted for brevity]\n\n" + result
@@ -791,8 +783,8 @@ def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 8, max_tokens: int 
 
 
 def _parse_numbered_list(text: str) -> List[str]:
-    """Parse a numbered or line-separated output into a list of questions."""
-    # split on lines that look like '1.' or '1)'
+    """번호 목록 또는 줄 단위 출력을 질문 리스트로 변환한다."""
+    # '1.' 또는 '1)' 형태로 시작하는 줄을 기준으로 분리
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     items: List[str] = []
     buf: List[str] = []
@@ -801,15 +793,15 @@ def _parse_numbered_list(text: str) -> List[str]:
             if buf:
                 items.append(" ".join(buf).strip())
                 buf = []
-            # remove leading numbering
+            # 앞쪽 번호를 제거
             ln_clean = re.sub(r"^\d+\s*[\.|)]\s*", "", ln)
             buf.append(ln_clean)
         else:
-            # treat as continuation
+            # 이어지는 줄로 간주
             buf.append(ln)
     if buf:
         items.append(" ".join(buf).strip())
-    # if no numbered bullets detected, fallback to splitting by lines
+    # 번호 패턴이 없으면 줄 단위로 반환
     if not items and lines:
         return lines
     return items
@@ -817,11 +809,10 @@ def _parse_numbered_list(text: str) -> List[str]:
 
 
 def _parse_interviewer_types_output(text: str, n: int) -> List[int]:
-    """Parse a model output into a list of 0/1 types of length n.
-    Accepts formats like "0 1 1 0", "0,1,1,0", or lines with digits.
-    Fills missing with 1 (friendly) if fewer than n parsed.
+    """모델 출력에서 길이 n의 0/1 리스트를 파싱한다.
+    "0 1 1 0", "0,1,1,0" 등의 형식을 허용하며 부족하면 1(친근형)으로 채운다.
     """
-    # Find all 0/1 digits in order
+    # 0/1 숫자를 순서대로 추출
     digits = re.findall(r"[01]", text)
     types: List[int] = [int(d) for d in digits[:n]]
     while len(types) < n:
@@ -831,13 +822,13 @@ def _parse_interviewer_types_output(text: str, n: int) -> List[int]:
 
 def determine_interviewer_types(questions: List[str], jd: str, qna_history: List[Dict[str, Any]] | None = None) -> List[int]:
     """
-    Determine interviewer types for multiple questions at once.
-    Returns a list of length len(questions) with 0=strict, 1=friendly.
+    여러 질문에 대한 면접관 타입을 한 번에 산출한다.
+    결과 리스트 길이는 질문 수와 동일하며 0=엄격, 1=친근을 의미한다.
     """
     if not questions:
         return []
 
-    # Fast heuristic path if no LLM configured
+    # LLM이 없을 경우 빠른 휴리스틱 경로 사용
     if not _HAS_LANGCHAIN or not os.getenv("OPENAI_API_KEY"):
         types: List[int] = []
         for q in questions:
@@ -848,17 +839,17 @@ def determine_interviewer_types(questions: List[str], jd: str, qna_history: List
                 types.append(1)
         return types
 
-    # Prepare context
+    # 컨텍스트 준비
     history_text = ""
     if qna_history:
         last_qa = qna_history[-1]
         history_text = f"Last answer: {last_qa.get('answer', '')}"
 
-    # Try LangChain chat first
+    # LangChain 채팅 모델을 우선 시도
     llm = _get_openai_chat()
     if llm is not None:
         try:
-            # Avoid importing langchain message classes; pass raw strings instead if supported
+            # 프롬프트 설명: sys_msg는 0/1만 출력하도록 요구하고 user_msg는 JD/최근 답변/질문 목록을 전달한다.
             sys_msg = (
                 "You output only a sequence of 0/1 digits (no words). Each digit corresponds to the interviewer style for the numbered question in order. "
                 "0=strict, 1=friendly. Output exactly N digits separated by spaces or commas."
@@ -871,7 +862,7 @@ def determine_interviewer_types(questions: List[str], jd: str, qna_history: List
                 f"Questions ({len(questions)}):\n{q_block}\n\n"
                 f"Respond with exactly {len(questions)} digits (0 or 1) in order."
             )
-            # Use _chat_completion_via_gms-compatible format even when llm is available, for consistency
+            # 일관성을 위해 LLM이 있어도 _chat_completion_via_gms와 동일한 메시지 구조 사용
             out = _chat_completion_via_gms([
                 {"role": "system", "content": sys_msg},
                 {"role": "user", "content": user_msg},
@@ -880,8 +871,9 @@ def determine_interviewer_types(questions: List[str], jd: str, qna_history: List
         except Exception as e:
             logger.debug(f"LangChain batch interviewer type failed: {e}")
 
-    # Fallback to GMS direct chat
+    # 실패 시 GMS 직접 호출 경로
     try:
+        # 프롬프트 설명: sys_msg는 0/1 시퀀스만 요구하고 user_msg는 JD/최근 답변/질문을 제공한다.
         sys_msg = (
             "You output only a sequence of 0/1 digits (no extra text). Each digit corresponds to the interviewer style for the numbered question in order. "
             "0=strict, 1=friendly. Output exactly N digits separated by spaces or commas."
@@ -901,7 +893,7 @@ def determine_interviewer_types(questions: List[str], jd: str, qna_history: List
         return _parse_interviewer_types_output(out, len(questions))
     except Exception as e:
         logger.warning(f"Batch interviewer types via GMS failed: {e}")
-        # Final fallback: heuristic per question
+        # 마지막 대안: 질문별 휴리스틱
         types: List[int] = []
         for q in questions:
             ql = (q or "").lower()
@@ -910,36 +902,35 @@ def determine_interviewer_types(questions: List[str], jd: str, qna_history: List
 
 def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 3) -> List[str]:
     """
-    Generate interview questions from the provided context.
+    제공된 컨텍스트로 면접 질문을 생성한다.
 
     Parameters
-    - context: dict with keys: 'jd' (str), 'resume' (list[dict]), 'qna' (list[dict])
-    - n_questions: how many questions to generate
+    - context: 'jd', 'resume', 'qna' 키를 가진 dict
+    - n_questions: 생성할 질문 수
 
-    Returns: list of question strings (always)
+    Returns: 질문 문자열 리스트
 
-    Notes: If LangChain + an LLM is available and configured, this will call
-    the LLM. Otherwise the function returns a set of heuristic questions based
-    on keywords from the JD and resume.
+    Notes: LangChain + LLM이 구성돼 있으면 이를 호출하고,
+    아니면 JD/이력서 키워드 기반의 휴리스틱 질문을 반환한다.
     """
     jd_text = context.get("jd") or context.get("jd_text") or ""
     resume = context.get("resume") or context.get("resume_text") or []
     qna = context.get("qna") or context.get("qna_history") or []
 
-    # Track total BERT analysis time for this request
+    # 이번 요청에 사용된 BERT 분석 시간을 측정
     t_bert_start = time.perf_counter()
 
-    # Only analyze resume if we have NO QnA history (i.e., s1 - start of interview)
-    # In s2 (during interview), skip resume analysis to save processing time
+    # QnA 이력이 없을 때(시작 단계)만 이력서를 분석하고,
+    # 진행 단계(s2)에서는 처리 시간을 줄이기 위해 건너뛴다.
     if not qna or len(qna) == 0:
-        # s1: analyze resume since we don't have interview responses yet
+        # s1: 아직 면접 답변이 없으므로 이력서를 분석
         resume_text, resume_analysis = (resume, []) if isinstance(resume, str) else _flatten_resume(resume)
     else:
-        # s2: skip resume analysis, just format as plain text (no BERT calls)
+        # s2: 이력서 분석을 건너뛰고 텍스트만 정렬(BERT 호출 없음)
         if isinstance(resume, str):
             resume_text, resume_analysis = resume, []
         else:
-            # Simple text formatting without analysis
+            # 분석 없이 단순 텍스트 포맷을 구성
             parts = []
             for item in resume:
                 if isinstance(item, dict):
@@ -952,20 +943,21 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     
     qna_text, qna_analysis = (qna, []) if isinstance(qna, str) else _flatten_qna(qna)
 
-    # Log total BERT analysis time
+    # 총 BERT 분석 시간을 로깅
     bert_total_time = time.perf_counter() - t_bert_start
     logger.info(f"Total BERT analysis time: {bert_total_time:.3f}s")
 
-    # Limit prompt size to accelerate encoding (lower default)
+    # 인코딩 속도를 위해 프롬프트 길이에 상한을 둔다
     max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "5000"))
     if max_input_chars > 0:
         jd_text = jd_text[:max_input_chars]
         resume_text = str(resume_text)[:max_input_chars]
         qna_text = str(qna_text)[:max_input_chars]
 
-    # Note: Removed kobert_hint statistics and markers to reduce runtime and prompt size
+    # 참고: 실행 시간과 프롬프트 크기를 줄이기 위해 kobert_hint 통계/마커를 제거했다
 
-    # Separate system and user prompts for clarity
+    # 프롬프트 설명: system_prompt는 NCS 기반 한국어 질문 생성 규칙을 영어로 지시한다.
+    # user_prompt는 JD/이력서/QnA 정보를 채워 넣어 n개 질문을 요청한다.
     system_prompt = (
         "You are an experienced interviewer conducting NCS-based interviews. "
         "Generate concise, relevant Korean questions, as a numbered list (1., 2., 3., ...), one per line, each ending with '?'.\n\n"
@@ -991,7 +983,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         "4) 출력에는 괄호/라벨을 포함하지 않음"
     )
 
-    # Format the user prompt with actual data
+    # 실제 데이터로 user_prompt를 채운다
     formatted_user = user_prompt.format(
         n=n_questions,
         jd=jd_text,
@@ -999,7 +991,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         qna=qna_text,
     )
 
-    # --- Enhanced logging with LOG_ANNOTATED control ---
+    # --- LOG_ANNOTATED 설정에 따른 확장 로깅 ---
     try:
         qna_len = len(qna) if isinstance(qna, list) else 0
         logger.info(
@@ -1007,49 +999,51 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
             n_questions, len(jd_text), len(str(resume_text)), qna_len, len(str(qna_text))
         )
         
-        # Single env var for annotated text logging
+        # 주석 텍스트 로깅 제어용 단일 환경 변수
         if os.getenv("LOG_ANNOTATED", "false").lower() == "true":
             max_chars = 2000
             
-            # Log annotated resume
+            # 주석이 포함된 이력서를 로그로 출력
             if resume_text:
                 resume_preview = str(resume_text)[:max_chars]
                 if len(str(resume_text)) > max_chars:
                     resume_preview += "\n...[truncated]"
                 logger.info("=== ANNOTATED RESUME ===\n%s", resume_preview)
             
-            # Log annotated QnA history
+            # 주석이 포함된 QnA 이력을 로그로 출력
             if qna_text:
                 qna_preview = str(qna_text)[:max_chars]
                 if len(str(qna_text)) > max_chars:
                     qna_preview += "\n...[truncated]"
                 logger.info("=== ANNOTATED QNA HISTORY ===\n%s", qna_preview)
             
-            # Emotion statistics logging removed to reduce overhead
+            # 감정 통계 로깅은 오버헤드 감소를 위해 제거됨
         
-        # Optional full prompt logging (guarded by env var)
+        # 환경 변수로 제어되는 전체 프롬프트 로깅
         if os.getenv("LOG_QUESTION_PROMPT", "false").lower() == "true":
-            # Truncate extremely large prompts to avoid log blowup
+            # 로그 폭증을 막기 위해 너무 긴 프롬프트는 잘라냄
             max_log = int(os.getenv("LOG_QUESTION_PROMPT_MAX_CHARS", "4000"))
             full_prompt = f"[System]\n{system_prompt}\n\n[User]\n{formatted_user}"
             to_log = full_prompt if len(full_prompt) <= max_log else (full_prompt[:max_log] + "\n...[truncated]...")
             logger.info("=== FULL QG PROMPT ===\n%s", to_log)
         elif not os.getenv("LOG_ANNOTATED", "false").lower() == "true":
-            # Provide minimal preview if neither logging is enabled
+            # 어떤 로깅도 활성화되지 않았다면 최소한의 미리보기 제공
             qna_preview = str(qna_text)[:500].replace("\n", " ")
             logger.info("QG: QnA preview (first 500 chars): %r%s",
                         qna_preview, " ..." if len(str(qna_text)) > 500 else "")
     except Exception as e:
-        # Logging should never break generation; log error but continue
+        # 로깅 실패가 생성 로직에 영향을 주지 않도록 경고만 남기고 계속 진행
         logger.warning("Logging failed: %s", e)
 
-    # If the environment requests a local LLM, use a local GGUF model via llama-cpp
+    # 환경 변수에서 로컬 LLM을 요청하면 llama-cpp 기반 GGUF 모델을 사용
     use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
     if use_local:
         try:
             llm = _get_llama_instance()
 
-            # Build chat-style prompts for instruction-tuned models
+            # 지시형 모델에 적합한 채팅 스타일 프롬프트 구성
+            # 프롬프트 설명: 아래 system_prompt는 한국어 NCS 질문 생성 규칙을 상세히 안내한다.
+            # user_prompt는 JD/이력서/QnA 요약을 제공하며 n개의 질문 생성을 지시한다.
             system_prompt = (
                 "당신은 경험 많은 NCS(국가직무능력표준) 기반 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
                 "규칙:\n"
@@ -1077,9 +1071,9 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 {"role": "user", "content": user_prompt},
             ]
 
-            # Use llama-cpp chat completion for better adherence to instruction format
+            # 지시문 준수를 높이기 위해 llama-cpp chat completion 사용
             t_call = time.perf_counter()
-            # Scale output tokens by requested questions with upper bound
+            # 요청한 질문 수에 맞춰 출력 토큰 수를 스케일(상한 포함)
             max_out = int(os.getenv("LLM_MAX_TOKENS_PER_QUESTION", "48")) * max(1, n_questions)
             max_out = min(max(32, max_out), int(os.getenv("LLM_MAX_TOKENS_CAP", "256")))
             result = llm.create_chat_completion(
@@ -1091,7 +1085,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
             )
             logger.info(f"llama-cpp chat completion took {time.perf_counter() - t_call:.3f}s")
             text = result["choices"][0]["message"]["content"] if isinstance(result, dict) else ""
-            # If the model did not produce enough Korean, retry once with stricter instructions
+            # 한국어 비율이 낮으면 더 엄격한 지시로 한 번 재시도
             if _korean_ratio(text) < 0.3:
                 strict_messages = [
                     {"role": "system", "content": system_prompt + "\n(주의: 반드시 한국어로만 작성)"},
@@ -1112,13 +1106,13 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
             questions = _parse_numbered_list(text)
             return questions[:n_questions]
         except Exception as e:
-            # If transformers isn't available or model fails, log and fall back
+            # transformers 미사용 또는 실패 시 로그 후 폴백
             logger.warning(f"Local LLM generation failed: {e}")
 
-    # Only use OpenAI/LangChain if not in local LLM mode
+    # 로컬 LLM 모드가 아닐 때만 OpenAI/LangChain 경로를 사용
     if not use_local and _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
-            # Use system/user message structure for chat models
+            # 챗 모델에는 system/user 메시지 구조 사용
             from langchain_core.messages import SystemMessage, HumanMessage
             llm = _get_openai_chat()
             if llm is not None:
@@ -1132,7 +1126,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 logger.info(f"OpenAI chat generation took {time.perf_counter() - t_openai:.3f}s")
                 questions = _parse_numbered_list(resp_text)
                 return questions[:n_questions]
-            # Direct GMS fallback using the structured prompts we already created
+            # 동일한 구조의 프롬프트로 GMS 직접 호출을 수행
             resp_text = _chat_completion_via_gms([
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": formatted_user},
@@ -1140,21 +1134,21 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
             questions = _parse_numbered_list(resp_text)
             return questions[:n_questions]
         except Exception as e:
-            # fallback to deterministic generator on any failure
+            # 실패 시 휴리스틱 생성기로 폴백
             logger.warning(f"LangChain/LLM generation failed: {e}")
 
-    # Fallback deterministic generator: pick keywords and produce NCS-aligned templates
-    # simple keyword extraction from jd and resume
+    # 휴리스틱 생성기: 키워드를 추출해 NCS 영역에 맞춘 템플릿을 만든다
+    # JD와 이력서에서 간단한 키워드를 뽑아 사용
     combined = (jd_text + " " + resume_text).lower()
     keywords = []
     for tok in ["python", "sql", "team", "lead", "aws", "ml", "react", "docker", "k8s"]:
         if tok in combined and tok not in keywords:
             keywords.append(tok)
 
-    # Generate questions mapped to NCS competencies
+    # NCS 역량에 매핑된 질문 템플릿 구성
     templates = []
     
-    # 1. Job_Competency (직무수행능력) - Technical/domain-specific questions
+    # 1. Job_Competency (직무수행능력) - 기술/도메인 중심 질문
     if "python" in keywords:
         templates.append("파이썬을 사용한 프로젝트에서 가장 어려웠던 기술적 문제와 해결 방법을 설명해주세요.")
         
@@ -1188,7 +1182,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     # 5. Adaptability (적응력/유연성)
     templates.append("익숙하지 않은 새로운 기술을 빠르게 학습하고 적용해야 했던 경험을 설명해주세요.")
     
-    # If not enough templates, add more diverse NCS questions
+    # 템플릿이 부족하면 다양한 NCS 질문을 추가
     additional_ncs_questions = [
         "프로젝트 일정이 촉박한 상황에서 스트레스를 어떻게 관리하셨나요?",  # Adaptability
         "다른 부서와 협업하여 목표를 달성했던 경험을 말씀해주세요.",  # Teamwork_Leadership
@@ -1200,12 +1194,12 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         templates.extend(additional_ncs_questions)
         
 
-    # Return questions only (consistent return type)
+    # 항상 질문 리스트만 반환해 일관성을 유지
     return templates[:n_questions]
 
 
 if __name__ == "__main__":
-    # Example usage matching the context shape you described
+    # 문서화된 컨텍스트 형태에 맞춘 사용 예시
     example_context = {
         "jd": "Software engineer role requiring Python, SQL, teamwork and AWS",
         "resume": [
