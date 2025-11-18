@@ -5,6 +5,12 @@ spring:
     time-zone: Asia/Seoul
   profiles:
     active: local
+  kafka:
+    bootstrap-servers: kafka:9092   # docker-compose 네트워크 기준 이름
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
 # Server
 server:
   port: 8080
@@ -31,3 +37,7 @@ cloud:
       secret-key: ${AWS_SECRET_ACCESS_KEY}
     s3:
       bucket: ${AWS_S3_BUCKET:mindstage-bucket}
+
+firebase:
+  credentials:
+    location: ${GOOGLE_APPLICATION_CREDENTIALS}

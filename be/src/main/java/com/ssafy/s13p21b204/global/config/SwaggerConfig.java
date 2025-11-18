@@ -30,11 +30,11 @@ public class SwaggerConfig {
         // 서버 정보 설정
         .servers(List.of(
             new Server()
-                .url("http://localhost:" + serverPort)
-                .description("로컬 서버"),
+                .url("https://www.metarequest.shop/")
+                .description("운영 서버"),
             new Server()
-                .url("https://mindstage.duckdns.org/")
-                .description("운영 서버")
+                .url("http://localhost:" + serverPort)
+                .description("로컬 서버")
         ))
         // JWT 인증을 위한 보안 설정
         .components(new Components()
@@ -48,7 +48,7 @@ public class SwaggerConfig {
    */
   private Info apiInfo() {
     return new Info()
-        .title("MindStage API")
+        .title("MindStage V2 API")
         .description("MindStage 프로젝트의 REST API 문서입니다.")
         .version("1.0.0")
         .contact(new Contact()

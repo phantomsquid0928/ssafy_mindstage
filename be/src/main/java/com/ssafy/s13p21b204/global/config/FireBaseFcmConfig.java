@@ -10,11 +10,11 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationContext;   // ⬅️ 추가
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.Resource;
-import org.springframework.core.io.ResourceLoader;
 import org.springframework.util.StringUtils;
 
 @Configuration
@@ -22,7 +22,7 @@ import org.springframework.util.StringUtils;
 @Slf4j
 public class FireBaseFcmConfig {
 
-  private final ResourceLoader resourceLoader;
+  private final ApplicationContext applicationContext;  // ⬅️ 변경
   private final Environment environment;
 
   @Value("${firebase.credentials.location:}")
@@ -57,7 +57,7 @@ public class FireBaseFcmConfig {
     // 1) 위치(location)로 주입된 경우 (classpath:/file: 등의 스킴 지원)
     if (StringUtils.hasText(credentialsLocation)) {
       log.info("[Firebase] Using credentials from location: {}", credentialsLocation);
-      Resource resource = resourceLoader.getResource(credentialsLocation);
+      Resource resource = applicationContext.getResource(credentialsLocation); // ⬅️ 변경
       if (!resource.exists()) {
         throw new IllegalStateException("Firebase credentials resource not found: " + credentialsLocation);
       }
