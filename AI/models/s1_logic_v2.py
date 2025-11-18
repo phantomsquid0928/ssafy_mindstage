@@ -191,7 +191,7 @@ def build_s1_prompt_payload(
         1) Ground every question in the JD, resume, or Q&A evidence.
         2) Use annotations (intent/emotion) to justify why the competency is weak or strong.
         3) Avoid repeating topics that have already been fully covered unless the directive explicitly demands follow-up.
-        4) The written question itself must not mention follow-up counts or internal reasoning.
+        4) The written question itself must not contain parentheses, intent/emotion labels, or follow-up counts.
         5) If data is missing, infer the best approximation and keep the question actionable.
         """
     ).strip()
