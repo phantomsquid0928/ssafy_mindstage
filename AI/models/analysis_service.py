@@ -91,35 +91,38 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
         answer = (qa.get("answer") or "").strip()
         if not answer:
             continue
-        sentences = emo.split_sentences(answer)
-        for sent in sentences:
-            if not sent:
-                continue
-            # Intent
-            try:
-                # Assume new signature: (pred_label, confidence, probs, top2)
-                pred_label, conf, probs, top2 = im.predict_intent(model, tokenizer, sent, label_map)
+        
+        # Process full answer at once using analyze_paragraph (more efficient)
+        # Intent analysis
+        try:
+            # analyze_paragraph returns list of per-sentence results
+            intent_results = im.analyze_paragraph(model, tokenizer, answer, label_map)
+            for result in intent_results:
                 # Aggregate probabilities for competency scoring
+                probs = result['probabilities']
                 for idx, prob_val in enumerate(probs):
                     intent_probs_sum[label_map[idx]] += float(prob_val)
                 intent_count += 1
                 try:
                     # Optional debug: log top-2 intents
+                    top2 = result.get('top2')
                     if top2:
                         logger.debug("Top-2 intents for sentence: %s", ", ".join(f"{lbl}={val:.2f}" for lbl, val in top2))
                 except Exception:
                     pass
-            except Exception as e:
-                logger.warning(f"Intent prediction failed for sentence: {e}")
-            # Emotion
-            try:
-                sent_results, _ = emo.predict_sentences([sent])
-                if sent_results:
-                    emo_label_str = sent_results[0].get("pred_label", "uncertain")
-                    emo_int = {"uncertain": 0, "positive": 1, "negative": 2}.get(emo_label_str, 0)
-                    emotion_labels.append(emo_int)
-            except Exception as e:
-                logger.warning(f"Emotion prediction failed for sentence: {e}")
+        except Exception as e:
+            logger.warning(f"Intent prediction failed for answer: {e}")
+        
+        # Emotion analysis - pass full answer as list of sentences
+        try:
+            sentences = emo.split_sentences(answer)
+            sent_results, _ = emo.predict_sentences(sentences)
+            for sent_result in sent_results:
+                emo_label_str = sent_result.get("pred_label", "uncertain")
+                emo_int = {"uncertain": 0, "positive": 1, "negative": 2}.get(emo_label_str, 0)
+                emotion_labels.append(emo_int)
+        except Exception as e:
+            logger.warning(f"Emotion prediction failed for answer: {e}")
 
     scores: Dict[str, int] = {}
     if intent_count > 0:
