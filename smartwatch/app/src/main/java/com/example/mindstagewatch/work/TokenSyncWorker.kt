@@ -25,7 +25,7 @@ class TokenSyncWorker(appContext: Context, params: WorkerParameters) : Coroutine
 			val task = FirebaseMessaging.getInstance().token
 			val token = Tasks.await(task)
 
-			if (token.isNullOrBlank()) return@try Result.success()
+			if (token.isNullOrBlank()) return@withContext Result.success()
 
 			// 무조건 커밋하여 서버 쪽 토큰 유실을 보정 (idempotent)
 			val res = Api.galaxy.commitFcmToken(TokenCommitRequest(uuid = deviceUuid(), token = token))
