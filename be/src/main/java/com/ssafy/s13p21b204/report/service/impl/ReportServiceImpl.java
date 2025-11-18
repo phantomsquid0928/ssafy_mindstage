@@ -4,8 +4,10 @@ import com.ssafy.s13p21b204.global.entity.ProgressStatus;
 import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewResponse;
+import com.ssafy.s13p21b204.heartBeat.dto.HeartbeatQuestionAvgDto;
 import com.ssafy.s13p21b204.heartBeat.entity.Heartbeat;
 import com.ssafy.s13p21b204.heartBeat.repository.HeartbeatRepository;
+import com.ssafy.s13p21b204.heartBeat.service.HeartbeatService;
 import com.ssafy.s13p21b204.interview.entity.Interview;
 import com.ssafy.s13p21b204.interview.entity.InterviewQuestion;
 import com.ssafy.s13p21b204.interview.entity.Reply;
@@ -43,6 +45,7 @@ public class ReportServiceImpl implements ReportService {
   private final ReportRepository reportRepository;
   private final InterviewRepository interviewRepository;
   private final HeartbeatRepository heartbeatRepository;
+  private final HeartbeatService heartbeatService;
   private final InterviewQuestionRepository interviewQuestionRepository;
   private final ReplyRepository replyRepository;
 
@@ -585,6 +588,36 @@ public class ReportServiceImpl implements ReportService {
     
     log.info("[ReportService] 보고서 삭제 완료 - reportId={}, interviewId={}", 
         reportId, report.getInterviewId());
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public List<HeartbeatQuestionAvgDto> getQuestionHeartbeatAvg(Long userId, String reportId) {
+    log.info("[ReportService] 질문별 평균 심박 조회 시도 - reportId={}, userId={}", reportId, userId);
+
+    // Report 조회
+    Report report = reportRepository.findById(reportId).orElseThrow(() -> {
+      log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 보고서 없음 (reportId: {})", reportId);
+      return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.REPORT_NOT_FOUND);
+    });
+
+    // Interview 조회 및 권한 확인
+    Interview interview = interviewRepository.findByIdWithResume(report.getInterviewId())
+        .orElseThrow(() -> {
+          log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 인터뷰 없음 (interviewId: {})", report.getInterviewId());
+          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
+        });
+
+    Resume resume = interview.getResume();
+    if (resume == null || !resume.getUserId().equals(userId)) {
+      log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 접근 권한 없음");
+      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    }
+
+    // 위임 실행
+    List<HeartbeatQuestionAvgDto> result = heartbeatService.mapBpmByInterview(report.getInterviewId());
+    log.info("[ReportService] 질문별 평균 심박 조회 완료 - count={}", result != null ? result.size() : 0);
+    return result;
   }
 
   /**
