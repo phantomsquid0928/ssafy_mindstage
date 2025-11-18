@@ -17,6 +17,7 @@ public class ErrorMessage {
 
   // 403 Forbidden (권한 없음)
   public static final String ACCESS_DENIED = "접근 권한이 없습니다.";
+  public static final String BAD_CREDENTIAL_REQUEST="이메일 또는 비밀번호가 올바르지 않습니다.";
 
   // 404 Not Found (리소스 자체 부재)
   public static final String COMPANY_NOT_FOUND = "기업이 없습니다.";
