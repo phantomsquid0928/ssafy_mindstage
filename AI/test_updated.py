@@ -71,6 +71,7 @@ import sys
 sys.path.append(str(Path(__file__).parent))
 from models.question_model import generate_questions_from_context
 from models.analysis_service import compute_intent_scores_and_emotion_labels, generate_final_report
+from models.prompt_version import get_prompt_version
 from consumers.interview_start_consumer import consume_start_events
 
 # 요청/응답 모델 정의
@@ -481,14 +482,23 @@ def _merge_stt_into_qna(qna_history_input: List[Dict[str, str]] | None, converte
         logger.warning(f"{stage_label}: failed to merge STT into QnA history: {e}")
     return qna_history
 
-def _build_context(jd_text: str, resume_list: List[ResumeQAItem], qna_history: List[Dict[str, str]]) -> Dict[str, Any]:
+def _build_context(
+    jd_text: str,
+    resume_list: List[ResumeQAItem],
+    qna_history: List[Dict[str, str]],
+    *,
+    prompt_version: Optional[str] = None,
+) -> Dict[str, Any]:
     """이력서를 정규화해 컨텍스트 딕셔너리를 만든다."""
     normalized_resume = _normalize_resume_list(resume_list)
-    return {
+    context = {
         "jd": jd_text,
         "resume": normalized_resume,
         "qna": qna_history,
     }
+    if prompt_version:
+        context["prompt_version"] = prompt_version
+    return context
 
 async def _generate_and_upload_tts_for_questions(questions: List[str], upload_urls: List[str], talker_types: List[int]):
     """질문에 대한 TTS를 생성해 제공된 프리사인드 URL 순서대로 업로드한다.
@@ -597,8 +607,18 @@ async def s1(input_data: InterviewInput):
         # 마지막 QnA에 답변이 없으면 STT 결과를 병합
         qna_history = _merge_stt_into_qna(input_data.qna_history, converted_text, "S1")
 
+        if not jd_text or not jd_text.strip():
+            jd_text = "[JD not provided]"
+
+        prompt_version = get_prompt_version()
+
         # 질문 생성을 위한 컨텍스트 구성
-        context = _build_context(jd_text, input_data.resume, qna_history)
+        context = _build_context(
+            jd_text,
+            input_data.resume,
+            qna_history,
+            prompt_version=prompt_version,
+        )
         
         # 제공된 URL 수에 따라 질문 개수 결정
         provided_urls = input_data.saved_tts_file_url or []
