@@ -2,6 +2,12 @@ import torch
 import torch.nn as nn
 from kobert_transformers import get_tokenizer
 import re
+import logging
+
+# Suppress verbose HuggingFace HTTP debug logs
+logging.getLogger("urllib3.connectionpool").setLevel(logging.WARNING)
+logging.getLogger("transformers.tokenization_utils_base").setLevel(logging.WARNING)
+logging.getLogger("huggingface_hub").setLevel(logging.WARNING)
 
 # ⚠️ 양자화 모델은 CPU 전용!
 device = torch.device("cpu")
@@ -148,10 +154,10 @@ def analyze_paragraph(model, tokenizer, paragraph: str, label_map):
     """문단 전체 분석"""
     sentences = split_sentences(paragraph)
 
-    print("=" * 80)
-    print("📝 문단 분석 결과")
-    print("=" * 80)
-    print(f"\n총 {len(sentences)}개의 문장이 발견되었습니다.\n")
+    # print("=" * 80)
+    # print("📝 문단 분석 결과")
+    # print("=" * 80)
+    # print(f"\n총 {len(sentences)}개의 문장이 발견되었습니다.\n")
 
     results = []
 
@@ -166,20 +172,20 @@ def analyze_paragraph(model, tokenizer, paragraph: str, label_map):
             'top2': top2,
         })
 
-        print(f"[문장 {i}]")
-        print(f"내용: {sentence}")
-        print(f"분류(Top-1): {intent} (확신도: {confidence:.2%})")
+        # print(f"[문장 {i}]")
+        # print(f"내용: {sentence}")
+        # print(f"분류(Top-1): {intent} (확신도: {confidence:.2%})")
 
-        # 🔝 Top-2 역량 요약 출력
-        print("Top-2 역량:")
-        for rank, (lbl, val) in enumerate(top2, 1):
-            print(f"  {rank}) {lbl}: {val:.2%}")
+        # # 🔝 Top-2 역량 요약 출력
+        # print("Top-2 역량:")
+        # for rank, (lbl, val) in enumerate(top2, 1):
+        #     print(f"  {rank}) {lbl}: {val:.2%}")
 
-        # 전체 세부 확률 출력
-        print("세부 확률:")
-        for idx, prob in enumerate(probs):
-            print(f"  - {label_map[idx]}: {prob:.2%}")
-        print("-" * 80)
+        # # 전체 세부 확률 출력
+        # print("세부 확률:")
+        # for idx, prob in enumerate(probs):
+        #     print(f"  - {label_map[idx]}: {prob:.2%}")
+        # print("-" * 80)
 
     return results
 
