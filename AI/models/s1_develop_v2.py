@@ -218,15 +218,6 @@ def build_s1_prompt_payload(
         """
     ).strip()
 
-    summary_payload = _build_summary_payload(
-        jd_text=jd_text,
-        resume_text=resume_text,
-        role_name=role_name,
-        capability_summary=capability_summary,
-        tech_potential=normalized_flag,
-        slot_plan=slot_plan,
-    )
-
     summary_system, summary_user = _build_summary_prompts(
         role_name=role_name,
         tech_potential=normalized_flag,
