@@ -38,6 +38,9 @@ fpdf2==2.7.8
 # Data & Visualization
 numpy>=1.26.0,<2.0.0
 
+# Messaging & streaming
+aiokafka>=0.10.0
+
 # Web Automation (for testing/scraping)
 selenium>=4.0.0
 
