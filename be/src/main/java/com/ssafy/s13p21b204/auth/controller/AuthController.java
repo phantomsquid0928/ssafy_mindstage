@@ -6,6 +6,8 @@ import com.ssafy.s13p21b204.auth.dto.LoginRequestDto;
 import com.ssafy.s13p21b204.auth.dto.SignUpRequestDto;
 import com.ssafy.s13p21b204.auth.dto.TokenResponseDto;
 import com.ssafy.s13p21b204.auth.service.AuthService;
+import com.ssafy.s13p21b204.global.exception.ApiException;
+import com.ssafy.s13p21b204.global.exception.ErrorMessage;
 import com.ssafy.s13p21b204.global.util.ApiResult;
 import com.ssafy.s13p21b204.global.util.CookieUtil;
 import com.ssafy.s13p21b204.security.UserPrincipal;
@@ -23,6 +25,7 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
@@ -33,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.util.StringUtils;
 
 
 @Tag(name = "인증", description = "인증 관련 API")
@@ -175,8 +179,17 @@ public class AuthController {
   @PostMapping("/refresh")
   public ResponseEntity<ApiResult<TokenResponseDto>> refresh(HttpServletRequest request) {
 
-    String refreshToken = CookieUtil.getCookieValue(request, "refreshToken");
-    // refreshToken이 null이거나 비어있으면 서비스 레이어에서 UNAUTHORIZED 예외를 던지도록 함
+    String refreshToken = request.getHeader("Authorization");
+    if (StringUtils.hasText(refreshToken) && refreshToken.startsWith("Bearer ")) {
+      refreshToken = refreshToken.substring(7);
+    } else {
+      refreshToken = CookieUtil.getCookieValue(request, "refreshToken");
+    }
+
+    if (!StringUtils.hasText(refreshToken)) {
+      throw ApiException.of(HttpStatus.UNAUTHORIZED, ErrorMessage.INVALID_REFRESH_TOKEN);
+    }
+    // 컨트롤러 단계에서 헤더/쿠키 값을 검증해 유효한 리프레시 토큰만 서비스로 전달
     TokenResponseDto tokenResponse = authService.refreshToken(refreshToken);
     HttpHeaders headers = CookieUtil.createCookie(tokenResponse.accessToken(),
         tokenResponse.refreshToken());
