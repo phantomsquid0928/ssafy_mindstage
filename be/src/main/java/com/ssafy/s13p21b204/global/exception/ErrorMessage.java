@@ -42,6 +42,8 @@ public class ErrorMessage {
 
   // 410 Gone (만료된 리소스)
   public static final String JOB_POSTING_EXPIRED = "채용공고가 만료되었습니다.";
+  public static final String MISSING_FCM_TOKEN = "해당 유저의 FCM 토큰이 없습니다.";
+  public static final String EXPIRED_FCM_TOKEN = "저장된 FCM 토큰이 만료되어 제거되었습니다.";
 
   // 422 Unprocessable Entity (형식은 맞으나 비즈니스 규칙 위반)
   public static final String QUESTION_LIST_EMPTY = "질문이 최소 1개 이상 필요합니다.";
@@ -52,6 +54,7 @@ public class ErrorMessage {
 
   // 500 Internal Server Error
   public static final String INTERNAL_SERVER_ERROR = "알 수 없는 서버 오류가 발생했습니다.";
+  public static final String FCM_SEND_FAILED = "FCM 전송에 실패했습니다.";
 
   // 502 Bad Gateway (업스트림/AI 서비스 연동 실패)
   public static final String AI_SERVICE_CALL_FAILED = "AI 서비스 호출에 실패했습니다.";
