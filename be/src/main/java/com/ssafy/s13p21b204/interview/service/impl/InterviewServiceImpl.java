@@ -105,7 +105,7 @@ public class InterviewServiceImpl implements InterviewService {
           return new InterviewQuestionResponseDto(
               question.getInterviewQuestionId(),
               presignedUrl,
-              question.getContent()
+              question.getDifficult()
           );
         })
         .collect(Collectors.toList());
