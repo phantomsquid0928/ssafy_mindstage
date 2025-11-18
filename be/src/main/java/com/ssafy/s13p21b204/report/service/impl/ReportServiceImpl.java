@@ -4,8 +4,10 @@ import com.ssafy.s13p21b204.global.entity.ProgressStatus;
 import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewResponse;
+import com.ssafy.s13p21b204.heartBeat.dto.HeartbeatQuestionAvgDto;
 import com.ssafy.s13p21b204.heartBeat.entity.Heartbeat;
 import com.ssafy.s13p21b204.heartBeat.repository.HeartbeatRepository;
+import com.ssafy.s13p21b204.heartBeat.service.HeartbeatService;
 import com.ssafy.s13p21b204.interview.entity.Interview;
 import com.ssafy.s13p21b204.interview.entity.InterviewQuestion;
 import com.ssafy.s13p21b204.interview.entity.Reply;
@@ -33,6 +35,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
@@ -42,6 +45,7 @@ public class ReportServiceImpl implements ReportService {
   private final ReportRepository reportRepository;
   private final InterviewRepository interviewRepository;
   private final HeartbeatRepository heartbeatRepository;
+  private final HeartbeatService heartbeatService;
   private final InterviewQuestionRepository interviewQuestionRepository;
   private final ReplyRepository replyRepository;
 
@@ -101,7 +105,7 @@ public class ReportServiceImpl implements ReportService {
     int qnaCount = qnaList.size();
     log.info("[ReportService] qnaList 개수: {}", qnaCount);
     
-    // labels 추출 및 qnaList의 각 항목에 label 추가
+    // labels 추출
     List<Integer> labelsFromApi = aiEndInterviewResponse.getLabels();
     
     if (labelsFromApi == null || labelsFromApi.isEmpty()) {
@@ -116,46 +120,75 @@ public class ReportServiceImpl implements ReportService {
               .build())
           .collect(Collectors.toList());
     } else {
+      // 문장 분할 규칙을 AI와 동일하게 적용하여 각 답변의 문장 수를 계산한 뒤,
+      // 평면 labels 리스트를 답변별 문장 라벨 리스트로 슬라이싱하여 매핑한다.
       int labelsCount = labelsFromApi.size();
-      log.info("[ReportService] FastAPI 응답 labels 개수: {}", labelsCount);
-      
-      if (labelsCount != qnaCount) {
-        log.warn("[ReportService] labels 개수({})와 qnaList 개수({})가 일치하지 않습니다. 부족한 부분은 기본값(0)으로 채웁니다.", 
-            labelsCount, qnaCount);
+      log.info("[ReportService] FastAPI 응답 labels 개수(문장 단위): {}", labelsCount);
+
+      List<Integer> sentenceCounts = new ArrayList<>(qnaCount);
+      int totalNeeded = 0;
+      for (QnaItem item : qnaList) {
+        int cnt = countSentences(item.getAnswer());
+        sentenceCounts.add(cnt);
+        totalNeeded += cnt;
       }
-      
-      // qnaList의 각 항목에 label 추가 (부족한 경우 기본값 0으로 채움)
-      List<QnaItem> updatedQnaList = new ArrayList<>();
-      for (int i = 0; i < qnaCount; i++) {
-        QnaItem qnaItem = qnaList.get(i);
-        Integer label;
-        if (i < labelsCount) {
-          // labels가 있는 경우 해당 label 사용
-          label = labelsFromApi.get(i);
-        } else {
-          // labels가 부족한 경우 기본값(0: 중립)으로 채움
-          log.warn("[ReportService] label이 부족하여 기본값(0)을 사용합니다. index: {}", i);
-          label = 0;
+
+      if (totalNeeded == 0) {
+        log.warn("[ReportService] 모든 answer가 비어있거나 문장 분할 결과가 0개입니다. 각 항목에 기본값(0)을 설정합니다.");
+        qnaList = qnaList.stream()
+            .map(item -> QnaItem.builder()
+                .question(item.getQuestion())
+                .relatedQuestion(item.getRelatedQuestion())
+                .answer(item.getAnswer())
+                .labels(List.of(0))
+                .build())
+            .collect(Collectors.toList());
+      } else {
+        if (labelsCount < totalNeeded) {
+          log.warn("[ReportService] labels 개수({})가 필요 문장 수({})보다 작습니다. 부족분은 기본값(0)으로 패딩합니다.", labelsCount, totalNeeded);
+        } else if (labelsCount > totalNeeded) {
+          log.warn("[ReportService] labels 개수({})가 필요 문장 수({})보다 큽니다. 초과 라벨은 무시됩니다.", labelsCount, totalNeeded);
         }
-        
-        QnaItem updatedItem = QnaItem.builder()
-            .question(qnaItem.getQuestion())
-            .relatedQuestion(qnaItem.getRelatedQuestion())
-            .answer(qnaItem.getAnswer())
-            .labels(List.of(label))
-            .build();
-        updatedQnaList.add(updatedItem);
-      }
-      qnaList = updatedQnaList;
-      
-      // labels가 더 많은 경우 경고만 출력 (앞부분만 사용)
-      if (labelsCount > qnaCount) {
-        log.warn("[ReportService] labels 개수({})가 qnaList 개수({})보다 많습니다. 앞부분 {}개만 사용합니다.", 
-            labelsCount, qnaCount, qnaCount);
+
+        int pos = 0;
+        List<QnaItem> updatedQnaList = new ArrayList<>();
+        for (int i = 0; i < qnaCount; i++) {
+          QnaItem qnaItem = qnaList.get(i);
+          int need = Math.max(0, sentenceCounts.get(i));
+
+          List<Integer> labelSlice = new ArrayList<>();
+          if (need > 0) {
+            int end = Math.min(pos + need, labelsCount);
+            if (pos < end) {
+              labelSlice.addAll(labelsFromApi.subList(pos, end));
+            }
+            // 부족하면 0으로 패딩
+            while (labelSlice.size() < need) {
+              labelSlice.add(0);
+            }
+            pos = Math.min(pos + need, labelsCount);
+          } else {
+            // 문장 수가 0인 경우: 기본값 0 하나를 부여(기존 UI/로직과의 일관성 유지)
+            labelSlice = List.of(0);
+          }
+
+          QnaItem updatedItem = QnaItem.builder()
+              .question(qnaItem.getQuestion())
+              .relatedQuestion(qnaItem.getRelatedQuestion())
+              .answer(qnaItem.getAnswer())
+              .labels(labelSlice)
+              .build();
+          updatedQnaList.add(updatedItem);
+        }
+        qnaList = updatedQnaList;
+
+        if (pos < labelsCount) {
+          log.warn("[ReportService] labels가 {}개 남았습니다(사용되지 않음). pos={}, total={}", (labelsCount - pos), pos, labelsCount);
+        }
       }
     }
     
-    log.info("[ReportService] qnaList에 label 추가 완료 - 총 {}개 항목 (각 answer에 하나씩 매핑)", qnaList.size());
+    log.info("[ReportService] qnaList에 label 매핑 완료 - 총 {}개 항목 (각 answer별 문장 라벨 리스트)", qnaList.size());
     
     // report 추출
     String reportText = aiEndInterviewResponse.getReport();
@@ -555,5 +588,69 @@ public class ReportServiceImpl implements ReportService {
     
     log.info("[ReportService] 보고서 삭제 완료 - reportId={}, interviewId={}", 
         reportId, report.getInterviewId());
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public List<HeartbeatQuestionAvgDto> getQuestionHeartbeatAvg(Long userId, String reportId) {
+    log.info("[ReportService] 질문별 평균 심박 조회 시도 - reportId={}, userId={}", reportId, userId);
+
+    // Report 조회
+    Report report = reportRepository.findById(reportId).orElseThrow(() -> {
+      log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 보고서 없음 (reportId: {})", reportId);
+      return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.REPORT_NOT_FOUND);
+    });
+
+    // Interview 조회 및 권한 확인
+    Interview interview = interviewRepository.findByIdWithResume(report.getInterviewId())
+        .orElseThrow(() -> {
+          log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 인터뷰 없음 (interviewId: {})", report.getInterviewId());
+          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
+        });
+
+    Resume resume = interview.getResume();
+    if (resume == null || !resume.getUserId().equals(userId)) {
+      log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 접근 권한 없음");
+      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    }
+
+    // 위임 실행
+    List<HeartbeatQuestionAvgDto> result = heartbeatService.mapBpmByInterview(report.getInterviewId());
+    log.info("[ReportService] 질문별 평균 심박 조회 완료 - count={}", result != null ? result.size() : 0);
+    return result;
+  }
+
+  /**
+   * AI의 문장 분할 규칙과 동일한 정규식을 사용하여 문장을 분할한다.
+   * Python: r'(?<=[\.!?])\s+|(?<=다\.)\s+|(?<=요\.)\s+|(?<=,)\s+'
+   */
+  private static final Pattern SENTENCE_SPLIT_PATTERN =
+      Pattern.compile("(?<=[\\.!?])\\s+|(?<=다\\.)\\s+|(?<=요\\.)\\s+|(?<=,)\\s+");
+
+  private static int countSentences(String paragraph) {
+    if (paragraph == null) {
+      return 0;
+    }
+    String trimmed = paragraph.trim();
+    if (trimmed.isEmpty()) {
+      return 0;
+    }
+
+    // 줄 단위로 나눈 뒤 각 라인에 대해 문장 분할
+    String[] rawLines = trimmed.split("\\R");
+    int count = 0;
+    for (String rawLine : rawLines) {
+      if (rawLine == null) continue;
+      String line = rawLine.trim();
+      if (line.isEmpty()) continue;
+
+      String[] pieces = SENTENCE_SPLIT_PATTERN.split(line);
+      for (String p : pieces) {
+        if (p != null && !p.trim().isEmpty()) {
+          count++;
+        }
+      }
+    }
+    return count;
   }
 }

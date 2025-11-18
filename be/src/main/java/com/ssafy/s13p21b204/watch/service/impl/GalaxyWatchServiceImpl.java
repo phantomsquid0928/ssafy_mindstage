@@ -8,6 +8,7 @@ import com.ssafy.s13p21b204.watch.dto.GalaxyUpdateDto;
 import com.ssafy.s13p21b204.watch.entity.GalaxyWatch;
 import com.ssafy.s13p21b204.watch.repository.GalaxyWatchRepository;
 import com.ssafy.s13p21b204.watch.service.GalaxyWatchService;
+import com.ssafy.s13p21b204.notification.service.FirebasePushService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class GalaxyWatchServiceImpl implements GalaxyWatchService {
 
   private final GalaxyWatchRepository galaxyWatchRepository;
+  private final FirebasePushService firebasePushService;
 
   @Override
   @Transactional
@@ -78,6 +80,13 @@ public class GalaxyWatchServiceImpl implements GalaxyWatchService {
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.DEVICE_NOT_FOUND);
         });
     galaxyWatchRepository.delete(watch);
+
+    // 연동된 FCM 토큰 제거(DB+Redis)
+    try {
+      firebasePushService.deleteToken(userId);
+    } catch (Exception e) {
+      log.warn("[GalaxyWatchService] 워치 삭제 중 FCM 토큰 제거 경고 - userId={}", userId, e);
+    }
 
     log.info("[GalaxyWatchService] 워치 정보 삭제 완료");
   }

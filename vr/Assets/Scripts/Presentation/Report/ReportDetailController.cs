@@ -52,9 +52,9 @@ public class ReportDetailController : MonoBehaviour
         _reports = Services.Resolve<IReportService>();
 
         // 목록에서 넘겨준 메타
-        tCompany.text = PlayerPrefs.GetString("report.detail.company", "-");
-        tJob.text = PlayerPrefs.GetString("report.detail.job", "-");
-        tDate.text = PlayerPrefs.GetString("report.detail.datetime", "-");
+        tCompany.text = "회사 | " + PlayerPrefs.GetString("report.detail.company", "-");
+        tJob.text = "직무 | " + PlayerPrefs.GetString("report.detail.job", "-");
+        tDate.text = "총 " + PlayerPrefs.GetString("report.detail.datetime", "-") + "분간 진행";
 
         var id = PlayerPrefs.GetString("report.detail.id", null);
         if (string.IsNullOrEmpty(id))
@@ -97,14 +97,18 @@ public class ReportDetailController : MonoBehaviour
     static float[] ToRadarArray(ScoresDto s)
     {
         if (s == null) return null;
+
+        // 5점 척도 → 100점 척도 (클램프로 방어)
+        float S(float v) => Mathf.Clamp(v, 0f, 5f) * 20f;
+
         // 차트 라벨/축 순서에 맞춰 매핑
         return new float[] {
-            s.Communication,
-            s.Adaptability,
-            s.Teamwork_Leadership,
-            s.Job_Competency,
-            s.Integrity
-        };
+        S(s.Communication),
+        S(s.Adaptability),
+        S(s.Teamwork_Leadership),
+        S(s.Job_Competency),
+        S(s.Integrity)
+    };
     }
 
     IEnumerator SavePdfCoroutine()
@@ -293,9 +297,15 @@ public class ReportDetailController : MonoBehaviour
     static float[] OrderScores(IDictionary<string, float> dict)
     {
         if (dict == null) return null;
+
+        float S(float v) => Mathf.Clamp(v, 0f, 5f) * 20f;
+
         var arr = new float[AxisKeys.Length];
         for (int i = 0; i < AxisKeys.Length; i++)
-            arr[i] = dict.TryGetValue(AxisKeys[i], out var v) ? v : 0f;
+        {
+            if (!dict.TryGetValue(AxisKeys[i], out var v)) v = 0f;
+            arr[i] = S(v);
+        }
         return arr;
     }
 
