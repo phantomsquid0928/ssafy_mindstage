@@ -15,6 +15,7 @@ from pathlib import Path
 import logging
 import asyncio
 from functools import partial
+from contextlib import asynccontextmanager
 import time
 import pytesseract
 from PIL import Image
@@ -70,6 +71,7 @@ import sys
 sys.path.append(str(Path(__file__).parent))
 from models.question_model import generate_questions_from_context
 from models.analysis_service import compute_intent_scores_and_emotion_labels, generate_final_report
+from consumers.interview_start_consumer import consume_start_events
 
 # 요청/응답 모델 정의
 class OCRInput(BaseModel):
@@ -338,7 +340,26 @@ async def text_to_speech(text: str, lang: str = 'en', talker: int = 0) -> str:
 # 참고: S3 직접 접근 헬퍼는 제거되었으며, 업로드/다운로드는 프리사인드 URL(HTTP GET/PUT)을 사용한다.
 
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """FastAPI 서버 수명 주기에 맞춰 Kafka 컨슈머를 함께 관리한다."""
+    logger.info("Kafka 인터뷰 컨슈머를 시작합니다.")
+    stop_event = asyncio.Event()
+    consumer_task = asyncio.create_task(consume_start_events(stop_event))
+    try:
+        yield
+    finally:
+        logger.info("Kafka 인터뷰 컨슈머를 종료합니다.")
+        stop_event.set()
+        try:
+            await consumer_task
+        except asyncio.CancelledError:
+            logger.info("Kafka 인터뷰 컨슈머 태스크가 취소되었습니다.")
+        except Exception as exc:
+            logger.warning(f"Kafka 인터뷰 컨슈머 종료 중 오류 발생: {exc}")
+
+
+app = FastAPI(lifespan=lifespan)
 # STT 테스트 모드: true면 GMS Whisper 대신 결정적인 스텁을 사용
 STT_TEST_MODE = os.getenv("STT_TEST_MODE", "true").lower() == "true"
 
