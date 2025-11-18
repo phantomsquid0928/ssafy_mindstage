@@ -5,6 +5,7 @@ import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.validation.BindException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -103,6 +104,20 @@ public class GlobalExceptionHandler {
         .body(ApiResult.fail(e.getCode(), e.getMessage()));
   }
 
+  /**
+   * Spring Security 인증 실패 시 발생 (비밀번호 불일치 등)
+   * - 로그인 시 비밀번호가 틀렸을 때 발생
+   * - HTTP 상태코드 401(Unauthorized) 또는 400(Bad Request)로 처리
+   */
+  @ExceptionHandler(BadCredentialsException.class)
+  public ResponseEntity<ApiResult<Void>> handleBadCredentialsException(
+      BadCredentialsException e) {
+    log.warn("[Authentication Error] 인증 실패: {}", e.getMessage());
+    // 보안을 위해 상세한 오류 메시지는 숨기고 일반적인 메시지 반환
+    return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+        .body(ApiResult.fail(HttpStatus.UNAUTHORIZED.value(),
+            ErrorMessage.BAD_CREDENTIAL_REQUEST));
+  }
   /**
    * 그 외 모든 예외 처리
    */
