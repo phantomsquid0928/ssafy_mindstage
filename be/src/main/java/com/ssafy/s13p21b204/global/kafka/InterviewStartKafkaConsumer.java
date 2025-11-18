@@ -27,7 +27,7 @@ public class InterviewStartKafkaConsumer {
   private final InterviewQuestionAudioReservationService questionAudioReservationService;
 
   @KafkaListener(
-      topics = "interview.start.result",
+      topics = "ai.interview.start.result",
       groupId = "interview-start-result-consumer"
   )
   @Transactional
