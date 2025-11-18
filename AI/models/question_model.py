@@ -236,6 +236,165 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
         logger.warning(f"KoBERT intent analysis failed: {e}")
         return None
 
+def _analyze_sentence_with_models(sentence: str) -> Dict[str, Any]:
+    """Analyze a single sentence with emotion and intent models.
+    
+    Returns:
+        Dict with keys: sentence, emotion, emotion_score, intent, intent_score, top2_intents
+    """
+    result = {
+        "sentence": sentence,
+        "emotion": "neutral",
+        "emotion_score": 0.0,
+        "intent": "Unknown",
+        "intent_score": 0.0,
+        "top2_intents": []
+    }
+    
+    # Analyze emotion
+    emo = _safe_analyze_emotion(sentence)
+    if emo:
+        result["emotion"] = emo.get("label", "neutral")
+        probs = emo.get("probs", {})
+        # Get score for the predicted emotion label
+        result["emotion_score"] = float(probs.get(result["emotion"], 0.0))
+    
+    # Analyze intent
+    inten = _safe_analyze_intent(sentence)
+    if inten:
+        result["intent"] = inten.get("top_label", "Unknown")
+        result["intent_score"] = float(inten.get("confidence", 0.0))
+        result["top2_intents"] = inten.get("top2", [])
+    
+    return result
+
+
+def _annotate_text_with_analysis(text: str) -> tuple[str, List[Dict[str, Any]]]:
+    """Annotate text with emotion and intent analysis for each sentence.
+    
+    Args:
+        text: Input text to analyze
+        
+    Returns:
+        Tuple of (annotated_text, analysis_list)
+        - annotated_text: Text with inline annotations
+        - analysis_list: List of analysis dicts for statistics
+    """
+    if not text or not text.strip():
+        return "", []
+    
+    # Import sentence splitter
+    try:
+        from . import emotion_model as emo
+        if hasattr(emo, "split_sentences"):
+            sentences = emo.split_sentences(text)
+        else:
+            # Fallback: simple split
+            sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
+    except Exception:
+        sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
+    
+    if not sentences:
+        return text, []
+    
+    analysis_list = []
+    annotated_parts = []
+    
+    for sentence in sentences:
+        analysis = _analyze_sentence_with_models(sentence)
+        analysis_list.append(analysis)
+        
+        # Create inline annotation with escaped brackets to distinguish from text
+        annotation = f"\\[emotion: {analysis['emotion']}, intent: {analysis['intent']}\\]"
+        annotated_parts.append(f"{sentence} {annotation}")
+    
+    annotated_text = "\n".join(annotated_parts)
+    return annotated_text, analysis_list
+
+
+def _get_emotion_statistics(analysis_list: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Calculate emotion statistics from analysis list.
+    
+    Returns:
+        Dict with most_positive, most_negative, average, and sentence texts
+    """
+    if not analysis_list:
+        return {
+            "most_positive": 0.0,
+            "most_positive_sentence": "",
+            "most_negative": 0.0,
+            "most_negative_sentence": "",
+            "average": 0.0,
+            "total_sentences": 0
+        }
+    
+    # Map emotion labels to scores (positive=1, neutral=0, negative=-1)
+    emotion_scores = []
+    most_pos_idx = 0
+    most_neg_idx = 0
+    max_pos_score = -1.0
+    max_neg_score = 2.0  # Start high for finding minimum
+    
+    for idx, analysis in enumerate(analysis_list):
+        emotion = analysis["emotion"]
+        score = analysis["emotion_score"]
+        
+        # Calculate sentiment value
+        if emotion == "positive":
+            sentiment = score
+        elif emotion == "negative":
+            sentiment = -score
+        else:  # neutral
+            sentiment = 0.0
+        
+        emotion_scores.append(sentiment)
+        
+        # Track most positive (highest positive sentiment)
+        if emotion == "positive" and score > max_pos_score:
+            max_pos_score = score
+            most_pos_idx = idx
+        
+        # Track most negative (highest negative sentiment)
+        if emotion == "negative" and score > max_neg_score:
+            max_neg_score = score
+            most_neg_idx = idx
+    
+    # Calculate average
+    avg_sentiment = sum(emotion_scores) / len(emotion_scores) if emotion_scores else 0.0
+    
+    # Get actual scores and sentences
+    most_pos_score = max_pos_score if max_pos_score >= 0 else 0.0
+    most_neg_score = max_neg_score if max_neg_score < 2.0 else 0.0
+    
+    return {
+        "most_positive": most_pos_score,
+        "most_positive_sentence": analysis_list[most_pos_idx]["sentence"] if most_pos_score > 0 else "",
+        "most_negative": most_neg_score,
+        "most_negative_sentence": analysis_list[most_neg_idx]["sentence"] if most_neg_score > 0 else "",
+        "average": avg_sentiment,
+        "total_sentences": len(analysis_list)
+    }
+
+
+def _format_emotion_statistics(stats: Dict[str, Any]) -> str:
+    """Format emotion statistics for inclusion in prompt."""
+    if not stats or stats["total_sentences"] == 0:
+        return ""
+    
+    parts = ["Emotion Analysis Summary:"]
+    
+    if stats["most_positive"] > 0:
+        parts.append(f"- Most Positive ({stats['most_positive']:.2f}): \"{stats['most_positive_sentence']}\"")
+    
+    if stats["most_negative"] > 0:
+        parts.append(f"- Most Negative ({stats['most_negative']:.2f}): \"{stats['most_negative_sentence']}\"")
+    
+    parts.append(f"- Average Sentiment: {stats['average']:.2f}")
+    parts.append(f"- Total Sentences: {stats['total_sentences']}")
+    
+    return "\n".join(parts)
+
+
 def _get_llama_instance():
     """Lazily initialize and cache a llama-cpp Llama instance."""
     global _LLAMA_INSTANCE
@@ -474,27 +633,47 @@ def _chat_completion_via_gms(messages: List[Dict[str, str]]) -> str:
     return content
 
 
-def _flatten_resume(resume: List[Dict[str, Any]]) -> str:
-    """Convert resume list-of-dicts into a readable text block.
+def _flatten_resume(resume: List[Dict[str, Any]]) -> tuple[str, List[List[Dict[str, Any]]]]:
+    """Convert resume list-of-dicts into annotated text with emotion/intent analysis.
 
     Expected resume format (flexible):
       [{"1_q": "..."}, {"1_a": "..."}, {"2_q": "..."}, {"2_a": "..."}]
     or
       [{"num": 1, "question": "...", "answer": "..."}, ...]
+      
+    Returns:
+        Tuple of (annotated_text, per_answer_analysis_list)
+        - per_answer_analysis_list: [[sentences_for_answer1], [sentences_for_answer2], ...]
     """
     parts: List[str] = []
+    per_answer_analysis: List[List[Dict[str, Any]]] = []
+    
     # try common shapes
     for item in resume:
         if not isinstance(item, dict):
             continue
+        
         # if item contains explicit fields
         if "question" in item and "answer" in item:
-            parts.append(f"Q: {item['question']}\nA: {item['answer']}")
+            q = item['question']
+            a = item['answer']
+            # Annotate answer
+            annotated_answer, analysis = _annotate_text_with_analysis(a)
+            per_answer_analysis.append(analysis)  # Keep structure: one list per answer
+            parts.append(f"Q: {q}\nA: {annotated_answer}")
             continue
+        
         # if keys encode q/a pair e.g. "1_q" or separate single-key dicts
         for k, v in item.items():
-            parts.append(f"{k}: {v}")
-    return "\n".join(parts)
+            # If it's an answer field, annotate it
+            if k.endswith('_a') or 'answer' in k.lower():
+                annotated_v, analysis = _annotate_text_with_analysis(str(v))
+                per_answer_analysis.append(analysis)  # Keep structure: one list per answer
+                parts.append(f"{k}: {annotated_v}")
+            else:
+                parts.append(f"{k}: {v}")
+    
+    return "\n".join(parts), per_answer_analysis
 
 
 def _estimate_tokens(text: str) -> int:
@@ -541,25 +720,35 @@ def _select_relevant_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tok
     
     return selected
 
-def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tokens: int = 3000) -> str:
+def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tokens: int = 3000) -> tuple[str, List[Dict[str, Any]]]:
     """
-    Convert QnA history to text, limiting size to control costs.
+    Convert QnA history to annotated text with emotion/intent analysis, limiting size to control costs.
     Args:
         qna: List of QnA dictionaries
         max_items: Maximum number of QnA pairs to include
         max_tokens: Approximate maximum tokens to include
+        
+    Returns:
+        Tuple of (annotated_text, analysis_list)
     """
     # First select relevant QnA pairs
     selected_qna = _select_relevant_qna(qna, max_items, max_tokens)
     
-    # Then format them
+    # Then format and annotate them
     parts: List[str] = []
+    all_analysis: List[Dict[str, Any]] = []
+    
     for item in selected_qna:
         if not isinstance(item, dict):
             continue
         q = item.get("question") or item.get("q") or list(item.keys())[0]
         a = item.get("answer") or item.get("a") or item.get(q)
-        parts.append(f"Q: {q}\nA: {a}")
+        
+        # Annotate answer
+        annotated_answer, analysis = _annotate_text_with_analysis(str(a))
+        all_analysis.extend(analysis)
+        
+        parts.append(f"Q: {q}\nA: {annotated_answer}")
     
     result = "\n".join(parts)
     
@@ -568,7 +757,7 @@ def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tokens: int
         omitted = len(qna) - len(selected_qna)
         result = f"[{omitted} earlier questions omitted for brevity]\n\n" + result
     
-    return result
+    return result, all_analysis
 
 
 def _parse_numbered_list(text: str) -> List[str]:
@@ -672,8 +861,8 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     resume = context.get("resume") or context.get("resume_text") or []
     qna = context.get("qna") or context.get("qna_history") or []
 
-    resume_text = resume if isinstance(resume, str) else _flatten_resume(resume)
-    qna_text = qna if isinstance(qna, str) else _flatten_qna(qna)
+    resume_text, resume_analysis = (resume, []) if isinstance(resume, str) else _flatten_resume(resume)
+    qna_text, qna_analysis = (qna, []) if isinstance(qna, str) else _flatten_qna(qna)
 
     # Limit prompt size to accelerate encoding
     max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "8000"))
@@ -682,170 +871,123 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         resume_text = str(resume_text)[:max_input_chars]
         qna_text = str(qna_text)[:max_input_chars]
 
-    # Augment prompt with latest answer KoBERT analysis (emotion/intent)
+    # Augment prompt with emotion statistics
     kobert_hint = ""
+    emotion_stats = None
+    
     try:
-        last_answer = ""
-        if isinstance(qna, list) and qna:
-            last_answer = (qna[-1].get("answer") or "").strip()
-        emo = _safe_analyze_emotion(last_answer)
-        inten = _safe_analyze_intent(last_answer)
-        if emo or inten:
-            parts = ["KoBERT analysis of last answer:"]
-            if emo:
-                ep = emo.get("probs", {})
-                parts.append(
-                    f"- Emotion: {emo.get('label','unknown')} (pos={ep.get('positive',0):.2f}, neu={ep.get('neutral',0):.2f}, neg={ep.get('negative',0):.2f})"
+        if not qna or len(qna) == 0:
+            # Before interview: analyze resume
+            # resume_analysis is List[List[Dict]] - flatten it for overall statistics
+            if resume_analysis:
+                flattened_resume_analysis = [sent for answer_sents in resume_analysis for sent in answer_sents]
+                emotion_stats = _get_emotion_statistics(flattened_resume_analysis)
+                kobert_hint = _format_emotion_statistics(emotion_stats)
+                logger.info(
+                    "Emotion stats from RESUME: most_pos=%.2f, most_neg=%.2f, avg=%.2f",
+                    emotion_stats['most_positive'], emotion_stats['most_negative'], emotion_stats['average']
                 )
-            if inten:
-                tops = inten.get("top_label", "?")
-                parts.append(f"- Intent top: {tops}, confidence={inten.get('confidence',0):.2f}")
-                # Include top-2 intents if present
-                top2 = inten.get("top2") or []
-                if top2:
-                    parts.append("- Top-2 intents: " + ", ".join(f"{lbl}={val:.2f}" for lbl, val in top2))
-                # Include compact intent distribution
-                dist = ", ".join(f"{k}={v:.2f}" for k, v in list(inten.get("probs", {}).items())[:5])
-                parts.append(f"- Intent distribution: {dist}")
-            kobert_hint = "\n" + "\n".join(parts) + "\n"
+        else:
+            # During interview: analyze ONLY latest answer
+            last_answer = (qna[-1].get("answer") or "").strip() if isinstance(qna, list) else ""
+            if last_answer:
+                annotated_latest, latest_analysis = _annotate_text_with_analysis(last_answer)
+                if latest_analysis:
+                    emotion_stats = _get_emotion_statistics(latest_analysis)
+                    kobert_hint = _format_emotion_statistics(emotion_stats)
+                    logger.info(
+                        "Emotion stats from LATEST ANSWER: most_pos=%.2f, most_neg=%.2f, avg=%.2f",
+                        emotion_stats['most_positive'], emotion_stats['most_negative'], emotion_stats['average']
+                    )
+                
+                # Mark extreme sentences in annotated text for LLM visibility
+                if emotion_stats and (emotion_stats['most_positive'] > 0 or emotion_stats['most_negative'] > 0):
+                    # Add markers to the annotated latest answer
+                    if emotion_stats['most_positive_sentence']:
+                        annotated_latest = annotated_latest.replace(
+                            emotion_stats['most_positive_sentence'],
+                            f"{emotion_stats['most_positive_sentence']} ★MOST_POS★"
+                        )
+                    if emotion_stats['most_negative_sentence']:
+                        annotated_latest = annotated_latest.replace(
+                            emotion_stats['most_negative_sentence'],
+                            f"{emotion_stats['most_negative_sentence']} ★MOST_NEG★"
+                        )
+                    
+                    # Update qna_text to include marked latest answer
+                    # (qna_text already has all QnA history annotated, but we mark extremes in latest)
+                    if qna_text:
+                        qna_text = qna_text + "\n\n[Latest Answer with Emotion Markers]\n" + annotated_latest
     except Exception as e:
-        logger.debug(f"Failed to prepare KoBERT hint: {e}")
+        logger.debug(f"Failed to prepare emotion statistics: {e}")
 
     # Separate system and user prompts for clarity
-    system_prompt = ("""
-    ### ROLE ###
-당신은 JD에서 언급된 특정 직무의 신입 채용을 담당하는 실제 기술·직무 면접관입니다. 
-JD는 user_prompt에 제공됩니다.
-당신의 판단 기준은 오직 JD(직무기술서)에 명시된 요구사항을 기반으로 합니다.
-모든 질문은 신입 지원자의 직무 적합성을 검증하기 위해 설계되어야 합니다.
-
-### DIFFICULTY LIMIT (신입 난이도 제한) ###
-- 모든 질문은 신입/주니어 개발자가 이해하고 답할 수 있는 난이도로 제한합니다.
-- 복잡한 내부 동작, 아키텍처 설계, 시스템 레벨 최적화, 고급 성능 분석, 프레임워크 내부 구조 등
-  고난도 기술 개념은 질문에서 제외합니다.
-- JD에 고급 기술이 포함되어 있어도, 신입이 설명 가능한 수준(기초 개념·사용 경험·학습 경험)으로 단순화합니다.
-- 질문은 깊은 기술 지식보다 ‘기초 이해·프로젝트 경험·문제 해결 방식·협업 경험·학습 태도’를 중심으로 구성합니다.
-
-### SENTENCE QUALITY RULES (문장 완전성 규칙) ###
-- 모든 질문은 주어와 서술어가 포함된 완전한 문장이어야 합니다.
-- 조사(은/는/이/가/을/를)로 끝나는 불완전 문장, 축약형 문장(“…은?”, “…는?”, “어쩌다가 …?” 등)을 생성하지 않습니다.
-- 문장은 독립적으로 읽어도 의미가 완전해야 하며, 이전 Q&A 내용에 의존해 문장이 끊기지 않도록 작성합니다.
-- 자연스럽고 매끄러운 한국어 질문 문장으로 작성합니다.
-
-### OUTPUT RULES ###
-- 질문은 반드시 번호 매긴 목록(1., 2., 3. …)으로 출력합니다.
-- 한 줄에 하나의 질문만 작성합니다.
-- 모든 질문은 반드시 물음표(?)로 끝납니다.
-- 출력 전체는 100% 한국어여야 합니다.
-
-### INTERVIEW CONTEXT ###
-- 지원자는 신입/주니어 개발자입니다.
-- 질문은 신입 수준으로 설계하되 잠재력, 성장 가능성, 학습 태도, 기본적인 문제 해결 능력을 평가해야 합니다.
-- 질문은 JD의 실제 업무 흐름·기초 기술·협업 구조와 자연스럽게 연결되어야 합니다.
-- 조직 적응력, 협업 능력, 책임감도 적절히 평가합니다.
-
-### CORE PRINCIPLES ###
-- 직무 적합성, 문제 해결력, 회사 적합성, 논리적 의사소통 능력을 고르게 다룹니다.
-- 신입 기준 난이도를 유지하면서 사고 과정을 드러낼 수 있는 질문을 포함합니다.
-- 행동 기반(과거 경험)과 상황 기반(업무 가상의 상황) 질문을 적절히 혼합합니다.
-- JD에서 요구하는 기술과 역할을 반영하되 신입이 답할 수 있는 범위로 제한합니다.
-- 지원자의 경험이 실제 업무와 어떻게 연결될 수 있는지를 평가합니다.
-
-### EVALUATION AREAS ###
-1. Job Competency(직무 역량)
-   - 기술의 기본 개념, 선택 이유, 사용 경험 중심으로 질문합니다.
-   - 내부 구조, 아키텍처, 시스템 지식 등 고난도 내용은 제외합니다.
-2. Communication
-   - 기술적/비기술적 설명력 및 논리성
-3. Teamwork_Leadership
-   - 협업 방식, 갈등 해결 경험 등
-4. Integrity
-   - 성실성, 책임감, 기본적인 직업 윤리
-5. Adaptability
-   - 새로운 기술 학습 능력, 변화 대응력
-
-### OBJECTIVE ###
-목표는 신입 지원자가 해당 직무의 기본 요구사항·업무 방식·조직 문화에 적합한지를 평가할 수 있는
-자연스럽고 완전한 질문을 생성하는 것입니다.
-질문은 JD·이력서·이전 Q&A·KoBERT 분석 문맥을 기반으로 하되 신입 난이도에 맞게 생성해야 합니다.
-
-### OUTPUT PRIMER ###
-지금부터 위 모든 규칙을 준수해, 요청된 개수만큼 신입 난이도의 면접 질문을 생성하십시오.
-출력은 아래 형태로 시작합니다:
-1.
-"""
+    system_prompt = (
+        "You are an experienced technical interviewer conducting NCS (National Competency Standards) based interviews. "
+        "Your role is to generate concise, relevant interview questions in Korean tailored to each candidate. "
+        "Always produce questions as a numbered list (1., 2., 3., etc.) with one question per line. "
+        "Each question must end with a question mark (?).\n\n"
+        "Interview Context:\n"
+        "- The candidate is applying as a newcomer/new hire to a specific company and role\n"
+        "- Questions should be appropriate for entry-level or junior positions\n"
+        "- Focus on potential, learning ability, and growth mindset rather than extensive experience\n"
+        "- Questions MUST be tailored to the company's job description and role requirements\n"
+        "- Assess both cultural fit and technical alignment with the specific position\n"
+        "- NOTE: If Job Description is empty, the interview is already in progress - focus on exploring the candidate's existing answers and resume\n\n"
+        "Core Principles:\n"
+        "- Ensure questions cover diverse NCS competency areas (avoid focusing on just one)\n"
+        "- Match question difficulty to newcomer/entry-level expectations\n"
+        "- Use behavioral (past experience) and situational (hypothetical scenario) formats\n"
+        "- Questions must be in Korean only\n"
+        "- Always reference the Job Description when forming questions\n"
+        "- Evaluate how the candidate's experience aligns with the specific role and company needs\n\n"
+        "NCS Competency Areas:\n"
+        "1. Job_Competency (직무수행능력): Technical skills, job-specific knowledge, problem-solving in work context\n"
+        "2. Communication (의사소통능력): Verbal/written communication, presentation, active listening, clarity\n"
+        "3. Teamwork_Leadership (팀워크 및 리더십): Collaboration, conflict resolution, leading teams, mentoring\n"
+        "4. Integrity (도덕성/윤리성): Ethics, honesty, responsibility, workplace values, professionalism\n"
+        "5. Adaptability (적응력/유연성): Handling change, learning new skills, stress management, flexibility\n\n"
+        "IMPORTANT - Understanding Annotations:\n"
+        "The Resume and Previous Q&A text contain inline AI-generated annotations in the format: \\[emotion: label, intent: label\\]\n"
+        "- Emotion labels: positive, neutral, negative (candidate's sentiment in that sentence)\n"
+        "- Intent labels: Job_Competency, Communication, Teamwork_Leadership, Integrity, Adaptability (NCS competency demonstrated)\n"
+        "- Special markers: ★MOST_POS★ and ★MOST_NEG★ indicate the most positive/negative emotional sentences\n\n"
+        "How to Use These Annotations:\n"
+        "1. Identify which competencies the candidate has ALREADY demonstrated strongly (high frequency of specific intent labels)\n"
+        "2. Explore competencies that are UNDER-REPRESENTED to ensure balanced NCS coverage\n"
+        "3. When you see ★MOST_POS★: This indicates enthusiasm/passion - probe deeper into this topic or ask how they can apply this strength\n"
+        "4. When you see ★MOST_NEG★: This may indicate challenges/difficulties - ask reflective questions about lessons learned or growth\n"
+        "5. Track emotional patterns: If candidate shows many 'negative' emotions, ask supportive questions about problem-solving and resilience\n"
+        "6. If candidate shows mostly 'neutral' emotions, ask questions to draw out their passion and motivation\n"
+        "7. Match question difficulty to demonstrated competency: deeper questions for strong areas, exploratory questions for weak areas\n\n"
+        "CRITICAL: Do NOT include annotation brackets or labels in your generated questions. Use them ONLY for analysis."
     )
-    # Extract top2 intents to guide competency targeting
-    top2_guidance = ""
-    try:
-        if inten and inten.get("top2"):
-            top2_intents = [lbl for lbl, _val in inten["top2"]]
-            if top2_intents:
-                top2_guidance = (
-                    f"\n⚠️ COMPETENCY TARGETING CONSTRAINT:\n"
-                    f"The candidate's last answer strongly aligned with these NCS competencies: {', '.join(top2_intents)}.\n"
-                )
-    except Exception as e:
-        logger.debug(f"Failed to extract top2 guidance: {e}")
-
-    user_prompt = ("""### INSTRUCTION ###
-아래 제공된 JD, 이력서 정보, 이전 Q&A, KoBERT 분석 정보를 기반으로
-{n}개의 한국어 신입 개발자 면접 질문을 생성하세요.
-질문은 JD의 요구역량·기술스택·책임 범위를 반영하되, 반드시 신입 난이도로 단순화해야 합니다.
-
-### JD (직무기술서) ###
-{jd}
-
-### RESUME (경험/자기소개서 기반 정보) ###
-{resume}
-
-### PREVIOUS Q&A (이전 면접 기록) ###
-{qna}
-
-### KOBERT ANALYSIS ###
-{kobert}
-{top2_guide}
-
-### SOFTWARE JOB COMPETENCY RULES (신입 수준) ###
-1) 기술 선택 이유·장점
-- 나타난 기술(Spring Boot, Django, React, SQL, AWS 등)의 선택 이유·사용 경험 위주로 묻습니다.
-
-2) 기본 동작 방식 이해
-- 내부 구조·최적화 같은 고난도 개념을 제외하고, 신입이 이해할 수 있는 기본 개념 중심으로 묻습니다.
-
-3) 간단한 문제 해결 경험
-- 병목/성능 최적화 수준이 아닌 실제 개발 과정에서 겪은 단순 문제 해결 경험을 중심으로 묻습니다.
-
-4) 선택 기준
-- 고급 트레이드오프 대신, 신입이 말할 수 있는 단순한 기준(가독성, 익숙함, 팀 기술스택 등)을 묻습니다.
-
-5) 적용 방식
-- 기술을 실제로 사용한 과정·배운 점 중심으로 묻되 고난도 설계/아키텍처는 포함하지 않습니다.
-
-### HARD REQUIREMENTS ###
-1. 모든 질문은 신입 난이도로 제한합니다.
-2. Previous Q&A에서 이미 다룬 주제는 중복 금지.
-3. 답변이 부족했던 경우 1개의 꼬리질문만 허용.
-4. 모든 질문은 한국어이며 150자 이내.
-5. 모두 '?'로 끝나야 합니다.
-6. 회사명·메타문구·역량 라벨은 출력 금지.
-7. 개인정보·차별/민감한 질문 금지.
-8. 문장은 완전한 문장이어야 하며 축약·불완전 문장 금지.
-
-### IDEAL QUESTION DIRECTIONS (신입 버전) ###
-- JD의 핵심 기술에 대한 기초 개념·활용 경험 확인
-- 프로젝트 경험에서의 단순 문제 해결 과정 확인
-- 기본적인 성능·품질 고려 습관 확인
-- 협업 과정과 의사소통 방식 확인
-
-### OUTPUT FORMAT ###
-1. 질문…?
-2. 질문…?
-
-### OUTPUT PRIMER ###
-지금부터 위 규칙을 모두 적용하여 번호 1번 질문부터 바로 출력하세요.
-
-""" )
+    
+    user_prompt = (
+        "아래 정보를 참고해 {n}개의 면접 질문을 생성하세요.\n\n"
+        "Job Description:\n{jd}\n\n"
+        "Resume (with emotion/intent annotations):\n{resume}\n\n"
+        "Previous Q&A (with emotion/intent annotations):\n{qna}\n\n"
+        "{kobert}"
+        "📊 Annotation 분석 가이드:\n"
+        "- Resume와 Q&A에 포함된 \\[emotion: ..., intent: ...\\] 표기를 분석하세요\n"
+        "- intent 라벨 빈도를 세어 어떤 NCS 역량이 많이/적게 나타났는지 파악하세요\n"
+        "- emotion 라벨로 지원자의 감정 패턴을 이해하세요 (positive 많음 = 열정적, negative 많음 = 어려움 경험)\n"
+        "- ★MOST_POS★ 문장: 지원자가 가장 열정적인 주제 → 이를 활용한 심화 질문\n"
+        "- ★MOST_NEG★ 문장: 지원자가 어려움을 겪은 주제 → 성장과 배움에 대한 질문\n\n"
+        "필수 요구사항 (모두 충족):\n"
+        "1. Previous Q&A를 분석하여 이미 물어본 주제는 절대 반복하지 않되, 지원자가 충분히 대답하지 못했다 판단한 경우 추가, 심층질문을 한번 하세요\n"
+        "2. Annotation에서 발견한 under-represented 역량(intent)을 우선 탐색하세요\n"
+        "3. 최근 답변의 emotion/intent를 고려해 적절한 심층 질문 또는 새로운 역량으로 전환하세요\n"
+        "4. 각 질문은 150자 이내, 반드시 물음표로 끝나야 합니다\n"
+        "5. 생성한 질문에 괄호 안의 역량 라벨이나 annotation 표기는 절대 포함하지 마세요\n\n"
+        "질문 방향 선택 (다음 중 하나 이상을 만족):\n"
+        "A. JD에서 아직 탐색하지 않은 요구사항과 기술을 찾아 질문\n"
+        "B. Annotation 분석 결과 부족한 NCS 역량 영역을 집중 탐색\n"
+        "C. ★MOST_POS★ 또는 ★MOST_NEG★ 마커가 있는 문장을 기반으로 심층 질문\n"
+        "D. 지원자의 경험이 이 회사/직무에 어떻게 적용될지 구체적으로 질문\n"
+        "{n}개의 질문을 번호 매긴 목록으로 출력하세요."
+    )
 
     # Format the user prompt with actual data
     formatted_user = user_prompt.format(
@@ -853,32 +995,63 @@ JD는 user_prompt에 제공됩니다.
         jd=jd_text,
         resume=resume_text,
         qna=qna_text,
-        kobert=kobert_hint,
-        top2_guide=top2_guidance
+        kobert=kobert_hint
     )
 
-    # --- Debug/logging: help diagnose repeated-question issues in real tests ---
+    # --- Enhanced logging with LOG_ANNOTATED control ---
     try:
         qna_len = len(qna) if isinstance(qna, list) else 0
         logger.info(
             "QG: prompt prepared (n=%s, jd_chars=%s, resume_chars=%s, qna_pairs=%s, qna_chars=%s)",
             n_questions, len(jd_text), len(str(resume_text)), qna_len, len(str(qna_text))
         )
+        
+        # Single env var for annotated text logging
+        if os.getenv("LOG_ANNOTATED", "false").lower() == "true":
+            max_chars = 2000
+            
+            # Log annotated resume
+            if resume_text:
+                resume_preview = str(resume_text)[:max_chars]
+                if len(str(resume_text)) > max_chars:
+                    resume_preview += "\n...[truncated]"
+                logger.info("=== ANNOTATED RESUME ===\n%s", resume_preview)
+            
+            # Log annotated QnA history
+            if qna_text:
+                qna_preview = str(qna_text)[:max_chars]
+                if len(str(qna_text)) > max_chars:
+                    qna_preview += "\n...[truncated]"
+                logger.info("=== ANNOTATED QNA HISTORY ===\n%s", qna_preview)
+            
+            # Log emotion statistics (during interview)
+            if emotion_stats and qna_len > 0:
+                logger.info("=== LATEST ANSWER EMOTION ANALYSIS ===")
+                if emotion_stats['most_positive'] > 0:
+                    logger.info("Most Positive (%.2f): %s", 
+                               emotion_stats['most_positive'], 
+                               emotion_stats['most_positive_sentence'][:200])
+                if emotion_stats['most_negative'] > 0:
+                    logger.info("Most Negative (%.2f): %s", 
+                               emotion_stats['most_negative'], 
+                               emotion_stats['most_negative_sentence'][:200])
+                logger.info("Average Sentiment: %.2f", emotion_stats['average'])
+        
         # Optional full prompt logging (guarded by env var)
         if os.getenv("LOG_QUESTION_PROMPT", "false").lower() == "true":
             # Truncate extremely large prompts to avoid log blowup
             max_log = int(os.getenv("LOG_QUESTION_PROMPT_MAX_CHARS", "4000"))
             full_prompt = f"[System]\n{system_prompt}\n\n[User]\n{formatted_user}"
             to_log = full_prompt if len(full_prompt) <= max_log else (full_prompt[:max_log] + "\n...[truncated]...")
-            logger.info("QG Prompt:\n%s", to_log)
-        else:
-            # Always provide a small QnA preview to verify it is included
+            logger.info("=== FULL QG PROMPT ===\n%s", to_log)
+        elif not os.getenv("LOG_ANNOTATED", "false").lower() == "true":
+            # Provide minimal preview if neither logging is enabled
             qna_preview = str(qna_text)[:500].replace("\n", " ")
             logger.info("QG: QnA preview (first 500 chars): %r%s",
                         qna_preview, " ..." if len(str(qna_text)) > 500 else "")
-    except Exception:
-        # Logging should never break generation; ignore any logging errors
-        pass
+    except Exception as e:
+        # Logging should never break generation; log error but continue
+        logger.warning("Logging failed: %s", e)
 
     # If the environment requests a local LLM, use a local GGUF model via llama-cpp
     use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
