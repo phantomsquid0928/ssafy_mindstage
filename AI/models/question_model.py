@@ -23,6 +23,10 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+# Suppress verbose HuggingFace HTTP debug logs
+logging.getLogger("urllib3.connectionpool").setLevel(logging.WARNING)
+logging.getLogger("transformers.tokenization_utils_base").setLevel(logging.WARNING)
+
 # Normalize credentials and base URL for GMS API gateway
 if os.getenv("GMS_KEY") and not os.getenv("OPENAI_API_KEY"):
     os.environ["OPENAI_API_KEY"] = os.environ["GMS_KEY"]
@@ -198,6 +202,9 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
 
     Returns a dict like {top_label: str, confidence: float, probs: {label: score, ...}}
     or None on failure/disabled.
+    
+    Note: Now uses analyze_paragraph() for multi-sentence text instead of predict_intent()
+    for single sentences, which is more efficient.
     """
     if not _KOBERT_ENABLE or not text:
         try:
@@ -215,18 +222,51 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
         model = _INTENT_CACHE["model"]
         tok = _INTENT_CACHE["tokenizer"]
         label_map = _INTENT_CACHE["label_map"]
-        # Use the whole answer as one unit
+        
         t_int = time.perf_counter()
-        # Assume four-return signature and include top-2 intents
-        pred_label, conf, probs, top2 = im.predict_intent(model, tok, text, label_map)  # type: ignore
+        # Use analyze_paragraph for full text (handles sentence splitting internally)
+        results = im.analyze_paragraph(model, tok, text, label_map)  # type: ignore
         dur_int = time.perf_counter() - t_int
-        # Build normalized probability map
-        probs_map = {label_map[i]: float(probs[i]) for i in range(len(probs))}
-        out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map, "top2": top2}
+        
+        # Aggregate results from all sentences to get overall intent
+        if not results or len(results) == 0:
+            return None
+        
+        # If single sentence, use its result directly
+        if len(results) == 1:
+            res = results[0]
+            probs_map = {label_map[i]: float(res['probabilities'][i]) for i in range(len(res['probabilities']))}
+            out = {
+                "top_label": res['intent'],
+                "confidence": float(res['confidence']),
+                "probs": probs_map,
+                "top2": res['top2']
+            }
+        else:
+            # Multiple sentences: aggregate by averaging probabilities
+            num_labels = len(label_map)
+            avg_probs = [0.0] * num_labels
+            for res in results:
+                for i in range(num_labels):
+                    avg_probs[i] += res['probabilities'][i]
+            avg_probs = [p / len(results) for p in avg_probs]
+            
+            # Find top label and confidence
+            max_idx = avg_probs.index(max(avg_probs))
+            pred_label = label_map[max_idx]
+            conf = avg_probs[max_idx]
+            
+            # Build top-2
+            sorted_indices = sorted(range(num_labels), key=lambda i: avg_probs[i], reverse=True)
+            top2 = [(label_map[i], avg_probs[i]) for i in sorted_indices[:2]]
+            
+            probs_map = {label_map[i]: float(avg_probs[i]) for i in range(num_labels)}
+            out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map, "top2": top2}
+        
         try:
-            top3 = sorted(probs_map.items(), key=lambda x: x[1], reverse=True)[:3]
+            top3 = sorted(out["probs"].items(), key=lambda x: x[1], reverse=True)[:3]
             logger.info(
-                f"KoBERT intent took {dur_int:.3f}s: top={pred_label} conf={float(conf):.2f}; top3="
+                f"KoBERT intent took {dur_int:.3f}s ({len(results)} sentences): top={out['top_label']} conf={out['confidence']:.2f}; top3="
                 + ", ".join(f"{k}={v:.2f}" for k, v in top3)
             )
         except Exception:
@@ -273,42 +313,32 @@ def _annotate_text_with_analysis(text: str) -> tuple[str, List[Dict[str, Any]]]:
     """Annotate text with emotion and intent analysis for each sentence.
     
     Args:
-        text: Input text to analyze
+        text: Input text to analyze (can be full paragraph/answer)
         
     Returns:
         Tuple of (annotated_text, analysis_list)
         - annotated_text: Text with inline annotations
         - analysis_list: List of analysis dicts for statistics
+        
+    Note: This function now passes the full text to analysis functions,
+    which internally use KoBERT's sentence splitter for efficiency.
+    Pre-splitting sentences was causing redundant BERT calls.
     """
     if not text or not text.strip():
         return "", []
     
-    # Import sentence splitter
-    try:
-        from . import emotion_model as emo
-        if hasattr(emo, "split_sentences"):
-            sentences = emo.split_sentences(text)
-        else:
-            # Fallback: simple split
-            sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
-    except Exception:
-        sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
+    # Pass full text directly - let KoBERT's models handle sentence splitting internally
+    # This avoids double-splitting (regex then emo.split_sentences) which caused excessive BERT calls
+    analysis = _analyze_sentence_with_models(text)
     
-    if not sentences:
-        return text, []
+    # The analysis now represents the entire text (not individual sentences)
+    # For backward compatibility, wrap in a list
+    analysis_list = [analysis]
     
-    analysis_list = []
-    annotated_parts = []
+    # Create annotation for the full text
+    annotation = f"\\[emotion: {analysis['emotion']}, intent: {analysis['intent']}\\]"
+    annotated_text = f"{text.strip()} {annotation}"
     
-    for sentence in sentences:
-        analysis = _analyze_sentence_with_models(sentence)
-        analysis_list.append(analysis)
-        
-        # Create inline annotation with escaped brackets to distinguish from text
-        annotation = f"\\[emotion: {analysis['emotion']}, intent: {analysis['intent']}\\]"
-        annotated_parts.append(f"{sentence} {annotation}")
-    
-    annotated_text = "\n".join(annotated_parts)
     return annotated_text, analysis_list
 
 
@@ -896,8 +926,35 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     resume = context.get("resume") or context.get("resume_text") or []
     qna = context.get("qna") or context.get("qna_history") or []
 
-    resume_text, resume_analysis = (resume, []) if isinstance(resume, str) else _flatten_resume(resume)
+    # Track total BERT analysis time for this request
+    t_bert_start = time.perf_counter()
+
+    # Only analyze resume if we have NO QnA history (i.e., s1 - start of interview)
+    # In s2 (during interview), skip resume analysis to save processing time
+    if not qna or len(qna) == 0:
+        # s1: analyze resume since we don't have interview responses yet
+        resume_text, resume_analysis = (resume, []) if isinstance(resume, str) else _flatten_resume(resume)
+    else:
+        # s2: skip resume analysis, just format as plain text (no BERT calls)
+        if isinstance(resume, str):
+            resume_text, resume_analysis = resume, []
+        else:
+            # Simple text formatting without analysis
+            parts = []
+            for item in resume:
+                if isinstance(item, dict):
+                    if "question" in item and "answer" in item:
+                        parts.append(f"Q: {item['question']}\nA: {item['answer']}")
+                    else:
+                        for k, v in item.items():
+                            parts.append(f"{k}: {v}")
+            resume_text, resume_analysis = "\n".join(parts), []
+    
     qna_text, qna_analysis = (qna, []) if isinstance(qna, str) else _flatten_qna(qna)
+
+    # Log total BERT analysis time
+    bert_total_time = time.perf_counter() - t_bert_start
+    logger.info(f"Total BERT analysis time: {bert_total_time:.3f}s")
 
     # Limit prompt size to accelerate encoding
     max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "8000"))
