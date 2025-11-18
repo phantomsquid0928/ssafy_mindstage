@@ -7,6 +7,7 @@ import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiResumeQAItem;
 import com.ssafy.s13p21b204.global.util.S3Util;
+import com.ssafy.s13p21b204.global.util.S3Util.S3UploadInfo;
 import com.ssafy.s13p21b204.jobPosting.entity.JobPosting;
 import com.ssafy.s13p21b204.resume.dto.ResumeCreatedKafkaMessage;
 import com.ssafy.s13p21b204.resume.entity.Resume;
@@ -29,6 +30,7 @@ public class ResumeCreatedKafkaConsumer {
   private final InterviewCreationService interviewCreationService;
   private final InterviewStatusService interviewStatusService;
   private final InterviewStartKafkaProducer interviewStartKafkaProducer;
+  private final InterviewQuestionAudioReservationService questionAudioReservationService;
   private final ResumeRepository resumeRepository;
   private final AnswerRepository answerRepository;
   private final S3Util s3Util;
@@ -67,14 +69,18 @@ public class ResumeCreatedKafkaConsumer {
         );
 
         // 3. S3 Presigned URL 생성 (질문용)
+        List<S3UploadInfo> uploadInfos = new ArrayList<>();
         List<String> presignedUrls = new ArrayList<>();
         for (int i = 1; i <= 5; i++) {
           String fileName = String.format("interview_%d_question_%d.wav", interviewId, i);
-          S3Util.S3UploadInfo uploadInfo = s3Util.generateUploadPresignedUrl(
+          S3UploadInfo uploadInfo = s3Util.generateUploadPresignedUrl(
               "interviews/questions", fileName
           );
+          uploadInfos.add(uploadInfo);
           presignedUrls.add(uploadInfo.presignedUrl());
         }
+        // FastAPI 응답을 처리할 Consumer가 동일한 순서의 S3 키를 활용할 수 있도록 Redis에 저장
+        questionAudioReservationService.save(interviewId, uploadInfos);
 
         // 4. AiInterviewInput 생성
         AiInterviewInput aiInput = buildAiInterviewInput(
