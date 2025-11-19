@@ -1,6 +1,7 @@
 ﻿using App.Core;
 using App.Infra;
 using System;
+using System.Text;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -86,8 +87,40 @@ public class ReportDetailController : MonoBehaviour
             if (radar != null && mine != null) radar.SetScores(mine, avg);
 
             // 심박 그래프
-            if (_data.heartBeats != null) heartChart.SetValues(_data.heartBeats.ToArray());
+            if (heartChart != null && _data.heartBeats != null && _data.heartBeats.Count >= 2)
+            {
+                var beats = _data.heartBeats;
+                int count = beats.Count;
 
+                float sum = 0f;
+                int min = int.MaxValue;
+                int max = int.MinValue;
+
+                for (int i = 0; i < count; i++)
+                {
+                    int v = beats[i];
+                    sum += v;
+                    if (v < min) min = v;
+                    if (v > max) max = v;
+                }
+
+                // 1) 평균 심박수 → 기준선
+                int baselineBpm = Mathf.RoundToInt(sum / count);
+
+                // 2) baseline을 중심으로 위/아래가 대칭이 되도록 범위 계산
+                float dLower = Mathf.Abs(baselineBpm - min);
+                float dUpper = Mathf.Abs(max - baselineBpm);
+                float d = Mathf.Max(dLower, dUpper);
+
+                // 약간의 여유(10% + 최소 2 bpm) 패딩
+                int pad = Mathf.Max(2, Mathf.CeilToInt(d * 0.1f));
+                int halfRange = Mathf.CeilToInt(d + pad);
+
+                int yMin = Mathf.Max(40, baselineBpm - halfRange);
+                int yMax = baselineBpm + halfRange;
+
+                heartChart.SetValues(beats, baselineBpm, yMin, yMax);
+            }
             // Q&A
             BuildQuestionPages(_data.qnaList);
         }
@@ -201,14 +234,24 @@ public class ReportDetailController : MonoBehaviour
                 Destroy(content.GetChild(c).gameObject);
 
             // 메인 QnA
-            SetQnA(Instantiate(qnaItemPrefab, content).transform, main.question, main.answer);
+            SetQnA(
+                Instantiate(qnaItemPrefab, content).transform,
+                main.question,
+                main.answer,
+                main.labels
+            );
 
             // 바로 뒤에 연속되는 relatedQuestion들을 같은 페이지에 추가
             int k = i + 1;
             while (k < items.Count && !string.IsNullOrEmpty(items[k].relatedQuestion))
             {
                 var fu = items[k];
-                SetQnA(Instantiate(qnaItemPrefab, content).transform, fu.relatedQuestion, fu.answer);
+                SetQnA(
+                    Instantiate(qnaItemPrefab, content).transform,
+                    fu.relatedQuestion,
+                    fu.answer,
+                    fu.labels
+                );
                 k++;
             }
 
@@ -270,20 +313,33 @@ public class ReportDetailController : MonoBehaviour
 
 
     // QnA 프리팹의 텍스트 바인딩(Question/Text, Answer/Text (TMP) 등 이름이 달라도 자식에서 TMP_Text를 찾아서 세팅)
-    void SetQnA(Transform qnaRoot, string questionText, string answerText)
+    void SetQnA(Transform qnaRoot, string questionText, string answerText, IList<int> labels)
     {
+        // 질문
         var qNode = qnaRoot.Find("Question");
         if (qNode)
         {
             var qText = qNode.GetComponentInChildren<TMP_Text>(true);
-            if (qText) qText.SetText(questionText ?? "");
+            if (qText)
+            {
+                qText.richText = true;
+                qText.SetText(questionText ?? string.Empty);
+            }
         }
 
+        // 답변 (+ 감정 색상)
         var aNode = qnaRoot.Find("Answer");
         if (aNode)
         {
             var aText = aNode.GetComponentInChildren<TMP_Text>(true);
-            if (aText) aText.SetText(answerText ?? "");
+            if (aText)
+            {
+                aText.richText = true;
+
+                // labels에 따라 문장별 색 적용
+                string colored = BuildColoredAnswer(answerText ?? string.Empty, labels);
+                aText.text = colored;
+            }
         }
     }
 
@@ -489,6 +545,115 @@ public class ReportDetailController : MonoBehaviour
 
         return result;
     }
+
+    /// <summary>
+    /// answer 문자열을 . 와 , 기준으로 분리해 각 조각에 labels[i]에 따른 색을 적용해서
+    /// TMP RichText 문자열로 만들어준다.
+    /// 0=중립(흰색), 1=부정(빨간색), 2=긍정(파란색)
+    /// labels가 없거나 더 적으면 남는 문장은 중립색으로 처리.
+    /// </summary>
+    public static string BuildColoredAnswer(string answerText, IList<int> labels)
+    {
+        if (string.IsNullOrEmpty(answerText))
+            return string.Empty;
+
+        // . , 기준으로 문장 분리
+        var segments = SplitAnswerSegments(answerText);
+        if (segments.Count == 0)
+            segments.Add(answerText);
+
+        var sb = new StringBuilder(answerText.Length + 32);
+        int labelCount = (labels != null) ? labels.Count : 0;
+        int labelIndex = 0;
+        bool first = true;
+
+        foreach (var segRaw in segments)
+        {
+            if (string.IsNullOrWhiteSpace(segRaw))
+                continue;
+
+            if (!first)
+                sb.Append(' ');
+            first = false;
+
+            // label 결정 (없으면 0=중립)
+            int label = 0;
+            if (labelIndex < labelCount)
+                label = labels[labelIndex];
+            labelIndex++;
+
+            string colorHex;
+            switch (label)
+            {
+                case 1: // 부정
+                    colorHex = "#FF5555"; // 빨간색
+                    break;
+                case 2: // 긍정
+                    colorHex = "#5599FF"; // 파란색
+                    break;
+                default: // 중립
+                    colorHex = "#FFFFFF"; // 흰색
+                    break;
+            }
+
+            // TMP 리치텍스트 안전하게: 꺾쇠만 이스케이프
+            string seg = segRaw.Replace("<", "&lt;").Replace(">", "&gt;");
+
+            sb.Append("<color=").Append(colorHex).Append(">");
+            sb.Append(seg);
+            sb.Append("</color>");
+        }
+
+        return sb.ToString();
+    }
+
+
+    /// <summary>
+    /// answer 전체 문자열을 . , ? ! 기준으로 문장 단위로 분리한다.
+    /// "..." 처럼 연속된 . 은 하나의 문장 끝으로만 취급.
+    /// </summary>
+    static List<string> SplitAnswerSegments(string text)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrEmpty(text))
+            return result;
+
+        var sb = new StringBuilder();
+
+        // 문장 구분 문자 세트
+        // . , ? !  (+ 필요하면 '…' 도 추가 가능)
+        bool IsDelim(char ch) => ch == '.' || ch == ',' || ch == '?' || ch == '!';
+
+        for (int i = 0; i < text.Length; i++)
+        {
+            char ch = text[i];
+            sb.Append(ch);
+
+            bool isDelim = IsDelim(ch);
+            bool nextIsDelim = (i + 1 < text.Length) && IsDelim(text[i + 1]);
+
+            // 구분자(.,?! 등)가 나오고, 바로 뒤가 또 구분자가 아니면
+            // 하나의 문장이 끝난 것으로 본다.
+            if (isDelim && !nextIsDelim)
+            {
+                var seg = sb.ToString().TrimStart();
+                if (!string.IsNullOrWhiteSpace(seg))
+                    result.Add(seg);
+                sb.Length = 0;
+            }
+        }
+
+        // 마지막에 남은 버퍼도 문장으로 추가
+        if (sb.Length > 0)
+        {
+            var seg = sb.ToString().TrimStart();
+            if (!string.IsNullOrWhiteSpace(seg))
+                result.Add(seg);
+        }
+
+        return result;
+    }
+
 
 
 }

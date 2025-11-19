@@ -36,6 +36,7 @@ namespace App.Presentation.Interview
         public Button btnStop;
 
         public Button btnBack;
+        public LipSyncRouter lipSyncRouter;
 
         [Header("Config")]
         [Min(0f)] public float askHoldSeconds = 2f;
@@ -47,7 +48,8 @@ namespace App.Presentation.Interview
         InterviewSet _set;
         ITtsProvider _tts;
         ISttService _stt;
-        readonly List<(int qid, string url, AudioClip clip)> _qclips = new();
+        readonly List<(int qid, string url, AudioClip clip, string difficult, int speakerLabel)> _qclips = new();
+        int _lastSpeakerLabel = 0;
         //IS3Service _s3;
         readonly List<string> _uploadedFileKeys = new();
         readonly List<(string fileKey, string fileName)> _uploaded = new();
@@ -65,6 +67,12 @@ namespace App.Presentation.Interview
         [SerializeField] bool saveLocalRecordings = true;
         [SerializeField] string recordingsFolder = "InterviewRecordings";
         [SerializeField, Range(0f, 5f)] float recordingTailSeconds = 3f;
+
+        [Header("Intro Panel")]
+        public GameObject introPanel;          // 면접 진행 안내 패널 루트
+        public Button btnIntroStart;           // "면접 시작" 버튼
+        public TMP_Text introTitleText;        // 안내 제목 텍스트
+        public TMP_Text introBodyText;         // 안내 본문 텍스트
 
         public PanelModalError fatalModal;
 
@@ -101,10 +109,6 @@ namespace App.Presentation.Interview
 
         void Start()
         {
-            //_tts = ServiceHub.Resolve<ITtsProvider>();
-            //_stt = ServiceHub.Resolve<ISttService>();
-            //_s3 = ServiceHub.Resolve<IS3Service>();
-
             btnBack.onClick.AddListener(async () =>
             {
                 await SceneLoader.LoadSingleAsync(SceneIds.InterviewPrepare);
@@ -134,7 +138,45 @@ namespace App.Presentation.Interview
             }
 
             _session = new InterviewSession { sessionId = System.Guid.NewGuid().ToString(), prepSeconds = prepSeconds, answerSeconds = answerSeconds };
-            Run().Forget();
+
+
+            if (introPanel != null && btnIntroStart != null)
+            {
+                if (introTitleText != null)
+                {
+                    introTitleText.text = "면접 진행 안내";
+                }
+
+                if (introBodyText != null)
+                {
+                    introBodyText.text =
+                        $"1. 질문이 끝나면 약 {prepSeconds:0}초 동안 답변을 준비할 수 있는 시간이 주어지며, 하단에 남은 시간이 표시됩니다.\n\n" +
+                        $"2. 준비 시간이 끝나면 최대 {answerSeconds:0}초 동안 답변을 말할 수 있으며, 화면 아래 타이머를 통해 남은 시간을 확인할 수 있습니다.\n\n" +
+                        $"3. '답변완료' 버튼으로 일찍 답변을 종료할 수 있습니다.\n\n" +
+                        $"4. 답변이 시작된 뒤 약 {relistenWindowSeconds:0}초 동안은 각 질문마다 한 번씩 '다시 듣기' 버튼을 사용할 수 있습니다. 이 버튼을 누르면 현재 답변 녹음이 취소되고, 질문이 다시 재생된 뒤 짧은 준비 시간 후에 다시 답변을 진행합니다.\n\n" +
+                        $"5. 준비가 되셨다면 아래 '면접 시작' 버튼을 눌러 면접을 진행해 주세요.";
+                }
+
+                // 안내 패널 표시
+                introPanel.SetActive(true);
+
+                // HUD에는 간단 안내만
+                if (hudText != null)
+                    hudText.text = "면접 진행 안내를 확인한 뒤, '면접 시작' 버튼을 눌러 주세요.";
+
+                // 시작 버튼 클릭 시 안내 패널을 닫고 실제 면접 플로우 시작
+                btnIntroStart.onClick.RemoveAllListeners();
+                btnIntroStart.onClick.AddListener(() =>
+                {
+                    introPanel.SetActive(false);
+                    Run().Forget();
+                });
+            }
+            else
+            {
+                // 인트로 패널이 세팅되어 있지 않으면 기존처럼 바로 시작
+                Run().Forget();
+            }
         }
 
         void ShowStopButton(bool show)
@@ -194,7 +236,9 @@ namespace App.Presentation.Interview
                 {
                     var clip = await DownloadWavClip(it.preSignedUrl);
                     if (clip == null) throw new System.Exception("오디오 다운로드 실패");
-                    _qclips.Add((it.interviewQuestionId, it.preSignedUrl, clip));
+
+                    int label = MapDifficultToLabel(it.difficult);
+                    _qclips.Add((it.interviewQuestionId, it.preSignedUrl, clip, it.difficult, label));
                 }
             }
             catch (System.Exception ex)
@@ -210,16 +254,18 @@ namespace App.Presentation.Interview
                 var total = _qclips.Count;
                 var q = _qclips[_session.index];
 
+                _lastSpeakerLabel = q.speakerLabel;
+
                 // 질문 오디오 재생
                 _state = InterviewState.Asking;
                 hudText.text = $"질문 {_session.index + 1}/{total}";
-                await PlayClipExactAsync(q.clip);
+                await PlayClipExactAsync(q.clip, q.speakerLabel);
 
                 // 준비 카운트다운
                 _state = InterviewState.PrepCountdown;
                 await Countdown(_session.prepSeconds, "곧 답변을 시작합니다... {0}s");
 
-                var ac = await RecordAnswerPhaseWithRelisten(q.clip);
+                var ac = await RecordAnswerPhaseWithRelisten(q.clip, q.speakerLabel);
 
                 if (ac == null)
                 {
@@ -261,20 +307,22 @@ namespace App.Presentation.Interview
                             // 메인 답변 업로드에 사용한 s3Key를 그대로 사용해서 꼬리질문 요청
                             // 예: try 블록 시작 전에 string s3Key = null; 로 선언해두고, presign 응답에서 대입.
                             // 아래는 s3Key 변수가 있다고 가정:
-                            var (rqid, rurl) = await RequestRelatedAsync(q.qid, s3Key);
+                            var (rqid, rurl, rLabel) = await RequestRelatedAsync(q.qid, s3Key);
 
-                            hudText.text = "꼬리질문 재생 준비...";
+                            _lastSpeakerLabel = rLabel;
+
+                            hudText.text = $"질문 {_session.index + 1}의 꼬리질문";
                             var rclip = await DownloadWavClip(rurl);
 
                             // 꼬리질문 재생
                             _state = InterviewState.Asking;
-                            await PlayClipExactAsync(rclip);
+                            await PlayClipExactAsync(rclip, rLabel);
 
                             // 짧은 준비시간
                             _state = InterviewState.PrepCountdown;
                             await Countdown(Mathf.Min(3f, _session.prepSeconds), "곧 답변을 시작합니다... {0}s");
 
-                            var rac = await RecordAnswerPhaseWithRelisten(rclip);
+                            var rac = await RecordAnswerPhaseWithRelisten(rclip, rLabel);
                             if (rac == null) throw new Exception("Follow-up recording failed.");
 
                             AccumulateForFull(rac);
@@ -337,8 +385,30 @@ namespace App.Presentation.Interview
             await SceneLoader.LoadSingleAsync(SceneIds.ResultsList);
         }
 
+        int MapDifficultToLabel(string difficult)
+        {
+            if (string.IsNullOrEmpty(difficult)) return 0;
+
+            switch (difficult.Trim().ToUpperInvariant())
+            {
+                case "STRICT":
+                    return 0; // speakerA
+                case "LAX":
+                    return 1; // speakerB
+                default:
+                    Debug.LogWarning($"[Interview] Unknown difficult '{difficult}', defaulting to STRICT(A).");
+                    return 0;
+            }
+        }
+
         // presigned 응답 DTO
-        [System.Serializable] class PresignedItem { public int interviewQuestionId; public string preSignedUrl; }
+        [System.Serializable]
+        class PresignedItem
+        {
+            public int interviewQuestionId;
+            public string preSignedUrl;
+            public string difficult;
+        }
         [System.Serializable] class ArrayEnvelope<T> { public bool success; public string message; public int code; public T[] data; }
 
         async Task<PresignedItem[]> FetchPresignedQuestionUrls(int interviewId)
@@ -651,9 +721,15 @@ namespace App.Presentation.Interview
 
         [Serializable] class RelatedReq { public int questionId; public string s3Key; }
         [Serializable] class RelatedEnv { public bool success; public string message; public int code; public RelatedData data; }
-        [Serializable] class RelatedData { public int questionId; public string preSignedUrl; }
+        [Serializable]
+        class RelatedData
+        {
+            public int questionId;
+            public string preSignedUrl;
+            public string difficult;   // "STRICT" / "LAX" (없으면 null 또는 빈 문자열)
+        }
 
-        async Task<(int qid, string url)> RequestRelatedAsync(int questionId, string s3Key)
+        async Task<(int qid, string url, int speakerLabel)> RequestRelatedAsync(int questionId, string s3Key)
         {
             string path = "/api/Interview/related";
             var url = App.Infra.HttpClientBase.BaseUrl + path;
@@ -667,7 +743,15 @@ namespace App.Presentation.Interview
             if (env?.data == null || string.IsNullOrEmpty(env.data.preSignedUrl))
                 throw new Exception("Invalid related response.");
 
-            return (env.data.questionId, env.data.preSignedUrl);
+            // 응답에 difficult가 오면 그 값으로 화자 결정,
+            // 없으면 이전 질문의 화자(_lastSpeakerLabel)를 그대로 사용
+            int label = _lastSpeakerLabel;
+            if (!string.IsNullOrEmpty(env.data.difficult))
+            {
+                label = MapDifficultToLabel(env.data.difficult);
+            }
+
+            return (env.data.questionId, env.data.preSignedUrl, label);
         }
 
         void OpenFatal(string body, string title = "질문 다운로드 실패", bool showRetry = false, Exception ex = null)
@@ -880,7 +964,7 @@ namespace App.Presentation.Interview
         }
 
         // askedClip: 방금 재생한 질문(or 꼬리질문) 클립
-        async Task<AudioClip> RecordAnswerPhaseWithRelisten(AudioClip askedClip)
+        async Task<AudioClip> RecordAnswerPhaseWithRelisten(AudioClip askedClip, int speakerLabel)
         {
             _relistenRequested = false;
             _relistenUsedForThisQuestion = false;
@@ -922,7 +1006,7 @@ namespace App.Presentation.Interview
 
                 // 질문/꼬리질문을 다시 재생
                 _state = InterviewState.Asking;
-                await PlayClipExactAsync(askedClip);
+                await PlayClipExactAsync(askedClip, speakerLabel);
 
                 hudText.text = "면접 질문을 다시 재생합니다";
 
@@ -939,18 +1023,9 @@ namespace App.Presentation.Interview
             return recorded;
         }
 
-        async Task PlayClipExactAsync(AudioClip clip, float? safetyCapSeconds = null)
+        async Task PlayClipExactAsync(AudioClip clip, int? speakerLabel = null, float? safetyCapSeconds = null)
         {
             if (!clip) return;
-
-            var src = askAudio ?? voiceSource ?? GetComponent<AudioSource>();
-            if (!src) { Debug.LogWarning("[Interview] No AudioSource found."); return; }
-
-            // 준비
-            src.Stop();
-            src.loop = false;
-            src.clip = clip;
-            src.time = 0f;
 
             // 길이 계산: samples/frequency가 가장 정확
             double dur = 0d;
@@ -964,8 +1039,36 @@ namespace App.Presentation.Interview
 
             // DSP 기준으로 종료 시점 계산
             double startDsp = AudioSettings.dspTime;
-            double expectedEnd = startDsp + dur + 0.05d; 
+            double expectedEnd = startDsp + dur + 0.05d;
             double hardEnd = Math.Min(expectedEnd, startDsp + cap);
+
+            // 1) LipSyncRouter가 있고, 라벨이 지정된 경우 → 화자별 립싱크/오디오로 재생
+            if (lipSyncRouter != null && speakerLabel.HasValue)
+            {
+                lipSyncRouter.PlayLabeledClip(clip, speakerLabel.Value);
+
+                // 지정된 길이만큼 대기
+                while (AudioSettings.dspTime < hardEnd)
+                    await System.Threading.Tasks.Task.Yield();
+
+                return;
+            }
+
+            // 2) 기존 AudioSource 경로(단일 스피커) - LipSyncRouter 미설정 시 fallback
+            var src = askAudio ?? voiceSource ?? GetComponent<AudioSource>();
+            if (!src)
+            {
+                Debug.LogWarning("[Interview] No AudioSource found. Playing via LipSync only or skipping audio.");
+                while (AudioSettings.dspTime < hardEnd)
+                    await System.Threading.Tasks.Task.Yield();
+                return;
+            }
+
+            // 준비
+            src.Stop();
+            src.loop = false;
+            src.clip = clip;
+            src.time = 0f;
 
             src.Play();
 
