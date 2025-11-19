@@ -71,7 +71,7 @@ if os.getenv("USE_LOCAL_LLM", "false").lower() == "true":
 # Import question generation model
 import sys
 sys.path.append(str(Path(__file__).parent))
-from models.question_model import generate_questions_from_context
+from models.question_model import generate_questions_from_context, determine_interviewer_types
 from models.analysis_service import compute_intent_scores_and_emotion_labels, generate_final_report
 
 # Request/Response Models
@@ -598,7 +598,6 @@ async def s1(input_data: InterviewInput):
         
         # Determine interviewer type for ALL questions in a single batch call
         try:
-            from .models.question_model import determine_interviewer_types
             talker_types = determine_interviewer_types(questions, jd_text, qna_history)
             # Ensure length matches
             if len(talker_types) != len(questions):
