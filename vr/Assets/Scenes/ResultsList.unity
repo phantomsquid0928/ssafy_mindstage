@@ -3074,6 +3074,11 @@ PrefabInstance:
       value: 
       objectReference: {fileID: 21300000, guid: e2de1ad630c0c914cb889278f835ae83,
         type: 3}
+    - target: {fileID: 513947056812686950, guid: a8c6ab8fb40c90f4fa98e1843591d989,
+        type: 3}
+      propertyPath: m_SizeDelta.y
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 632154870439178426, guid: a8c6ab8fb40c90f4fa98e1843591d989,
         type: 3}
       propertyPath: m_AnchorMax.y
@@ -3147,6 +3152,11 @@ PrefabInstance:
     - target: {fileID: 1133719826956644939, guid: a8c6ab8fb40c90f4fa98e1843591d989,
         type: 3}
       propertyPath: m_AnchoredPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1627666019989621580, guid: a8c6ab8fb40c90f4fa98e1843591d989,
+        type: 3}
+      propertyPath: m_SizeDelta.y
       value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 1996293564810954916, guid: a8c6ab8fb40c90f4fa98e1843591d989,
@@ -3544,6 +3554,21 @@ PrefabInstance:
       propertyPath: m_fontColor32.rgba
       value: 4291291874
       objectReference: {fileID: 0}
+    - target: {fileID: 5877088844738617974, guid: a8c6ab8fb40c90f4fa98e1843591d989,
+        type: 3}
+      propertyPath: m_AnchorMax.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5877088844738617974, guid: a8c6ab8fb40c90f4fa98e1843591d989,
+        type: 3}
+      propertyPath: m_AnchorMax.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5877088844738617974, guid: a8c6ab8fb40c90f4fa98e1843591d989,
+        type: 3}
+      propertyPath: m_SizeDelta.x
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 5987998607826170462, guid: a8c6ab8fb40c90f4fa98e1843591d989,
         type: 3}
       propertyPath: m_AnchoredPosition.y
@@ -3840,6 +3865,11 @@ PrefabInstance:
     - target: {fileID: 8723616714510394106, guid: a8c6ab8fb40c90f4fa98e1843591d989,
         type: 3}
       propertyPath: m_SizeDelta.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 9092728079397862562, guid: a8c6ab8fb40c90f4fa98e1843591d989,
+        type: 3}
+      propertyPath: m_IsActive
       value: 0
       objectReference: {fileID: 0}
     m_RemovedComponents:
