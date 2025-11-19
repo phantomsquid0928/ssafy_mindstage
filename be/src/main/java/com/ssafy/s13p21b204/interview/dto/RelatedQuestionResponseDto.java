@@ -1,5 +1,6 @@
 package com.ssafy.s13p21b204.interview.dto;
 
+import com.ssafy.s13p21b204.interview.entity.InterviewQuestion.Difficult;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 @Schema(description = "꼬리질문 응답 DTO")
@@ -11,7 +12,9 @@ public record RelatedQuestionResponseDto(
     String preSignedUrl,
     
     @Schema(description = "꼬리질문 내용", example = "그 경험을 통해 무엇을 배우셨나요?")
-    String content
+    String content,
+    @Schema(description = "질문의 난이도",example = "STRICT")
+    Difficult difficult
 ) {
 
 }

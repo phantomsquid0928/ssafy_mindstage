@@ -369,7 +369,8 @@ public class InterviewServiceImpl implements InterviewService {
     return new RelatedQuestionResponseDto(
         childQuestion.getInterviewQuestionId(),
         childQuestionPresignedUrl,
-        childQuestion.getContent()
+        childQuestion.getContent(),
+        childQuestion.getDifficult()
     );
   }
 
