@@ -49,6 +49,10 @@ public class UiModeSwitcher : MonoBehaviour
     [Tooltip("데스크톱 모드에서만 활성화할 오브젝트들 (특별히 없으면 비워두세요)")]
     public List<GameObject> enableWhenDesktop = new();
 
+    [Header("Applicant Tracking Target")]
+    [Tooltip("사용자를 나타내는 Applicant01 오브젝트의 Transform")]
+    public Transform applicantRoot;
+
     [Header("Options")]
     public bool autoPollXR = true;               // XR 실행상태 감시(에디터/런타임 자동 전환)
     public float pollInterval = 0.5f;            // XR 상태 폴링 주기
@@ -202,6 +206,8 @@ public class UiModeSwitcher : MonoBehaviour
         if (xrOriginRoot) xrOriginRoot.SetActive(vrOn);
         if (xrMainCamera) xrMainCamera.gameObject.SetActive(vrOn);
         if (desktopCamera) desktopCamera.gameObject.SetActive(!vrOn);
+
+        UpdateApplicantParent(vrOn);
 
         bool usedShared = false;
         if (sharedPageRoot && desktopContainer && vrContainer)
@@ -428,5 +434,42 @@ public class UiModeSwitcher : MonoBehaviour
 
         sharedPageRoot.SetParent(newParent, worldPositionStays: false);
         ResetRect(sharedPageRoot, stretch: true);
+    }
+
+    Transform ResolveApplicant()
+    {
+        if (applicantRoot != null) return applicantRoot;
+
+        // 인스펙터에서 안 넣어줬다면 이름으로 한 번 찾아본다.
+        var obj = GameObject.Find("Applicant01");
+        if (obj != null) applicantRoot = obj.transform;
+        return applicantRoot;
+    }
+
+    void UpdateApplicantParent(bool vrOn)
+    {
+        var app = ResolveApplicant();
+        if (app == null) return;
+
+        Transform targetParent = null;
+
+        if (vrOn)
+        {
+            if (xrMainCamera != null)
+                targetParent = xrMainCamera.transform;
+        }
+        else
+        {
+            if (desktopCamera != null)
+                targetParent = desktopCamera.transform;
+        }
+
+        if (targetParent == null) return;
+
+        // 부모를 현재 모드 카메라로 옮기고, 카메라 기준 (0,0,0)에 위치시킨다.
+        app.SetParent(targetParent, worldPositionStays: false);
+        app.localPosition = Vector3.zero;
+        app.localRotation = Quaternion.identity;
+        // 스케일은 기존 값 유지
     }
 }
