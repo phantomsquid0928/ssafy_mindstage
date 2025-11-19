@@ -99,17 +99,19 @@ public class RadarChartGraphic : Graphic
             var pts = new List<Vector2>(N);
             for (int i = 0; i < N; i++)
             {
-                float t = Mathf.Clamp01(peer[i] / Mathf.Max(1f, max));
+                float t = Normalize100To5FactorFeer(peer[i]);
                 pts.Add(PointAt(i, t));
             }
             AddPolyline(vh, pts, true, valueThickness, peerColor);
         }
+
+
         if (my != null && my.Length == N)
         {
             var pts = new List<Vector2>(N);
             for (int i = 0; i < N; i++)
             {
-                float t = Mathf.Clamp01(my[i] / Mathf.Max(1f, max));
+                float t = Normalize100To5Factor(my[i]); 
                 pts.Add(PointAt(i, t));
             }
             AddPolyline(vh, pts, true, valueThickness, myColor);
@@ -196,6 +198,7 @@ public class RadarChartGraphic : Graphic
             _labelRefs[i].text = (axisLabels != null && axisLabels.Length > i) ? axisLabels[i] : $"L{i + 1}";
             _labelRefs[i].fontSize = labelFontSize;
             _labelRefs[i].color = labelColor;
+            _labelRefs[i].rectTransform.sizeDelta = new Vector2(100f, 50f);
             if (labelFont) _labelRefs[i].font = labelFont;
         }
         SetVerticesDirty();
@@ -251,5 +254,38 @@ public class RadarChartGraphic : Graphic
     {
         // 기존 새 API에 위임
         SetData(my, avg);
+    }
+
+    float Normalize100To5Factor(float raw)
+    {
+        // 0점 이하면 1점으로 강제
+        if (raw <= 0f) return 1f / 5f;
+
+        // 0~max(보통 100) 사이로 클램프
+        float clamped = Mathf.Clamp(raw, 0f, Mathf.Max(1f, max));
+
+        // 0~1 비율로 환산 (예: 50/100 = 0.5)
+        float t01 = clamped / Mathf.Max(1f, max);
+
+        // 0~1 비율을 1~5 점수로 매핑
+        float score5 = 1f + t01 * 4f; // 0 → 1점, 100 → 5점
+
+        // 다시 0~1 비율로 (1점=0.2, 5점=1.0)
+        return score5 / 5f;
+    }
+
+    float Normalize100To5FactorFeer(float raw)
+    {
+        // 0~max(보통 100) 사이로 클램프
+        float clamped = Mathf.Clamp(raw, 0f, Mathf.Max(1f, max));
+
+        // 0~1 비율로 환산 (예: 50/100 = 0.5)
+        float t01 = clamped / Mathf.Max(1f, max);
+
+        // 0~1 비율을 1~5 점수로 매핑
+        float score5 = t01 * 5f; // 0 → 1점, 100 → 5점
+
+        // 다시 0~1 비율로 (1점=0.2, 5점=1.0)
+        return score5 / 5f;
     }
 }

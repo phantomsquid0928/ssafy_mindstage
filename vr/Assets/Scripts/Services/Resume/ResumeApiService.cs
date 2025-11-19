@@ -98,10 +98,23 @@ public class ResumeApiService : IResumeService
                 .Select(a => new AnswerReq
                 {
                     questionId = int.TryParse(a.questionId, out var qid) ? qid : 0,
-                    content = a.answer ?? string.Empty
+                    content = SanitizeForJson(a.answer)
                 })
                 .ToList()
         };
+
+        string SanitizeForJson(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+                return string.Empty;
+
+            // 줄바꿈 통일 후 \n 텍스트로 이스케이프
+            return raw
+                .Replace("\r\n", "\n")
+                .Replace("\r", "\n")
+                .Replace("\n", "\\n")
+                .Replace("\t", "\\t");
+        }
 
         try
         {

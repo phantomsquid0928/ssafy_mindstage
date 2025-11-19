@@ -306,7 +306,7 @@ ModelImporter:
         value: {x: 0, y: 0, z: 0}
         length: 0
         modified: 0
-    - boneName: MHHead:FACIAL_C_Jaw
+    - boneName: MHHead:FACIAL_C_Jawline
       humanName: Jaw
       limit:
         min: {x: 0, y: 0, z: 0}
