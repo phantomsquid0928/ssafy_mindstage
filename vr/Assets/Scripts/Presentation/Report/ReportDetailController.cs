@@ -1,0 +1,659 @@
+﻿using App.Core;
+using App.Infra;
+using System;
+using System.Text;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+using System.Text.RegularExpressions;
+using App.Services;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+public class ReportDetailController : MonoBehaviour
+{
+    [Header("Texts")]
+    public TMP_Text tCompany;
+    public TMP_Text tJob;
+    public TMP_Text tDate;
+    public TMP_Text tSession;
+    public TMP_Text tSummary;
+
+    [Header("Buttons")]
+    public Button btnSavePdf;
+    public Button btnBack;
+
+    [Header("CaptureRoot")]
+    public RectTransform captureRoot; // UI 패널 전체(요약+헤더 포함)
+
+    [Header("Footer")]
+    public GameObject footer;
+
+    IReportService _reports;
+    ReportDetailDto _data;
+
+    [Header("Overview")]
+    public RadarChartGraphic radar;
+    public HeartRateChartGraphic heartChart;
+
+    [Header("Tabs")]
+    public Button btnAll;
+    public Button[] btnQuestions;      // 크기=5
+    public GameObject overviewPanel;
+    public Transform questionsRoot;    // QuestionPage 프리팹 붙일 부모
+    public GameObject questionPagePrefab;
+
+    [Header("Prefabs")]
+    public GameObject qnaItemPrefab;
+
+    [Header("PDF Export")]
+    public Canvas pdfCanvas;
+    public Transform pdfPagesRoot;
+    public PdfOverviewPageBinder pdfOverviewPagePrefab;
+    public PdfQuestionPageBinder pdfQuestionPagePrefab;
+    public GameObject pdfQnaItemPrefab;
+
+    async void Start()
+    {
+        _reports = Services.Resolve<IReportService>();
+
+        // 목록에서 넘겨준 메타
+        tCompany.text = "회사 | " + PlayerPrefs.GetString("report.detail.company", "-");
+        tJob.text = "직무 | " + PlayerPrefs.GetString("report.detail.job", "-");
+        tDate.text = "총 " + PlayerPrefs.GetString("report.detail.datetime", "-") + "분간 진행";
+
+        var id = PlayerPrefs.GetString("report.detail.id", null);
+        if (string.IsNullOrEmpty(id))
+        {
+            Debug.LogWarning("report.detail.id 가 없습니다.");
+            return;
+        }
+
+        if (btnBack) btnBack.onClick.AddListener(() => _ = App.Infra.SceneLoader.LoadSingleAsync(SceneIds.ResultsList));
+        if (btnSavePdf) btnSavePdf.onClick.AddListener(() => StartCoroutine(SavePdfWithPdfCanvasCoroutine()));
+
+        try
+        {
+            _data = await _reports.GetDetailAsync(id);
+
+            tSummary.richText = true;
+            tSummary.text = string.IsNullOrEmpty(_data.comment) ? "(요약 없음)" : MdToTmp(_data.comment);
+
+            // 레이더 차트 (키 순서: Communication, Adaptability, Teamwork_Leadership, Job_Competency, Integrity)
+            var mine = ToRadarArray(_data.myScores);
+            var avg = ToRadarArray(_data.averageScores);   // 서버가 {} 줄 수 있으므로 null/0 허용
+            if (radar != null && mine != null) radar.SetScores(mine, avg);
+
+            // 심박 그래프
+            if (heartChart != null && _data.heartBeats != null && _data.heartBeats.Count >= 2)
+            {
+                var beats = _data.heartBeats;
+                int count = beats.Count;
+
+                float sum = 0f;
+                int min = int.MaxValue;
+                int max = int.MinValue;
+
+                for (int i = 0; i < count; i++)
+                {
+                    int v = beats[i];
+                    sum += v;
+                    if (v < min) min = v;
+                    if (v > max) max = v;
+                }
+
+                // 1) 평균 심박수 → 기준선
+                int baselineBpm = Mathf.RoundToInt(sum / count);
+
+                // 2) baseline을 중심으로 위/아래가 대칭이 되도록 범위 계산
+                float dLower = Mathf.Abs(baselineBpm - min);
+                float dUpper = Mathf.Abs(max - baselineBpm);
+                float d = Mathf.Max(dLower, dUpper);
+
+                // 약간의 여유(10% + 최소 2 bpm) 패딩
+                int pad = Mathf.Max(2, Mathf.CeilToInt(d * 0.1f));
+                int halfRange = Mathf.CeilToInt(d + pad);
+
+                int yMin = Mathf.Max(40, baselineBpm - halfRange);
+                int yMax = baselineBpm + halfRange;
+
+                heartChart.SetValues(beats, baselineBpm, yMin, yMax);
+            }
+            // Q&A
+            BuildQuestionPages(_data.qnaList);
+        }
+        catch (Exception ex)
+        {
+            Debug.LogError(ex);
+            tSummary.text = "(데이터 로드 실패)";
+        }
+
+        ShowTab(-1);
+    }
+
+
+    public static float[] ToRadarArray(ScoresDto s)
+    {
+        if (s == null) return null;
+
+        // 5점 척도 → 100점 척도 (클램프로 방어)
+        float S(float v) => Mathf.Clamp(v, 0f, 5f) * 20f;
+
+        // 차트 라벨/축 순서에 맞춰 매핑
+        return new float[] {
+        S(s.Communication),
+        S(s.Adaptability),
+        S(s.Teamwork_Leadership),
+        S(s.Job_Competency),
+        S(s.Integrity)
+    };
+    }
+
+    IEnumerator SavePdfCoroutine()
+    {
+        var safeCompany = string.IsNullOrWhiteSpace(tCompany.text) ? "Unknown" : tCompany.text;
+        var safeJob = string.IsNullOrWhiteSpace(tJob.text) ? "Unknown" : tJob.text;
+        var fileName = $"Report_{DateTime.Now:yyyyMMdd_HHmm}_{safeCompany}_{safeJob}.pdf";
+        var path = Path.Combine(Application.persistentDataPath, fileName);
+
+        if (footer) footer.SetActive(false);
+        Canvas.ForceUpdateCanvases();
+        yield return null;
+
+        var pages = new List<RectTransform>();
+
+        // 전체 탭
+        ShowTab(-1);
+        yield return null;
+        pages.Add(captureRoot);
+
+        // 문항 탭들
+        int qCount = questionsRoot.childCount;
+        for (int i = 0; i < qCount; i++)
+        {
+            ShowTab(i);
+            yield return null;
+            pages.Add(questionsRoot.GetChild(i).GetComponent<RectTransform>());
+        }
+
+        bool done = false; Exception err = null;
+        yield return PdfExporterMulti.SaveUiPagesToPdfCoroutine(
+            pages, path, 150,
+            _ => done = true,
+            ex => err = ex
+        );
+
+        if (footer) footer.SetActive(true);
+        Canvas.ForceUpdateCanvases();
+
+        if (err != null) Debug.LogException(err);
+        else if (done) Debug.Log($"PDF 저장 완료: {path}");
+    }
+
+    void BuildQuestionPages(List<QnaItemDto> items)
+    {
+        // 기존 페이지 정리
+        for (int i = questionsRoot.childCount - 1; i >= 0; i--)
+            Destroy(questionsRoot.GetChild(i).gameObject);
+
+        if (items == null || items.Count == 0)
+        {
+            WireTabButtons(0);
+            ShowTab(-1); // 개요 탭
+            return;
+        }
+
+        int built = 0;
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            var main = items[i];
+            if (string.IsNullOrEmpty(main.question)) continue; // 메인만 페이지 시작
+
+            // 페이지 생성
+            var page = Instantiate(questionPagePrefab, questionsRoot);
+            page.name = $"Question{built + 1}";
+
+            // 평균 BPM 텍스트가 있다면 비움(서버에 문항별 bpm 없음)
+            var avgTxt = page.transform.Find("Header/AvgTxt")?.GetComponent<TMPro.TMP_Text>()
+                     ?? page.transform.Find("Header/Avg")?.GetComponent<TMPro.TMP_Text>();
+            if (avgTxt) avgTxt.SetText("");
+
+            // Content 찾기(가능한 모든 경로 + fallback)
+            var content = FindContent(page.transform);
+            if (content == null)
+            {
+                Debug.LogWarning($"Content not found in {page.name}");
+                continue;
+            }
+
+            // 템플릿 비우기
+            for (int c = content.childCount - 1; c >= 0; c--)
+                Destroy(content.GetChild(c).gameObject);
+
+            // 메인 QnA
+            SetQnA(
+                Instantiate(qnaItemPrefab, content).transform,
+                main.question,
+                main.answer,
+                main.labels
+            );
+
+            // 바로 뒤에 연속되는 relatedQuestion들을 같은 페이지에 추가
+            int k = i + 1;
+            while (k < items.Count && !string.IsNullOrEmpty(items[k].relatedQuestion))
+            {
+                var fu = items[k];
+                SetQnA(
+                    Instantiate(qnaItemPrefab, content).transform,
+                    fu.relatedQuestion,
+                    fu.answer,
+                    fu.labels
+                );
+                k++;
+            }
+
+            i = k - 1;   // 소비한 만큼 index 점프
+            built++;
+        }
+
+        WireTabButtons(built);
+        // 기본은 첫 문항 탭 열기(개요 먼저 보고 싶으면 -1로 바꿔도 됨)
+        ShowTab(built > 0 ? 0 : -1);
+    }
+
+    // 2) Content 찾기: 다양한 프리팹 구조 대응
+    Transform FindContent(Transform root)
+    {
+        var t =
+            root.Find("Table/Viewport/Content") ??
+            root.Find("Scroll View/Viewport/Content") ??
+            root.Find("ScrollView/Viewport/Content");
+        if (t) return t;
+
+        // 이름이 'Content'인 트랜스폼을 깊이 탐색
+        var q = new Queue<Transform>();
+        q.Enqueue(root);
+        while (q.Count > 0)
+        {
+            var cur = q.Dequeue();
+            if (string.Equals(cur.name, "Content", StringComparison.OrdinalIgnoreCase))
+                return cur;
+            for (int i = 0; i < cur.childCount; i++)
+                q.Enqueue(cur.GetChild(i));
+        }
+        return null;
+    }
+
+    // 3) 탭 버튼 연결: 개수만큼만 버튼을 살리고 클릭 시 ShowTab 호출
+    void WireTabButtons(int pageCount)
+    {
+        if (btnAll)
+        {
+            btnAll.onClick.RemoveAllListeners();
+            btnAll.onClick.AddListener(() => ShowTab(-1));
+        }
+
+        if (btnQuestions != null)
+        {
+            for (int i = 0; i < btnQuestions.Length; i++)
+            {
+                var b = btnQuestions[i];
+                if (!b) continue;
+
+                int idx = i; // 클로저 캡처
+                b.gameObject.SetActive(idx < pageCount);
+                b.onClick.RemoveAllListeners();
+                b.onClick.AddListener(() => ShowTab(idx));
+            }
+        }
+    }
+
+
+    // QnA 프리팹의 텍스트 바인딩(Question/Text, Answer/Text (TMP) 등 이름이 달라도 자식에서 TMP_Text를 찾아서 세팅)
+    void SetQnA(Transform qnaRoot, string questionText, string answerText, IList<int> labels)
+    {
+        // 질문
+        var qNode = qnaRoot.Find("Question");
+        if (qNode)
+        {
+            var qText = qNode.GetComponentInChildren<TMP_Text>(true);
+            if (qText)
+            {
+                qText.richText = true;
+                qText.SetText(questionText ?? string.Empty);
+            }
+        }
+
+        // 답변 (+ 감정 색상)
+        var aNode = qnaRoot.Find("Answer");
+        if (aNode)
+        {
+            var aText = aNode.GetComponentInChildren<TMP_Text>(true);
+            if (aText)
+            {
+                aText.richText = true;
+
+                // labels에 따라 문장별 색 적용
+                string colored = BuildColoredAnswer(answerText ?? string.Empty, labels);
+                aText.text = colored;
+            }
+        }
+    }
+
+    void ShowTab(int qIndex)
+    {
+        overviewPanel.SetActive(qIndex < 0);
+        for (int i = 0; i < questionsRoot.childCount; i++)
+            questionsRoot.GetChild(i).gameObject.SetActive(i == qIndex);
+    }
+
+    // 축 순서(라벨과 동일)
+    static readonly string[] AxisKeys = {
+    "Communication", "Adaptability", "Teamwork_Leadership", "Job_Competency", "Integrity"};
+    static readonly string[] AxisLabelsKr = {
+    "의사소통", "적응성", "팀워크", "직무 능력", "진실성"};
+
+    // 딕셔너리 → 배열(순서 정렬)
+    static float[] OrderScores(IDictionary<string, float> dict)
+    {
+        if (dict == null) return null;
+
+        float S(float v) => Mathf.Clamp(v, 0f, 5f) * 20f;
+
+        var arr = new float[AxisKeys.Length];
+        for (int i = 0; i < AxisKeys.Length; i++)
+        {
+            if (!dict.TryGetValue(AxisKeys[i], out var v)) v = 0f;
+            arr[i] = S(v);
+        }
+        return arr;
+    }
+
+    public static string MdToTmp(string md)
+    {
+        if (string.IsNullOrEmpty(md)) return "";
+
+        var s = md;
+
+        // 헤더(#, ##, ###) → 크기+볼드
+        s = Regex.Replace(s, @"(?m)^\#\#\#\s+(.+)$", "<size=115%><b>$1</b></size>");
+        s = Regex.Replace(s, @"(?m)^\#\#\s+(.+)$", "<size=125%><b>$1</b></size>");
+        s = Regex.Replace(s, @"(?m)^\#\s+(.+)$", "<size=140%><b>$1</b></size>");
+
+        // 볼드/이탤릭
+        s = Regex.Replace(s, @"\*\*(.+?)\*\*", "<b>$1</b>");   // **bold**
+        s = Regex.Replace(s, @"\*(.+?)\*", "<i>$1</i>");   // *italic*
+
+        // 목록(- )은 점 기호로 치환
+        s = Regex.Replace(s, @"(?m)^\s*-\s+", "• ");
+
+        // 코드블록/링크 등은 필요 시 추가 규칙 확장
+        return s;
+    }
+
+    IEnumerator SavePdfWithPdfCanvasCoroutine()
+    {
+        if (_data == null) yield break;
+
+        var safeJob = MakeSafeFileNamePart(tJob.text, "Job");
+        var fileName = $"Report_{DateTime.Now:yyyyMMdd_HHmm}_{safeJob}.pdf";
+        var path = System.IO.Path.Combine(Application.persistentDataPath, fileName);
+
+        // 기존 푸터 숨기기
+        if (footer) footer.SetActive(false);
+
+        // -------- 1) PDF 캔버스 / 페이지들 준비 --------
+        if (!pdfCanvas || !pdfPagesRoot || !pdfOverviewPagePrefab || !pdfQuestionPagePrefab)
+        {
+            Debug.LogWarning("PDF export refs not set");
+            yield break;
+        }
+
+        // PDF 캔버스 + 루트 강제 활성화
+        pdfCanvas.gameObject.SetActive(true);
+        pdfPagesRoot.gameObject.SetActive(true);
+
+        // 기존 PDF 페이지 비우기
+        for (int i = pdfPagesRoot.childCount - 1; i >= 0; i--)
+        {
+            Destroy(pdfPagesRoot.GetChild(i).gameObject);
+        }
+
+        // 새 페이지 목록
+        var pages = new List<RectTransform>();
+
+        var overview = Instantiate(pdfOverviewPagePrefab, pdfPagesRoot);
+        overview.gameObject.SetActive(false);
+        overview.Bind(_data, tCompany.text, tJob.text, tDate.text);
+
+        var rtOverview = overview.GetComponent<RectTransform>();
+        if (rtOverview != null) pages.Add(rtOverview);
+
+        BuildPdfQuestionPages(pages);
+
+        // 안전하게 한 번 더 전체 페이지 활성화
+        foreach (var rt in pages)
+        {
+            if (rt && !rt.gameObject.activeSelf)
+                rt.gameObject.SetActive(true);
+        }
+
+        for (int i = 0; i < 3; i++)
+        {
+            Canvas.ForceUpdateCanvases();   // 레이아웃 강제 갱신
+            yield return null;              // 레이아웃 계산 프레임
+            yield return new WaitForEndOfFrame(); // 그 프레임 렌더가 끝날 때까지 대기
+        }
+
+        yield return new WaitForSecondsRealtime(0.1f);
+
+        bool done = false;
+        Exception err = null;
+
+        yield return PdfExporterMulti.SaveUiPagesToPdfCoroutine(
+            pages,
+            path,
+            150,
+            _ => done = true,
+            ex => err = ex
+        );
+
+        pdfCanvas.gameObject.SetActive(false);
+        if (footer) footer.SetActive(true);
+        Canvas.ForceUpdateCanvases();
+
+        if (err != null)
+        {
+            Debug.LogException(err);
+        }
+        else if (done)
+        {
+            Debug.Log($"PDF 저장 완료: {path}");
+        }
+    }
+
+    void BuildPdfQuestionPages(List<RectTransform> outPages)
+    {
+        if (_data == null || !pdfQuestionPagePrefab || !pdfPagesRoot) return;
+
+        var items = _data?.qnaList;
+        if (items == null || items.Count == 0) return;
+
+        int pageIndex = 0;
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            var main = items[i];
+            if (string.IsNullOrEmpty(main.question)) continue;  // 메인 질문만 페이지 시작
+
+            // 메인 + 꼬리질문 묶음 만들기
+            var followUps = new List<QnaItemDto>();
+            int k = i + 1;
+            while (k < items.Count && !string.IsNullOrEmpty(items[k].relatedQuestion))
+            {
+                followUps.Add(items[k]);
+                k++;
+            }
+            i = k - 1;   // 소비한 만큼 인덱스 점프
+
+            // 페이지 프리팹 생성
+            var page = Instantiate(pdfQuestionPagePrefab, pdfPagesRoot);
+            page.name = $"PdfQuestion{pageIndex + 1}";
+            page.gameObject.SetActive(true);
+
+            // QnA 프리팹 선택 (pdf용이 있으면 우선)
+            if (pdfQnaItemPrefab)
+                page.qnaItemPrefab = pdfQnaItemPrefab;
+            else if (qnaItemPrefab)
+                page.qnaItemPrefab = qnaItemPrefab;
+
+            page.Bind(pageIndex + 1, main, followUps);
+
+            outPages.Add(page.GetComponent<RectTransform>());
+            pageIndex++;
+        }
+    }
+
+    string MakeSafeFileNamePart(string raw, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return fallback;
+
+        // "회사 | 삼성" 처럼 앞에 라벨 붙은 것 잘라내기
+        int barIndex = raw.LastIndexOf('|');
+        if (barIndex >= 0 && barIndex + 1 < raw.Length)
+            raw = raw.Substring(barIndex + 1).Trim();  // "삼성"
+
+        // 파일 이름에 쓸 수 없는 문자 제거/치환
+        var invalid = System.IO.Path.GetInvalidFileNameChars();
+        var sb = new System.Text.StringBuilder(raw.Length);
+        foreach (var ch in raw)
+        {
+            sb.Append(Array.IndexOf(invalid, ch) >= 0 ? '_' : ch);
+        }
+
+        var result = sb.ToString().Trim();
+        if (string.IsNullOrEmpty(result))
+            result = fallback;
+
+        // 너무 길면 잘라주기 (선택)
+        if (result.Length > 20)
+            result = result.Substring(0, 20);
+
+        return result;
+    }
+
+    /// <summary>
+    /// answer 문자열을 . 와 , 기준으로 분리해 각 조각에 labels[i]에 따른 색을 적용해서
+    /// TMP RichText 문자열로 만들어준다.
+    /// 0=중립(흰색), 1=부정(빨간색), 2=긍정(파란색)
+    /// labels가 없거나 더 적으면 남는 문장은 중립색으로 처리.
+    /// </summary>
+    public static string BuildColoredAnswer(string answerText, IList<int> labels)
+    {
+        if (string.IsNullOrEmpty(answerText))
+            return string.Empty;
+
+        // . , 기준으로 문장 분리
+        var segments = SplitAnswerSegments(answerText);
+        if (segments.Count == 0)
+            segments.Add(answerText);
+
+        var sb = new StringBuilder(answerText.Length + 32);
+        int labelCount = (labels != null) ? labels.Count : 0;
+        int labelIndex = 0;
+        bool first = true;
+
+        foreach (var segRaw in segments)
+        {
+            if (string.IsNullOrWhiteSpace(segRaw))
+                continue;
+
+            if (!first)
+                sb.Append(' ');
+            first = false;
+
+            // label 결정 (없으면 0=중립)
+            int label = 0;
+            if (labelIndex < labelCount)
+                label = labels[labelIndex];
+            labelIndex++;
+
+            string colorHex;
+            switch (label)
+            {
+                case 1: // 부정
+                    colorHex = "#FF5555"; // 빨간색
+                    break;
+                case 2: // 긍정
+                    colorHex = "#5599FF"; // 파란색
+                    break;
+                default: // 중립
+                    colorHex = "#FFFFFF"; // 흰색
+                    break;
+            }
+
+            // TMP 리치텍스트 안전하게: 꺾쇠만 이스케이프
+            string seg = segRaw.Replace("<", "&lt;").Replace(">", "&gt;");
+
+            sb.Append("<color=").Append(colorHex).Append(">");
+            sb.Append(seg);
+            sb.Append("</color>");
+        }
+
+        return sb.ToString();
+    }
+
+
+    /// <summary>
+    /// answer 전체 문자열을 . , ? ! 기준으로 문장 단위로 분리한다.
+    /// "..." 처럼 연속된 . 은 하나의 문장 끝으로만 취급.
+    /// </summary>
+    static List<string> SplitAnswerSegments(string text)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrEmpty(text))
+            return result;
+
+        var sb = new StringBuilder();
+
+        // 문장 구분 문자 세트
+        // . , ? !  (+ 필요하면 '…' 도 추가 가능)
+        bool IsDelim(char ch) => ch == '.' || ch == ',' || ch == '?' || ch == '!';
+
+        for (int i = 0; i < text.Length; i++)
+        {
+            char ch = text[i];
+            sb.Append(ch);
+
+            bool isDelim = IsDelim(ch);
+            bool nextIsDelim = (i + 1 < text.Length) && IsDelim(text[i + 1]);
+
+            // 구분자(.,?! 등)가 나오고, 바로 뒤가 또 구분자가 아니면
+            // 하나의 문장이 끝난 것으로 본다.
+            if (isDelim && !nextIsDelim)
+            {
+                var seg = sb.ToString().TrimStart();
+                if (!string.IsNullOrWhiteSpace(seg))
+                    result.Add(seg);
+                sb.Length = 0;
+            }
+        }
+
+        // 마지막에 남은 버퍼도 문장으로 추가
+        if (sb.Length > 0)
+        {
+            var seg = sb.ToString().TrimStart();
+            if (!string.IsNullOrWhiteSpace(seg))
+                result.Add(seg);
+        }
+
+        return result;
+    }
+
+
+
+}

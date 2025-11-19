@@ -1,0 +1,5 @@
+# Netlify 배포를 위한 리다이렉트 설정
+# SPA 라우팅을 위해 모든 경로를 index.html로 폴백
+
+/*    /index.html   200
+
