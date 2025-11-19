@@ -916,22 +916,27 @@ def _build_initial_question_prompts(jd_text: str, resume_text: str, n_questions:
     """Build system & user prompt for initial (s1) question generation."""
     system_prompt = (
         "You are an experienced interviewer conducting NCS-based interviews. "
-        "Generate concise, relevant Korean questions, as a numbered list (1., 2., 3., ...), one per line, each ending with '?'.\n\n"
+        "Generate concise, relevant Korean conversational prompts as a numbered list (1., 2., 3., ...), one per line. Do not require lines to end with '?'.\n\n"
         "Guidelines:\n"
         "- Tailor to the JD and the candidate's resume (entry-level focus)\n"
+        "- Prefer abstract framing: focus on concepts, principles, decision criteria, or frameworks rather than concrete cases\n"
+        "- Use a natural, polite conversational tone (존댓말), 1–2 short sentences per item on a single line\n"
+        "- Avoid written-style request verbs (예: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요'); prefer spoken forms like '말씀해 주세요/말해 주세요/알려주세요'\n"
         "- Cover diverse NCS areas: Job_Competency, Communication, Teamwork_Leadership, Integrity, Adaptability\n"
         "- Korean only; no explanatory meta text\n"
-        "- Avoid yes/no questions unless necessary as a quick qualifier."
+        "- Avoid yes/no formulations unless necessary as a quick qualifier."
     )
     user_prompt = (
-        "아래 정보를 참고해 {n}개의 초기 면접 질문을 생성하세요.\n\n"
+        "아래 정보를 참고해 {n}개의 초기 면접 질문을 생성하세요. (추상적·대화체)\n\n"
         "Job Description:\n{jd}\n\n"
         "Resume:\n{resume}\n\n"
         "요구사항:\n"
-        "1) 각 질문은 하나의 명확한 포인트만 탐색\n"
-        "2) 5가지 NCS 역량을 가능한 한 고르게 포함\n"
-        "3) 각 질문은 150자 이내, 반드시 '?'로 끝남\n"
-        "4) 출력은 번호 + 질문만 (예: 1. ...)"
+        "1) 각 항목은 하나의 명확한 포인트만 탐색\n"
+        "2) 상위 개념/원리/의사결정 기준 수준의 추상적 프레이밍(도구·숫자 나열 지양)\n"
+        "3) 자연스러운 대화체(존댓말), 항목당 1~2문장을 한 줄에 작성\n"
+        "4) 문어체 요청어휘 금지: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요' 대신 '말씀해 주세요/말해 주세요/알려주세요' 사용\n"
+        "5) 5가지 NCS 역량을 가능한 한 고르게 포함\n"
+        "6) 각 항목은 150자 이내, 출력은 번호 + 문장만 (예: 1. ...)"
     )
     formatted_user = user_prompt.format(n=n_questions, jd=jd_text, resume=resume_text)
     return system_prompt, formatted_user
@@ -944,6 +949,7 @@ def _build_tail_question_prompts(jd_text: str, resume_text: str, qna_text: str, 
         "Guidelines:\n"
         "- Focus on depth, clarification, or shifting to under-represented NCS competencies\n"
         "- Avoid repeating prior questions verbatim; change angle if exploring same area\n"
+        "- Use natural spoken Korean (구어체·존댓말); avoid written-style request verbs like '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요'; prefer '말씀해 주세요/말해 주세요/알려주세요'\n"
         "- Korean only; no meta commentary\n"
         "- Latest answer is annotated; use markers implicitly (do not reproduce them)."
     )
@@ -964,8 +970,9 @@ def _build_tail_question_prompts(jd_text: str, resume_text: str, qna_text: str, 
         "1) 최신 답변을 활용해 자연스럽게 이어지며 한 번에 한 방향만 깊게\n"
         "2) 이미 다룬 주제는 재진술 금지; 필요 시 다른 NCS 역량 전환\n"
         "3) 부족한 의도(intent) 영역을 우선 탐색\n"
-        "4) 150자 이내, '?'로 끝남, 번호 매김\n"
-        "5) 출력에는 괄호/라벨 불포함\n"
+        "4) 구어체(존댓말) 사용, 문어체 요청어휘 금지: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요' 대신 '말씀해 주세요/말해 주세요/알려주세요' 사용\n"
+        "5) 150자 이내, 번호 매김\n"
+        "6) 출력에는 괄호/라벨 불포함\n"
         "[적응형 지침]\n{adaptive}"
     )
     formatted_user = user_prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text, adaptive=adaptive_guidelines)
@@ -1126,9 +1133,9 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 "당신은 경험 많은 NCS(국가직무능력표준) 기반 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
                 "규칙:\n"
                 "- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
-                "- 한 줄에 한 개의 질문만 작성합니다.\n"
+                "- 한 줄에 한 항목만 작성하며, 항목은 1~2개의 짧은 문장으로 구성된 대화체(존댓말)로 만듭니다.\n"
                 "- 서론/결론/설명/면책 조항/날짜 언급(예: 오늘 날짜, 특정 기준일)은 금지합니다.\n"
-                "- 각 질문은 문장 말미에 물음표를 포함합니다.\n"
+                "- 문장 끝에 '?'는 선택 사항입니다(강제하지 않음).\n"
                 "- 5가지 NCS 역량 영역을 고르게 다루세요:\n"
                 "  1. 직무수행능력 (Job_Competency): 기술적 역량, 문제해결\n"
                 "  2. 의사소통능력 (Communication): 대화, 발표, 경청\n"
