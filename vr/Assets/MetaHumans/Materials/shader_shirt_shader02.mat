@@ -30,7 +30,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BumpMap:
-        m_Texture: {fileID: 2800000, guid: 99e49ec799ff2c043be7d2519885ca76, type: 3}
+        m_Texture: {fileID: 2800000, guid: e7a991e4dc91487409de53209ef9395f, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _DetailAlbedoMap:
@@ -114,8 +114,8 @@ Material:
     - _WorkflowMode: 1
     - _ZWrite: 1
     m_Colors:
-    - _BaseColor: {r: 0.4792453, g: 0.4792453, b: 0.4792453, a: 1}
-    - _Color: {r: 0.4792453, g: 0.4792453, b: 0.4792453, a: 1}
+    - _BaseColor: {r: 0.6150943, g: 0.5590792, b: 0.472346, a: 1}
+    - _Color: {r: 0.6150943, g: 0.5590792, b: 0.47234595, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
     - _SpecColor: {r: 0.19999996, g: 0.19999996, b: 0.19999996, a: 1}
   m_BuildTextureStacks: []

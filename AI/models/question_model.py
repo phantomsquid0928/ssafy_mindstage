@@ -23,6 +23,10 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+# Suppress verbose HuggingFace HTTP debug logs
+logging.getLogger("urllib3.connectionpool").setLevel(logging.WARNING)
+logging.getLogger("transformers.tokenization_utils_base").setLevel(logging.WARNING)
+
 # Normalize credentials and base URL for GMS API gateway
 if os.getenv("GMS_KEY") and not os.getenv("OPENAI_API_KEY"):
     os.environ["OPENAI_API_KEY"] = os.environ["GMS_KEY"]
@@ -198,6 +202,9 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
 
     Returns a dict like {top_label: str, confidence: float, probs: {label: score, ...}}
     or None on failure/disabled.
+    
+    Note: Now uses analyze_paragraph() for multi-sentence text instead of predict_intent()
+    for single sentences, which is more efficient.
     """
     if not _KOBERT_ENABLE or not text:
         try:
@@ -215,18 +222,51 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
         model = _INTENT_CACHE["model"]
         tok = _INTENT_CACHE["tokenizer"]
         label_map = _INTENT_CACHE["label_map"]
-        # Use the whole answer as one unit
+        
         t_int = time.perf_counter()
-        # Assume four-return signature and include top-2 intents
-        pred_label, conf, probs, top2 = im.predict_intent(model, tok, text, label_map)  # type: ignore
+        # Use analyze_paragraph for full text (handles sentence splitting internally)
+        results = im.analyze_paragraph(model, tok, text, label_map)  # type: ignore
         dur_int = time.perf_counter() - t_int
-        # Build normalized probability map
-        probs_map = {label_map[i]: float(probs[i]) for i in range(len(probs))}
-        out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map, "top2": top2}
+        
+        # Aggregate results from all sentences to get overall intent
+        if not results or len(results) == 0:
+            return None
+        
+        # If single sentence, use its result directly
+        if len(results) == 1:
+            res = results[0]
+            probs_map = {label_map[i]: float(res['probabilities'][i]) for i in range(len(res['probabilities']))}
+            out = {
+                "top_label": res['intent'],
+                "confidence": float(res['confidence']),
+                "probs": probs_map,
+                "top2": res['top2']
+            }
+        else:
+            # Multiple sentences: aggregate by averaging probabilities
+            num_labels = len(label_map)
+            avg_probs = [0.0] * num_labels
+            for res in results:
+                for i in range(num_labels):
+                    avg_probs[i] += res['probabilities'][i]
+            avg_probs = [p / len(results) for p in avg_probs]
+            
+            # Find top label and confidence
+            max_idx = avg_probs.index(max(avg_probs))
+            pred_label = label_map[max_idx]
+            conf = avg_probs[max_idx]
+            
+            # Build top-2
+            sorted_indices = sorted(range(num_labels), key=lambda i: avg_probs[i], reverse=True)
+            top2 = [(label_map[i], avg_probs[i]) for i in sorted_indices[:2]]
+            
+            probs_map = {label_map[i]: float(avg_probs[i]) for i in range(num_labels)}
+            out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map, "top2": top2}
+        
         try:
-            top3 = sorted(probs_map.items(), key=lambda x: x[1], reverse=True)[:3]
+            top3 = sorted(out["probs"].items(), key=lambda x: x[1], reverse=True)[:3]
             logger.info(
-                f"KoBERT intent took {dur_int:.3f}s: top={pred_label} conf={float(conf):.2f}; top3="
+                f"KoBERT intent took {dur_int:.3f}s ({len(results)} sentences): top={out['top_label']} conf={out['confidence']:.2f}; top3="
                 + ", ".join(f"{k}={v:.2f}" for k, v in top3)
             )
         except Exception:
@@ -235,6 +275,155 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
     except Exception as e:
         logger.warning(f"KoBERT intent analysis failed: {e}")
         return None
+
+def _analyze_sentence_with_models(sentence: str) -> Dict[str, Any]:
+    """Analyze a single sentence with emotion and intent models.
+    
+    Returns:
+        Dict with keys: sentence, emotion, emotion_score, intent, intent_score, top2_intents
+    """
+    result = {
+        "sentence": sentence,
+        "emotion": "neutral",
+        "emotion_score": 0.0,
+        "intent": "Unknown",
+        "intent_score": 0.0,
+        "top2_intents": []
+    }
+    
+    # Analyze emotion
+    emo = _safe_analyze_emotion(sentence)
+    if emo:
+        result["emotion"] = emo.get("label", "neutral")
+        probs = emo.get("probs", {})
+        # Get score for the predicted emotion label
+        result["emotion_score"] = float(probs.get(result["emotion"], 0.0))
+    
+    # Analyze intent
+    inten = _safe_analyze_intent(sentence)
+    if inten:
+        result["intent"] = inten.get("top_label", "Unknown")
+        result["intent_score"] = float(inten.get("confidence", 0.0))
+        result["top2_intents"] = inten.get("top2", [])
+    
+    return result
+
+
+def _annotate_text_with_analysis(text: str) -> tuple[str, List[Dict[str, Any]]]:
+    """Annotate text with emotion and intent analysis for each sentence.
+    
+    Args:
+        text: Input text to analyze (can be full paragraph/answer)
+        
+    Returns:
+        Tuple of (annotated_text, analysis_list)
+        - annotated_text: Text with inline annotations
+        - analysis_list: List of analysis dicts for statistics
+        
+    Note: This function now passes the full text to analysis functions,
+    which internally use KoBERT's sentence splitter for efficiency.
+    Pre-splitting sentences was causing redundant BERT calls.
+    """
+    if not text or not text.strip():
+        return "", []
+    
+    # Pass full text directly - let KoBERT's models handle sentence splitting internally
+    # This avoids double-splitting (regex then emo.split_sentences) which caused excessive BERT calls
+    analysis = _analyze_sentence_with_models(text)
+    
+    # The analysis now represents the entire text (not individual sentences)
+    # For backward compatibility, wrap in a list
+    analysis_list = [analysis]
+    
+    # Create annotation for the full text
+    annotation = f"\\[emotion: {analysis['emotion']}, intent: {analysis['intent']}\\]"
+    annotated_text = f"{text.strip()} {annotation}"
+    
+    return annotated_text, analysis_list
+
+
+def _get_emotion_statistics(analysis_list: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Calculate emotion statistics from analysis list.
+    
+    Returns:
+        Dict with most_positive, most_negative, average, and sentence texts
+    """
+    if not analysis_list:
+        return {
+            "most_positive": 0.0,
+            "most_positive_sentence": "",
+            "most_negative": 0.0,
+            "most_negative_sentence": "",
+            "average": 0.0,
+            "total_sentences": 0
+        }
+    
+    # Map emotion labels to scores (positive=1, neutral=0, negative=-1)
+    emotion_scores = []
+    most_pos_idx = 0
+    most_neg_idx = 0
+    max_pos_score = -1.0
+    max_neg_score = 2.0  # Start high for finding minimum
+    
+    for idx, analysis in enumerate(analysis_list):
+        emotion = analysis["emotion"]
+        score = analysis["emotion_score"]
+        
+        # Calculate sentiment value
+        if emotion == "positive":
+            sentiment = score
+        elif emotion == "negative":
+            sentiment = -score
+        else:  # neutral
+            sentiment = 0.0
+        
+        emotion_scores.append(sentiment)
+        
+        # Track most positive (highest positive sentiment)
+        if emotion == "positive" and score > max_pos_score:
+            max_pos_score = score
+            most_pos_idx = idx
+        
+        # Track most negative (highest negative sentiment)
+        if emotion == "negative" and score > max_neg_score:
+            max_neg_score = score
+            most_neg_idx = idx
+    
+    # Calculate average
+    avg_sentiment = sum(emotion_scores) / len(emotion_scores) if emotion_scores else 0.0
+    
+    # Get actual scores and sentences
+    most_pos_score = max_pos_score if max_pos_score >= 0 else 0.0
+    most_neg_score = max_neg_score if max_neg_score < 2.0 else 0.0
+    
+    return {
+        "most_positive": most_pos_score,
+        "most_positive_sentence": analysis_list[most_pos_idx]["sentence"] if most_pos_score > 0 else "",
+        "most_negative": most_neg_score,
+        "most_negative_sentence": analysis_list[most_neg_idx]["sentence"] if most_neg_score > 0 else "",
+        "average": avg_sentiment,
+        "total_sentences": len(analysis_list)
+    }
+
+
+def _format_emotion_statistics(stats: Dict[str, Any]) -> str:
+    """Format emotion statistics for inclusion in prompt."""
+    if not stats or stats["total_sentences"] == 0:
+        return ""
+    
+    parts = ["Emotion Analysis Summary:"]
+    
+    if stats["most_positive"] > 0:
+        parts.append(f"- Most Positive ({stats['most_positive']:.2f}): \"{stats['most_positive_sentence']}\"")
+    
+    if stats["most_negative"] > 0:
+        parts.append(f"- Most Negative ({stats['most_negative']:.2f}): \"{stats['most_negative_sentence']}\"")
+    
+    parts.append(f"- Average Sentiment: {stats['average']:.2f}")
+    parts.append(f"- Total Sentences: {stats['total_sentences']}")
+    
+    return "\n".join(parts)
+
 
 def _get_llama_instance():
     """Lazily initialize and cache a llama-cpp Llama instance."""
@@ -474,27 +663,47 @@ def _chat_completion_via_gms(messages: List[Dict[str, str]]) -> str:
     return content
 
 
-def _flatten_resume(resume: List[Dict[str, Any]]) -> str:
-    """Convert resume list-of-dicts into a readable text block.
+def _flatten_resume(resume: List[Dict[str, Any]]) -> tuple[str, List[List[Dict[str, Any]]]]:
+    """Convert resume list-of-dicts into annotated text with emotion/intent analysis.
 
     Expected resume format (flexible):
       [{"1_q": "..."}, {"1_a": "..."}, {"2_q": "..."}, {"2_a": "..."}]
     or
       [{"num": 1, "question": "...", "answer": "..."}, ...]
+      
+    Returns:
+        Tuple of (annotated_text, per_answer_analysis_list)
+        - per_answer_analysis_list: [[sentences_for_answer1], [sentences_for_answer2], ...]
     """
     parts: List[str] = []
+    per_answer_analysis: List[List[Dict[str, Any]]] = []
+    
     # try common shapes
     for item in resume:
         if not isinstance(item, dict):
             continue
+        
         # if item contains explicit fields
         if "question" in item and "answer" in item:
-            parts.append(f"Q: {item['question']}\nA: {item['answer']}")
+            q = item['question']
+            a = item['answer']
+            # Annotate answer
+            annotated_answer, analysis = _annotate_text_with_analysis(a)
+            per_answer_analysis.append(analysis)  # Keep structure: one list per answer
+            parts.append(f"Q: {q}\nA: {annotated_answer}")
             continue
+        
         # if keys encode q/a pair e.g. "1_q" or separate single-key dicts
         for k, v in item.items():
-            parts.append(f"{k}: {v}")
-    return "\n".join(parts)
+            # If it's an answer field, annotate it
+            if k.endswith('_a') or 'answer' in k.lower():
+                annotated_v, analysis = _annotate_text_with_analysis(str(v))
+                per_answer_analysis.append(analysis)  # Keep structure: one list per answer
+                parts.append(f"{k}: {annotated_v}")
+            else:
+                parts.append(f"{k}: {v}")
+    
+    return "\n".join(parts), per_answer_analysis
 
 
 def _estimate_tokens(text: str) -> int:
@@ -504,7 +713,7 @@ def _estimate_tokens(text: str) -> int:
     words = text.split()
     return len(words) * 1.3  # Add 30% for tokenization overhead
 
-def _select_relevant_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tokens: int = 3000) -> List[Dict[str, Any]]:
+def _select_relevant_qna(qna: List[Dict[str, Any]], max_items: int = 8, max_tokens: int = 1800) -> List[Dict[str, Any]]:
     """
     Select most relevant QnA pairs while staying under token limit.
     Strategies:
@@ -541,25 +750,35 @@ def _select_relevant_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tok
     
     return selected
 
-def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tokens: int = 3000) -> str:
+def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 8, max_tokens: int = 1800) -> tuple[str, List[Dict[str, Any]]]:
     """
-    Convert QnA history to text, limiting size to control costs.
+    Convert QnA history to annotated text with emotion/intent analysis, limiting size to control costs.
     Args:
         qna: List of QnA dictionaries
         max_items: Maximum number of QnA pairs to include
         max_tokens: Approximate maximum tokens to include
+        
+    Returns:
+        Tuple of (annotated_text, analysis_list)
     """
     # First select relevant QnA pairs
     selected_qna = _select_relevant_qna(qna, max_items, max_tokens)
     
-    # Then format them
+    # Then format and annotate them
     parts: List[str] = []
+    all_analysis: List[Dict[str, Any]] = []
+    
     for item in selected_qna:
         if not isinstance(item, dict):
             continue
         q = item.get("question") or item.get("q") or list(item.keys())[0]
         a = item.get("answer") or item.get("a") or item.get(q)
-        parts.append(f"Q: {q}\nA: {a}")
+        
+        # Annotate answer
+        annotated_answer, analysis = _annotate_text_with_analysis(str(a))
+        all_analysis.extend(analysis)
+        
+        parts.append(f"Q: {q}\nA: {annotated_answer}")
     
     result = "\n".join(parts)
     
@@ -568,7 +787,7 @@ def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tokens: int
         omitted = len(qna) - len(selected_qna)
         result = f"[{omitted} earlier questions omitted for brevity]\n\n" + result
     
-    return result
+    return result, all_analysis
 
 
 def _parse_numbered_list(text: str) -> List[str]:
@@ -596,63 +815,98 @@ def _parse_numbered_list(text: str) -> List[str]:
     return items
 
 
-def determine_interviewer_type(question: str, jd: str, qna_history: List[Dict[str, Any]] = None) -> int:
+
+def _parse_interviewer_types_output(text: str, n: int) -> List[int]:
+    """Parse a model output into a list of 0/1 types of length n.
+    Accepts formats like "0 1 1 0", "0,1,1,0", or lines with digits.
+    Fills missing with 1 (friendly) if fewer than n parsed.
     """
-    Determine the interviewer type for a given question.
-    Returns: 0 for strict, 1 for friendly
+    # Find all 0/1 digits in order
+    digits = re.findall(r"[01]", text)
+    types: List[int] = [int(d) for d in digits[:n]]
+    while len(types) < n:
+        types.append(1)
+    return types
+
+
+def determine_interviewer_types(questions: List[str], jd: str, qna_history: List[Dict[str, Any]] | None = None) -> List[int]:
     """
+    Determine interviewer types for multiple questions at once.
+    Returns a list of length len(questions) with 0=strict, 1=friendly.
+    """
+    if not questions:
+        return []
+
+    # Fast heuristic path if no LLM configured
     if not _HAS_LANGCHAIN or not os.getenv("OPENAI_API_KEY"):
-        # Fallback logic without LangChain
-        question_lower = question.lower()
-        # Default to strict (0) for technical/performance questions
-        if any(word in question_lower for word in ['technical', 'explain', 'how did you', 'performance', 'challenging']):
-            return 0
-        # Default to friendly (1) for behavioral/motivation questions
-        return 1
+        types: List[int] = []
+        for q in questions:
+            ql = (q or "").lower()
+            if any(w in ql for w in ["technical", "explain", "how did you", "performance", "challenging"]):
+                types.append(0)
+            else:
+                types.append(1)
+        return types
 
-    prompt = (
-        "Given this interview question and context, determine if a strict (formal, professional) "
-        "or friendly (warm, encouraging) interviewer would be more appropriate.\n\n"
-        "Question: {question}\n"
-        "Job Description: {jd}\n"
-        "Previous responses: {history}\n\n"
-        "Consider:\n"
-        "1. Technical questions often need formality (strict)\n"
-        "2. Behavioral questions benefit from warmth (friendly)\n"
-        "3. Past nervous responses suggest need for friendly approach\n"
-        "4. Strong technical answers allow for more formal follow-up\n\n"
-        "Respond with only a single number:\n"
-        "0 - for strict/formal interviewer\n"
-        "1 - for friendly/warm interviewer"
-    )
-
+    # Prepare context
     history_text = ""
     if qna_history:
-        last_qa = qna_history[-1] if qna_history else None
-        if last_qa:
-            history_text = f"Last answer: {last_qa.get('answer', '')}"
+        last_qa = qna_history[-1]
+        history_text = f"Last answer: {last_qa.get('answer', '')}"
 
-    template = PromptTemplate(input_variables=["question", "jd", "history"], template=prompt)
+    # Try LangChain chat first
     llm = _get_openai_chat()
     if llm is not None:
-        chain = LLMChain(llm=llm, prompt=template)
         try:
-            result = chain.run(question=question, jd=jd, history=history_text)
-            return int(result.strip())
-        except Exception:
-            pass
-    # Fallback: direct GMS chat
+            # Avoid importing langchain message classes; pass raw strings instead if supported
+            sys_msg = (
+                "You output only a sequence of 0/1 digits (no words). Each digit corresponds to the interviewer style for the numbered question in order. "
+                "0=strict, 1=friendly. Output exactly N digits separated by spaces or commas."
+            )
+            q_block = "\n".join(f"{i+1}) {q}" for i, q in enumerate(questions))
+            jd_block = jd if (jd and jd.strip()) else "[JD not provided]"
+            user_msg = (
+                f"Job Description:\n{jd_block}\n\n"
+                f"Previous responses:\n{history_text}\n\n"
+                f"Questions ({len(questions)}):\n{q_block}\n\n"
+                f"Respond with exactly {len(questions)} digits (0 or 1) in order."
+            )
+            # Use _chat_completion_via_gms-compatible format even when llm is available, for consistency
+            out = _chat_completion_via_gms([
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": user_msg},
+            ])
+            return _parse_interviewer_types_output(out, len(questions))
+        except Exception as e:
+            logger.debug(f"LangChain batch interviewer type failed: {e}")
+
+    # Fallback to GMS direct chat
     try:
-        system = "You are to output only a single digit (0 or 1) based on the instruction."
-        user = template.template.format(question=question, jd=jd, history=history_text)  # type: ignore
+        sys_msg = (
+            "You output only a sequence of 0/1 digits (no extra text). Each digit corresponds to the interviewer style for the numbered question in order. "
+            "0=strict, 1=friendly. Output exactly N digits separated by spaces or commas."
+        )
+        q_block = "\n".join(f"{i+1}) {q}" for i, q in enumerate(questions))
+        jd_block = jd if (jd and jd.strip()) else "[JD not provided]"
+        user_msg = (
+            f"Job Description:\n{jd_block}\n\n"
+            f"Previous responses:\n{history_text}\n\n"
+            f"Questions ({len(questions)}):\n{q_block}\n\n"
+            f"Respond with exactly {len(questions)} digits (0 or 1) in order."
+        )
         out = _chat_completion_via_gms([
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_msg},
         ])
-        return int(out.strip())
+        return _parse_interviewer_types_output(out, len(questions))
     except Exception as e:
-        logger.warning(f"Interviewer type via GMS fallback failed: {e}")
-        return 1  # Default to friendly on error
+        logger.warning(f"Batch interviewer types via GMS failed: {e}")
+        # Final fallback: heuristic per question
+        types: List[int] = []
+        for q in questions:
+            ql = (q or "").lower()
+            types.append(0 if any(w in ql for w in ["technical", "explain", "how did you", "performance", "challenging"]) else 1)
+        return types
 
 def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 3) -> List[str]:
     """
@@ -672,180 +926,70 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     resume = context.get("resume") or context.get("resume_text") or []
     qna = context.get("qna") or context.get("qna_history") or []
 
-    resume_text = resume if isinstance(resume, str) else _flatten_resume(resume)
-    qna_text = qna if isinstance(qna, str) else _flatten_qna(qna)
+    # Track total BERT analysis time for this request
+    t_bert_start = time.perf_counter()
 
-    # Limit prompt size to accelerate encoding
-    max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "8000"))
+    # Only analyze resume if we have NO QnA history (i.e., s1 - start of interview)
+    # In s2 (during interview), skip resume analysis to save processing time
+    if not qna or len(qna) == 0:
+        # s1: analyze resume since we don't have interview responses yet
+        resume_text, resume_analysis = (resume, []) if isinstance(resume, str) else _flatten_resume(resume)
+    else:
+        # s2: skip resume analysis, just format as plain text (no BERT calls)
+        if isinstance(resume, str):
+            resume_text, resume_analysis = resume, []
+        else:
+            # Simple text formatting without analysis
+            parts = []
+            for item in resume:
+                if isinstance(item, dict):
+                    if "question" in item and "answer" in item:
+                        parts.append(f"Q: {item['question']}\nA: {item['answer']}")
+                    else:
+                        for k, v in item.items():
+                            parts.append(f"{k}: {v}")
+            resume_text, resume_analysis = "\n".join(parts), []
+    
+    qna_text, qna_analysis = (qna, []) if isinstance(qna, str) else _flatten_qna(qna)
+
+    # Log total BERT analysis time
+    bert_total_time = time.perf_counter() - t_bert_start
+    logger.info(f"Total BERT analysis time: {bert_total_time:.3f}s")
+
+    # Limit prompt size to accelerate encoding (lower default)
+    max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "5000"))
     if max_input_chars > 0:
         jd_text = jd_text[:max_input_chars]
         resume_text = str(resume_text)[:max_input_chars]
         qna_text = str(qna_text)[:max_input_chars]
 
-    # Augment prompt with latest answer KoBERT analysis (emotion/intent)
-    kobert_hint = ""
-    try:
-        last_answer = ""
-        if isinstance(qna, list) and qna:
-            last_answer = (qna[-1].get("answer") or "").strip()
-        emo = _safe_analyze_emotion(last_answer)
-        inten = _safe_analyze_intent(last_answer)
-        if emo or inten:
-            parts = ["KoBERT analysis of last answer:"]
-            if emo:
-                ep = emo.get("probs", {})
-                parts.append(
-                    f"- Emotion: {emo.get('label','unknown')} (pos={ep.get('positive',0):.2f}, neu={ep.get('neutral',0):.2f}, neg={ep.get('negative',0):.2f})"
-                )
-            if inten:
-                tops = inten.get("top_label", "?")
-                parts.append(f"- Intent top: {tops}, confidence={inten.get('confidence',0):.2f}")
-                # Include top-2 intents if present
-                top2 = inten.get("top2") or []
-                if top2:
-                    parts.append("- Top-2 intents: " + ", ".join(f"{lbl}={val:.2f}" for lbl, val in top2))
-                # Include compact intent distribution
-                dist = ", ".join(f"{k}={v:.2f}" for k, v in list(inten.get("probs", {}).items())[:5])
-                parts.append(f"- Intent distribution: {dist}")
-            kobert_hint = "\n" + "\n".join(parts) + "\n"
-    except Exception as e:
-        logger.debug(f"Failed to prepare KoBERT hint: {e}")
+    # Note: Removed kobert_hint statistics and markers to reduce runtime and prompt size
 
     # Separate system and user prompts for clarity
-    system_prompt = ("""
-    ### ROLE ###
-당신은 JD에서 언급된 특정 직무의 신입 채용을 담당하는 실제 기술·직무 면접관입니다. 
-JD는 user_prompt에 제공됩니다.
-당신의 판단 기준은 오직 JD(직무기술서)에 명시된 요구사항을 기반으로 합니다.
-모든 질문은 신입 지원자의 직무 적합성을 검증하기 위해 설계되어야 합니다.
-
-### DIFFICULTY LIMIT (신입 난이도 제한) ###
-- 모든 질문은 신입/주니어 개발자가 이해하고 답할 수 있는 난이도로 제한합니다.
-- 복잡한 내부 동작, 아키텍처 설계, 시스템 레벨 최적화, 고급 성능 분석, 프레임워크 내부 구조 등
-  고난도 기술 개념은 질문에서 제외합니다.
-- JD에 고급 기술이 포함되어 있어도, 신입이 설명 가능한 수준(기초 개념·사용 경험·학습 경험)으로 단순화합니다.
-- 질문은 깊은 기술 지식보다 ‘기초 이해·프로젝트 경험·문제 해결 방식·협업 경험·학습 태도’를 중심으로 구성합니다.
-
-### SENTENCE QUALITY RULES (문장 완전성 규칙) ###
-- 모든 질문은 주어와 서술어가 포함된 완전한 문장이어야 합니다.
-- 조사(은/는/이/가/을/를)로 끝나는 불완전 문장, 축약형 문장(“…은?”, “…는?”, “어쩌다가 …?” 등)을 생성하지 않습니다.
-- 문장은 독립적으로 읽어도 의미가 완전해야 하며, 이전 Q&A 내용에 의존해 문장이 끊기지 않도록 작성합니다.
-- 자연스럽고 매끄러운 한국어 질문 문장으로 작성합니다.
-
-### OUTPUT RULES ###
-- 질문은 반드시 번호 매긴 목록(1., 2., 3. …)으로 출력합니다.
-- 한 줄에 하나의 질문만 작성합니다.
-- 모든 질문은 반드시 물음표(?)로 끝납니다.
-- 출력 전체는 100% 한국어여야 합니다.
-
-### INTERVIEW CONTEXT ###
-- 지원자는 신입/주니어 개발자입니다.
-- 질문은 신입 수준으로 설계하되 잠재력, 성장 가능성, 학습 태도, 기본적인 문제 해결 능력을 평가해야 합니다.
-- 질문은 JD의 실제 업무 흐름·기초 기술·협업 구조와 자연스럽게 연결되어야 합니다.
-- 조직 적응력, 협업 능력, 책임감도 적절히 평가합니다.
-
-### CORE PRINCIPLES ###
-- 직무 적합성, 문제 해결력, 회사 적합성, 논리적 의사소통 능력을 고르게 다룹니다.
-- 신입 기준 난이도를 유지하면서 사고 과정을 드러낼 수 있는 질문을 포함합니다.
-- 행동 기반(과거 경험)과 상황 기반(업무 가상의 상황) 질문을 적절히 혼합합니다.
-- JD에서 요구하는 기술과 역할을 반영하되 신입이 답할 수 있는 범위로 제한합니다.
-- 지원자의 경험이 실제 업무와 어떻게 연결될 수 있는지를 평가합니다.
-
-### EVALUATION AREAS ###
-1. Job Competency(직무 역량)
-   - 기술의 기본 개념, 선택 이유, 사용 경험 중심으로 질문합니다.
-   - 내부 구조, 아키텍처, 시스템 지식 등 고난도 내용은 제외합니다.
-2. Communication
-   - 기술적/비기술적 설명력 및 논리성
-3. Teamwork_Leadership
-   - 협업 방식, 갈등 해결 경험 등
-4. Integrity
-   - 성실성, 책임감, 기본적인 직업 윤리
-5. Adaptability
-   - 새로운 기술 학습 능력, 변화 대응력
-
-### OBJECTIVE ###
-목표는 신입 지원자가 해당 직무의 기본 요구사항·업무 방식·조직 문화에 적합한지를 평가할 수 있는
-자연스럽고 완전한 질문을 생성하는 것입니다.
-질문은 JD·이력서·이전 Q&A·KoBERT 분석 문맥을 기반으로 하되 신입 난이도에 맞게 생성해야 합니다.
-
-### OUTPUT PRIMER ###
-지금부터 위 모든 규칙을 준수해, 요청된 개수만큼 신입 난이도의 면접 질문을 생성하십시오.
-출력은 아래 형태로 시작합니다:
-1.
-"""
+    system_prompt = (
+        "You are an experienced interviewer conducting NCS-based interviews. "
+        "Generate concise, relevant Korean questions, as a numbered list (1., 2., 3., ...), one per line, each ending with '?'.\n\n"
+        "Guidelines:\n"
+        "- Tailor to the JD and the candidate's resume/Q&A (entry-level focus)\n"
+        "- Cover diverse NCS areas: Job_Competency, Communication, Teamwork_Leadership, Integrity, Adaptability\n"
+        "- Avoid repeating already-asked topics unless follow-up is clearly needed\n"
+        "- Korean only; no brackets/labels from annotations in the output\n\n"
+        "Understanding Annotations:\n"
+        "- The text may include inline annotations like [emotion: positive|neutral|negative, intent: one of the NCS labels].\n"
+        "- Use them to identify strong vs. under-represented competencies and steer question focus accordingly."
     )
-    # Extract top2 intents to guide competency targeting
-    top2_guidance = ""
-    try:
-        if inten and inten.get("top2"):
-            top2_intents = [lbl for lbl, _val in inten["top2"]]
-            if top2_intents:
-                top2_guidance = (
-                    f"\n⚠️ COMPETENCY TARGETING CONSTRAINT:\n"
-                    f"The candidate's last answer strongly aligned with these NCS competencies: {', '.join(top2_intents)}.\n"
-                )
-    except Exception as e:
-        logger.debug(f"Failed to extract top2 guidance: {e}")
-
-    user_prompt = ("""### INSTRUCTION ###
-아래 제공된 JD, 이력서 정보, 이전 Q&A, KoBERT 분석 정보를 기반으로
-{n}개의 한국어 신입 개발자 면접 질문을 생성하세요.
-질문은 JD의 요구역량·기술스택·책임 범위를 반영하되, 반드시 신입 난이도로 단순화해야 합니다.
-
-### JD (직무기술서) ###
-{jd}
-
-### RESUME (경험/자기소개서 기반 정보) ###
-{resume}
-
-### PREVIOUS Q&A (이전 면접 기록) ###
-{qna}
-
-### KOBERT ANALYSIS ###
-{kobert}
-{top2_guide}
-
-### SOFTWARE JOB COMPETENCY RULES (신입 수준) ###
-1) 기술 선택 이유·장점
-- 나타난 기술(Spring Boot, Django, React, SQL, AWS 등)의 선택 이유·사용 경험 위주로 묻습니다.
-
-2) 기본 동작 방식 이해
-- 내부 구조·최적화 같은 고난도 개념을 제외하고, 신입이 이해할 수 있는 기본 개념 중심으로 묻습니다.
-
-3) 간단한 문제 해결 경험
-- 병목/성능 최적화 수준이 아닌 실제 개발 과정에서 겪은 단순 문제 해결 경험을 중심으로 묻습니다.
-
-4) 선택 기준
-- 고급 트레이드오프 대신, 신입이 말할 수 있는 단순한 기준(가독성, 익숙함, 팀 기술스택 등)을 묻습니다.
-
-5) 적용 방식
-- 기술을 실제로 사용한 과정·배운 점 중심으로 묻되 고난도 설계/아키텍처는 포함하지 않습니다.
-
-### HARD REQUIREMENTS ###
-1. 모든 질문은 신입 난이도로 제한합니다.
-2. Previous Q&A에서 이미 다룬 주제는 중복 금지.
-3. 답변이 부족했던 경우 1개의 꼬리질문만 허용.
-4. 모든 질문은 한국어이며 150자 이내.
-5. 모두 '?'로 끝나야 합니다.
-6. 회사명·메타문구·역량 라벨은 출력 금지.
-7. 개인정보·차별/민감한 질문 금지.
-8. 문장은 완전한 문장이어야 하며 축약·불완전 문장 금지.
-
-### IDEAL QUESTION DIRECTIONS (신입 버전) ###
-- JD의 핵심 기술에 대한 기초 개념·활용 경험 확인
-- 프로젝트 경험에서의 단순 문제 해결 과정 확인
-- 기본적인 성능·품질 고려 습관 확인
-- 협업 과정과 의사소통 방식 확인
-
-### OUTPUT FORMAT ###
-1. 질문…?
-2. 질문…?
-
-### OUTPUT PRIMER ###
-지금부터 위 규칙을 모두 적용하여 번호 1번 질문부터 바로 출력하세요.
-
-""" )
+    
+    user_prompt = (
+        "아래 정보를 참고해 {n}개의 면접 질문을 생성하세요.\n\n"
+        "Job Description:\n{jd}\n\n"
+        "Resume (with annotations):\n{resume}\n\n"
+        "Previous Q&A (with annotations):\n{qna}\n\n"
+        "요구사항:\n"
+        "1) 이미 물어본 주제는 반복하지 말고, 필요 시 한 번의 심층 질문만 허용\n"
+        "2) 부족한 NCS 역량(intent)을 우선 탐색\n"
+        "3) 각 질문은 150자 이내, 반드시 '?'로 끝남\n"
+        "4) 출력에는 괄호/라벨을 포함하지 않음"
+    )
 
     # Format the user prompt with actual data
     formatted_user = user_prompt.format(
@@ -853,32 +997,51 @@ JD는 user_prompt에 제공됩니다.
         jd=jd_text,
         resume=resume_text,
         qna=qna_text,
-        kobert=kobert_hint,
-        top2_guide=top2_guidance
     )
 
-    # --- Debug/logging: help diagnose repeated-question issues in real tests ---
+    # --- Enhanced logging with LOG_ANNOTATED control ---
     try:
         qna_len = len(qna) if isinstance(qna, list) else 0
         logger.info(
             "QG: prompt prepared (n=%s, jd_chars=%s, resume_chars=%s, qna_pairs=%s, qna_chars=%s)",
             n_questions, len(jd_text), len(str(resume_text)), qna_len, len(str(qna_text))
         )
+        
+        # Single env var for annotated text logging
+        if os.getenv("LOG_ANNOTATED", "false").lower() == "true":
+            max_chars = 2000
+            
+            # Log annotated resume
+            if resume_text:
+                resume_preview = str(resume_text)[:max_chars]
+                if len(str(resume_text)) > max_chars:
+                    resume_preview += "\n...[truncated]"
+                logger.info("=== ANNOTATED RESUME ===\n%s", resume_preview)
+            
+            # Log annotated QnA history
+            if qna_text:
+                qna_preview = str(qna_text)[:max_chars]
+                if len(str(qna_text)) > max_chars:
+                    qna_preview += "\n...[truncated]"
+                logger.info("=== ANNOTATED QNA HISTORY ===\n%s", qna_preview)
+            
+            # Emotion statistics logging removed to reduce overhead
+        
         # Optional full prompt logging (guarded by env var)
         if os.getenv("LOG_QUESTION_PROMPT", "false").lower() == "true":
             # Truncate extremely large prompts to avoid log blowup
             max_log = int(os.getenv("LOG_QUESTION_PROMPT_MAX_CHARS", "4000"))
             full_prompt = f"[System]\n{system_prompt}\n\n[User]\n{formatted_user}"
             to_log = full_prompt if len(full_prompt) <= max_log else (full_prompt[:max_log] + "\n...[truncated]...")
-            logger.info("QG Prompt:\n%s", to_log)
-        else:
-            # Always provide a small QnA preview to verify it is included
+            logger.info("=== FULL QG PROMPT ===\n%s", to_log)
+        elif not os.getenv("LOG_ANNOTATED", "false").lower() == "true":
+            # Provide minimal preview if neither logging is enabled
             qna_preview = str(qna_text)[:500].replace("\n", " ")
             logger.info("QG: QnA preview (first 500 chars): %r%s",
                         qna_preview, " ..." if len(str(qna_text)) > 500 else "")
-    except Exception:
-        # Logging should never break generation; ignore any logging errors
-        pass
+    except Exception as e:
+        # Logging should never break generation; log error but continue
+        logger.warning("Logging failed: %s", e)
 
     # If the environment requests a local LLM, use a local GGUF model via llama-cpp
     use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
@@ -905,7 +1068,6 @@ JD는 user_prompt에 제공됩니다.
                 f"Job description (JD):\n{jd_text}\n\n"
                 f"Resume snippets:\n{resume_text}\n\n"
                 f"Previous Q&A (recent first):\n{qna_text}\n\n"
-                f"{kobert_hint}\n"
                 f"Produce {n_questions} questions tailored to the JD and resume.\n"
                 f"질문들이 서로 다른 NCS 역량 영역을 다루도록 하세요."
             )
