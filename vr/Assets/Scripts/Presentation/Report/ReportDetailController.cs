@@ -47,6 +47,13 @@ public class ReportDetailController : MonoBehaviour
     [Header("Prefabs")]
     public GameObject qnaItemPrefab;
 
+    [Header("PDF Export")]
+    public Canvas pdfCanvas;
+    public Transform pdfPagesRoot;
+    public PdfOverviewPageBinder pdfOverviewPagePrefab;
+    public PdfQuestionPageBinder pdfQuestionPagePrefab;
+    public GameObject pdfQnaItemPrefab;
+
     async void Start()
     {
         _reports = Services.Resolve<IReportService>();
@@ -63,8 +70,8 @@ public class ReportDetailController : MonoBehaviour
             return;
         }
 
-        btnBack.onClick.AddListener(() => _ = App.Infra.SceneLoader.LoadSingleAsync(SceneIds.ResultsList));
-        //btnSavePdf.onClick.AddListener(() => StartCoroutine(SavePdfCoroutine()));
+        if (btnBack) btnBack.onClick.AddListener(() => _ = App.Infra.SceneLoader.LoadSingleAsync(SceneIds.ResultsList));
+        if (btnSavePdf) btnSavePdf.onClick.AddListener(() => StartCoroutine(SavePdfWithPdfCanvasCoroutine()));
 
         try
         {
@@ -94,7 +101,7 @@ public class ReportDetailController : MonoBehaviour
     }
 
 
-    static float[] ToRadarArray(ScoresDto s)
+    public static float[] ToRadarArray(ScoresDto s)
     {
         if (s == null) return null;
 
@@ -309,7 +316,7 @@ public class ReportDetailController : MonoBehaviour
         return arr;
     }
 
-    static string MdToTmp(string md)
+    public static string MdToTmp(string md)
     {
         if (string.IsNullOrEmpty(md)) return "";
 
@@ -330,4 +337,158 @@ public class ReportDetailController : MonoBehaviour
         // 코드블록/링크 등은 필요 시 추가 규칙 확장
         return s;
     }
+
+    IEnumerator SavePdfWithPdfCanvasCoroutine()
+    {
+        if (_data == null) yield break;
+
+        var safeJob = MakeSafeFileNamePart(tJob.text, "Job");
+        var fileName = $"Report_{DateTime.Now:yyyyMMdd_HHmm}_{safeJob}.pdf";
+        var path = System.IO.Path.Combine(Application.persistentDataPath, fileName);
+
+        // 기존 푸터 숨기기
+        if (footer) footer.SetActive(false);
+
+        // -------- 1) PDF 캔버스 / 페이지들 준비 --------
+        if (!pdfCanvas || !pdfPagesRoot || !pdfOverviewPagePrefab || !pdfQuestionPagePrefab)
+        {
+            Debug.LogWarning("PDF export refs not set");
+            yield break;
+        }
+
+        // PDF 캔버스 + 루트 강제 활성화
+        pdfCanvas.gameObject.SetActive(true);
+        pdfPagesRoot.gameObject.SetActive(true);
+
+        // 기존 PDF 페이지 비우기
+        for (int i = pdfPagesRoot.childCount - 1; i >= 0; i--)
+        {
+            Destroy(pdfPagesRoot.GetChild(i).gameObject);
+        }
+
+        // 새 페이지 목록
+        var pages = new List<RectTransform>();
+
+        var overview = Instantiate(pdfOverviewPagePrefab, pdfPagesRoot);
+        overview.gameObject.SetActive(false);
+        overview.Bind(_data, tCompany.text, tJob.text, tDate.text);
+
+        var rtOverview = overview.GetComponent<RectTransform>();
+        if (rtOverview != null) pages.Add(rtOverview);
+
+        BuildPdfQuestionPages(pages);
+
+        // 안전하게 한 번 더 전체 페이지 활성화
+        foreach (var rt in pages)
+        {
+            if (rt && !rt.gameObject.activeSelf)
+                rt.gameObject.SetActive(true);
+        }
+
+        for (int i = 0; i < 3; i++)
+        {
+            Canvas.ForceUpdateCanvases();   // 레이아웃 강제 갱신
+            yield return null;              // 레이아웃 계산 프레임
+            yield return new WaitForEndOfFrame(); // 그 프레임 렌더가 끝날 때까지 대기
+        }
+
+        yield return new WaitForSecondsRealtime(0.1f);
+
+        bool done = false;
+        Exception err = null;
+
+        yield return PdfExporterMulti.SaveUiPagesToPdfCoroutine(
+            pages,
+            path,
+            150,
+            _ => done = true,
+            ex => err = ex
+        );
+
+        pdfCanvas.gameObject.SetActive(false);
+        if (footer) footer.SetActive(true);
+        Canvas.ForceUpdateCanvases();
+
+        if (err != null)
+        {
+            Debug.LogException(err);
+        }
+        else if (done)
+        {
+            Debug.Log($"PDF 저장 완료: {path}");
+        }
+    }
+
+    void BuildPdfQuestionPages(List<RectTransform> outPages)
+    {
+        if (_data == null || !pdfQuestionPagePrefab || !pdfPagesRoot) return;
+
+        var items = _data?.qnaList;
+        if (items == null || items.Count == 0) return;
+
+        int pageIndex = 0;
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            var main = items[i];
+            if (string.IsNullOrEmpty(main.question)) continue;  // 메인 질문만 페이지 시작
+
+            // 메인 + 꼬리질문 묶음 만들기
+            var followUps = new List<QnaItemDto>();
+            int k = i + 1;
+            while (k < items.Count && !string.IsNullOrEmpty(items[k].relatedQuestion))
+            {
+                followUps.Add(items[k]);
+                k++;
+            }
+            i = k - 1;   // 소비한 만큼 인덱스 점프
+
+            // 페이지 프리팹 생성
+            var page = Instantiate(pdfQuestionPagePrefab, pdfPagesRoot);
+            page.name = $"PdfQuestion{pageIndex + 1}";
+            page.gameObject.SetActive(true);
+
+            // QnA 프리팹 선택 (pdf용이 있으면 우선)
+            if (pdfQnaItemPrefab)
+                page.qnaItemPrefab = pdfQnaItemPrefab;
+            else if (qnaItemPrefab)
+                page.qnaItemPrefab = qnaItemPrefab;
+
+            page.Bind(pageIndex + 1, main, followUps);
+
+            outPages.Add(page.GetComponent<RectTransform>());
+            pageIndex++;
+        }
+    }
+
+    string MakeSafeFileNamePart(string raw, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return fallback;
+
+        // "회사 | 삼성" 처럼 앞에 라벨 붙은 것 잘라내기
+        int barIndex = raw.LastIndexOf('|');
+        if (barIndex >= 0 && barIndex + 1 < raw.Length)
+            raw = raw.Substring(barIndex + 1).Trim();  // "삼성"
+
+        // 파일 이름에 쓸 수 없는 문자 제거/치환
+        var invalid = System.IO.Path.GetInvalidFileNameChars();
+        var sb = new System.Text.StringBuilder(raw.Length);
+        foreach (var ch in raw)
+        {
+            sb.Append(Array.IndexOf(invalid, ch) >= 0 ? '_' : ch);
+        }
+
+        var result = sb.ToString().Trim();
+        if (string.IsNullOrEmpty(result))
+            result = fallback;
+
+        // 너무 길면 잘라주기 (선택)
+        if (result.Length > 20)
+            result = result.Substring(0, 20);
+
+        return result;
+    }
+
+
 }

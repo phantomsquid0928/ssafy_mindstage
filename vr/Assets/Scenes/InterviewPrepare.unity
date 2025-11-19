@@ -5555,6 +5555,10 @@ PrefabInstance:
         type: 3}
       insertIndex: -1
       addedObject: {fileID: 1452938168}
+    - targetCorrespondingSourceObject: {fileID: 8096425598867262900, guid: eb9a9698fe074cb46ab404a464678788,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1734800118}
   m_SourcePrefab: {fileID: 100100000, guid: eb9a9698fe074cb46ab404a464678788, type: 3}
 --- !u!224 &1452938160 stripped
 RectTransform:
@@ -6881,6 +6885,26 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1731733176}
   m_CullTransparentMesh: 1
+--- !u!1 &1734800117 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 8096425598867262900, guid: eb9a9698fe074cb46ab404a464678788,
+    type: 3}
+  m_PrefabInstance: {fileID: 1452938159}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &1734800118
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1734800117}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3245ec927659c4140ac4f8d17403cc18, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  m_HorizontalFit: 0
+  m_VerticalFit: 2
 --- !u!1 &1748983673
 GameObject:
   m_ObjectHideFlags: 0

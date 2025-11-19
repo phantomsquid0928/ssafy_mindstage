@@ -205,6 +205,12 @@ Transform:
   - {fileID: 2870921}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &57218286 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 8418893879330376534, guid: 275d399e11d5ef34fb098704feeafe3e,
+    type: 3}
+  m_PrefabInstance: {fileID: 372298704628150723}
+  m_PrefabAsset: {fileID: 0}
 --- !u!224 &149841660 stripped
 RectTransform:
   m_CorrespondingSourceObject: {fileID: 8254463612442190593, guid: 275d399e11d5ef34fb098704feeafe3e,
@@ -281,6 +287,12 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &202397473 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 9092728079397862562, guid: 275d399e11d5ef34fb098704feeafe3e,
+    type: 3}
+  m_PrefabInstance: {fileID: 372298704628150723}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1 &299021805
 GameObject:
   m_ObjectHideFlags: 0
@@ -1374,6 +1386,20 @@ GameObject:
     type: 3}
   m_PrefabInstance: {fileID: 372298704628150723}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &1035075000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 57218286}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3245ec927659c4140ac4f8d17403cc18, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  m_HorizontalFit: 0
+  m_VerticalFit: 2
 --- !u!1 &1057975586
 GameObject:
   m_ObjectHideFlags: 0
@@ -3278,6 +3304,20 @@ RectTransform:
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
+--- !u!114 &1809986965
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 202397473}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3245ec927659c4140ac4f8d17403cc18, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  m_HorizontalFit: 0
+  m_VerticalFit: 2
 --- !u!1 &1877437346
 GameObject:
   m_ObjectHideFlags: 0
@@ -3921,6 +3961,11 @@ PrefabInstance:
       propertyPath: m_AnchoredPosition.y
       value: -150
       objectReference: {fileID: 0}
+    - target: {fileID: 8418893879330376534, guid: 275d399e11d5ef34fb098704feeafe3e,
+        type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 8512668353842248362, guid: 275d399e11d5ef34fb098704feeafe3e,
         type: 3}
       propertyPath: m_SizeDelta.y
@@ -3956,6 +4001,21 @@ PrefabInstance:
       propertyPath: m_AnchoredPosition.y
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 8723616714510394106, guid: 275d399e11d5ef34fb098704feeafe3e,
+        type: 3}
+      propertyPath: m_AnchorMax.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8723616714510394106, guid: 275d399e11d5ef34fb098704feeafe3e,
+        type: 3}
+      propertyPath: m_AnchorMax.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8723616714510394106, guid: 275d399e11d5ef34fb098704feeafe3e,
+        type: 3}
+      propertyPath: m_SizeDelta.x
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 8808326817164244923, guid: 275d399e11d5ef34fb098704feeafe3e,
         type: 3}
       propertyPath: m_AnchorMax.y
@@ -3988,10 +4048,18 @@ PrefabInstance:
         type: 3}
       insertIndex: -1
       addedObject: {fileID: 372298704628150735}
+    - targetCorrespondingSourceObject: {fileID: 8418893879330376534, guid: 275d399e11d5ef34fb098704feeafe3e,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1035075000}
     - targetCorrespondingSourceObject: {fileID: 2644649144731799456, guid: 275d399e11d5ef34fb098704feeafe3e,
         type: 3}
       insertIndex: -1
       addedObject: {fileID: 372298704628150734}
+    - targetCorrespondingSourceObject: {fileID: 9092728079397862562, guid: 275d399e11d5ef34fb098704feeafe3e,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1809986965}
   m_SourcePrefab: {fileID: 100100000, guid: 275d399e11d5ef34fb098704feeafe3e, type: 3}
 --- !u!224 &372298704628150724 stripped
 RectTransform:
