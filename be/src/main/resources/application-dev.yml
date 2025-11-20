@@ -10,12 +10,12 @@ spring:
     password: ${DB_PASSWORD}
 
   jpa:
+    show_sql: false
     hibernate:
       ddl-auto: update
     properties:
       hibernate:
         format_sql: true
-        show_sql: false
         dialect: org.hibernate.dialect.MySQL8Dialect
     open-in-view: false
 
@@ -33,12 +33,17 @@ spring:
       username: ${MONGODB_USERNAME}
       password: ${MONGODB_PASSWORD}
 
-
 logging:
   level:
-    root: info
-    org.hibernate.SQL: debug
-    org.springframework.web: info
+    root: INFO
+
+    org.hibernate.SQL: INFO
+    org.hibernate.type.descriptor.sql.BasicBinder: INFO
+
+    org.springframework.boot.actuate.endpoint.web: WARN
+    org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping: WARN
+    # Spring Web 관련 일반 로그
+    org.springframework.web: INFO
   file:
     name: ${SPRING_LOG_PATH:/var/log/spring/app-dev.log}
 
