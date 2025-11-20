@@ -13,6 +13,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 import logging
+from logging.handlers import RotatingFileHandler
 import asyncio
 from functools import partial
 from contextlib import asynccontextmanager
@@ -32,10 +33,25 @@ import logging
 load_dotenv()
 
 # 초기 단계에서 로깅 포맷 설정
+# 1. 로그 디렉토리 확인 (없으면 생성)
+if not os.path.exists("logs"):
+    os.makedirs("logs")
+
+# 2. 기본 로깅 설정 (콘솔 출력)
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s"
 )
+
+# 3. 파일 로깅 핸들러 추가
+# RotatingFileHandler: 파일 크기가 10MB 넘으면 새로운 파일 생성 (최대 5개 보관)
+file_formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+file_handler = RotatingFileHandler("logs/fastapi.log", maxBytes=10*1024*1024, backupCount=5)
+file_handler.setFormatter(file_formatter)
+
+# Root logger에 핸들러 추가
+logging.getLogger().addHandler(file_handler)
+
 logger = logging.getLogger(__name__)
 
 # 환경 변수로 프리사인드 URL 오류 처리 정책 제어
