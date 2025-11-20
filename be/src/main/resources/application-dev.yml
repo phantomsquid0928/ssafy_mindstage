@@ -36,6 +36,7 @@ spring:
 
 logging:
   level:
+    root: info
     org.hibernate.SQL: debug
     org.springframework.web: info
   file:
