@@ -1,17 +1,18 @@
 ﻿using App.Services;
-using System.Collections;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 
 public class PdfQuestionPageBinder : MonoBehaviour
 {
-    public TMP_Text tTitle;
-    public TMP_Text tAvg;
-    public Transform contentRoot;  // Table/Viewport/Content
-    public GameObject qnaItemPrefab;
+    public TMP_Text tTitle;          // 상단 제목("질문 1" + 질문 내용 요약)
+    public TMP_Text tAvg;            // 평균 심박수 텍스트(지금은 아직 - bpm 자리만)
+    public Transform contentRoot;    // QnA 아이템들이 붙을 Content
+    public GameObject qnaItemPrefab; // QnA 한 줄 프리팹 (Question / Answer 자식 포함)
 
-    // labels 는 ReportDetailDto.qnaList[i].labels 그대로 넘겨받을 수 있게 인자 추가 가능
+    /// <summary>
+    /// 한 문항(메인 질문 + 꼬리질문들)을 PDF용 페이지에 바인딩.
+    /// </summary>
     public void Bind(
         int questionIndex,
         QnaItemDto main,
@@ -19,56 +20,87 @@ public class PdfQuestionPageBinder : MonoBehaviour
     {
         if (!contentRoot || !qnaItemPrefab || main == null) return;
 
-        // 제목
+        // ----- 제목 -----
         if (tTitle)
         {
+            tTitle.richText = true;
+
             // 메인 질문 텍스트가 null 일 수도 있어서 방어
-            var q = main.question ?? main.relatedQuestion ?? "";
-            tTitle.SetText($"질문 {questionIndex}");
+            var q = main.question ?? main.relatedQuestion ?? string.Empty;
+
+            // "질문 1" + 실제 질문 텍스트 같이 보여주고 싶으면 이렇게
+            if (string.IsNullOrEmpty(q))
+                tTitle.SetText($"질문 {questionIndex}");
+            else
+                tTitle.SetText($"질문 {questionIndex}\n{q}");
         }
 
-        // 평균 심박수: 아직 API 없으니 "- bpm" + 흐린 색으로 비활성화 느낌
+        // ----- 평균 심박수 (지금은 문항별 데이터 없으니 자리만 표시) -----
         if (tAvg)
         {
             tAvg.text = "평균 심박수 : - bpm";
             var c = tAvg.color;
-            tAvg.color = new Color(c.r, c.g, c.b, 0.5f); // 반투명
+            tAvg.color = new Color(c.r, c.g, c.b, 0.5f); // 반투명 처리로 비활성 느낌
         }
 
-        // 기존 내용 제거
+        // ----- 기존 QnA 아이템 제거 -----
         for (int i = contentRoot.childCount - 1; i >= 0; i--)
-            Object.Destroy(contentRoot.GetChild(i).gameObject);
+            Destroy(contentRoot.GetChild(i).gameObject);
 
-        // 1) 메인 QnA
-        AddQnA(main.question, main.answer);
+        // ----- 1) 메인 QnA -----
+        AddQnA(main.question, main.answer, main.labels);
 
-        // 2) 꼬리질문들
+        // ----- 2) 꼬리질문 QnA들 -----
         if (followUps != null)
         {
             foreach (var fu in followUps)
             {
                 if (fu == null) continue;
-                AddQnA(fu.relatedQuestion, fu.answer);
+                AddQnA(fu.relatedQuestion, fu.answer, fu.labels);
             }
         }
     }
 
-    void AddQnA(string questionText, string answerText)
+    /// <summary>
+    /// 단일 QnA 항목을 프리팹으로 생성하고, labels에 따라 answer 문장 색을 입힌다.
+    /// </summary>
+    void AddQnA(string questionText, string answerText, IList<int> labels)
     {
-        var item = Object.Instantiate(qnaItemPrefab, contentRoot).transform;
+        var item = Instantiate(qnaItemPrefab, contentRoot).transform;
 
+        // 질문 텍스트
         var qNode = item.Find("Question");
         if (qNode)
         {
             var qText = qNode.GetComponentInChildren<TMP_Text>(true);
-            if (qText) qText.SetText(questionText ?? "");
+            if (qText)
+            {
+                qText.richText = true;
+                qText.SetText(questionText ?? string.Empty);
+            }
         }
 
+        // 답변 텍스트 (+ 감정 색상 적용)
         var aNode = item.Find("Answer");
         if (aNode)
         {
             var aText = aNode.GetComponentInChildren<TMP_Text>(true);
-            if (aText) aText.SetText(answerText ?? "");
+            if (aText)
+            {
+                aText.richText = true;
+
+                // ReportDetailController.BuildColoredAnswer:
+                //  - . , 기준으로 문장 분리
+                //  - labels[i] == 0: 흰색, 1: 빨간색, 2: 파란색
+                //  - labels 부족/없음 → 나머지는 전부 흰색(중립)
+                string colored =
+                    ReportDetailController.BuildColoredAnswer(
+                        answerText ?? string.Empty,
+                        labels
+                    );
+
+                aText.text = colored;
+            }
         }
     }
 }
