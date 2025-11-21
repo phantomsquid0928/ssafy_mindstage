@@ -10,6 +10,7 @@ import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
 import com.ssafy.s13p21b204.global.redis.RedisDao;
 import com.ssafy.s13p21b204.security.service.JwtTokenProvider;
+import com.ssafy.s13p21b204.notification.service.FirebasePushService;
 import com.ssafy.s13p21b204.user.dto.UserResponseDto;
 import com.ssafy.s13p21b204.user.entity.User;
 import com.ssafy.s13p21b204.user.entity.User.Role;
@@ -35,6 +36,7 @@ public class AuthServiceImpl implements AuthService {
   private final PasswordEncoder passwordEncoder;
   private final AuthenticationManager authenticationManager;
   private final RedisDao redisDao;
+  private final FirebasePushService firebasePushService;
 
   @Value("${jwt.refresh-token-validity-in-seconds:604800}")
   private long refreshTokenValidityInSeconds;
@@ -167,6 +169,12 @@ public class AuthServiceImpl implements AuthService {
     log.info("[AuthService] 로그아웃 시도 userId={}", userId);
     String redisKey = "RT:" + userId;
     redisDao.deleteRefreshToken(redisKey);
+    // 기기 연동 토큰도 정리(DB+Redis)
+    try {
+      firebasePushService.deleteToken(userId);
+    } catch (Exception e) {
+      log.warn("[AuthService] 로그아웃 중 FCM 토큰 제거 경고 - userId={}", userId, e);
+    }
     log.info("[AuthService] 로그아웃 완료 userId={}", userId);
   }
 

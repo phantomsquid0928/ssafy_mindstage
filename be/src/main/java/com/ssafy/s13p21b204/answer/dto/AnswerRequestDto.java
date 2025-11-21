@@ -30,7 +30,6 @@ public record AnswerRequestDto(
         example = "저는 현대오토에버의 소프트웨어 개발 직무에 지원하게 되었습니다...",
         requiredMode = Schema.RequiredMode.REQUIRED
     )
-    @NotBlank(message = "답변 내용은 필수입니다.")
     @Size(min = 10, message = "답변은 최소 10자 이상 작성해주세요.")
     String content
 ) {

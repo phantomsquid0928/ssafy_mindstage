@@ -24,10 +24,10 @@ public class UiModeSwitcher : MonoBehaviour
     public RectTransform sharedPageRoot;         // 하나의 프리팹 인스턴스
 
     [Tooltip("데스크톱 Canvas 아래에 둘 빈 부모(예: CanvasDesktop/Content)")]
-    public Transform desktopContainer;           // 재부모 대상(PC)
+    public RectTransform desktopContainer;           // 재부모 대상(PC)
 
     [Tooltip("VR Canvas 아래에 둘 빈 부모(예: CanvasVR/Content)")]
-    public Transform vrContainer;                // 재부모 대상(VR)
+    public RectTransform vrContainer;                // 재부모 대상(VR)
 
     [Tooltip("VR 전환 시 카메라 앞에 한 번 배치")]
     public bool placeSharedRootInFrontOnVR = true;
@@ -48,6 +48,10 @@ public class UiModeSwitcher : MonoBehaviour
     public List<GameObject> enableWhenVR = new();
     [Tooltip("데스크톱 모드에서만 활성화할 오브젝트들 (특별히 없으면 비워두세요)")]
     public List<GameObject> enableWhenDesktop = new();
+
+    [Header("Applicant Tracking Target")]
+    [Tooltip("사용자를 나타내는 Applicant01 오브젝트의 Transform")]
+    public Transform applicantRoot;
 
     [Header("Options")]
     public bool autoPollXR = true;               // XR 실행상태 감시(에디터/런타임 자동 전환)
@@ -71,6 +75,8 @@ public class UiModeSwitcher : MonoBehaviour
 
     public bool IsVrMode => _curVrOn;
     public event Action<bool> ModeChanged;
+
+    public static event System.Action<bool> OnModeChanged;
 
     struct OverlaySnap { public Vector3 anchoredPos3D; public Quaternion localRot; public Vector3 localScale; }
     struct VRSnap { public Vector3 worldPos; public Quaternion worldRot; public Vector3 localScale; }
@@ -201,6 +207,8 @@ public class UiModeSwitcher : MonoBehaviour
         if (xrMainCamera) xrMainCamera.gameObject.SetActive(vrOn);
         if (desktopCamera) desktopCamera.gameObject.SetActive(!vrOn);
 
+        UpdateApplicantParent(vrOn);
+
         bool usedShared = false;
         if (sharedPageRoot && desktopContainer && vrContainer)
         {
@@ -217,7 +225,10 @@ public class UiModeSwitcher : MonoBehaviour
                     SaveVRSnapIfNeeded(sharedPageRoot);
                 }
                 // 이후 전환 때마다 저장된 초기 VR 위치/회전으로 복귀
-                RestoreVRSnap(sharedPageRoot);
+                //RestoreVRSnap(sharedPageRoot);
+                MoveSharedRoot(vrContainer);
+
+
             }
             else
             {
@@ -260,7 +271,8 @@ public class UiModeSwitcher : MonoBehaviour
                     if (placeSharedRootInFrontOnVR) PlaceInFrontOfCameraOnce(rt);
                     SaveVRSnapIfNeeded(rt);
                 }
-                RestoreVRSnap(rt);
+                //RestoreVRSnap(rt);
+                MoveSharedRoot(vrContainer);
             }
 
             if (!vrOn && desktopPanelRoot)
@@ -281,6 +293,8 @@ public class UiModeSwitcher : MonoBehaviour
 
         // ▼ 상태 변경 시 구독자에게 통지
         if (prev != vrOn) ModeChanged?.Invoke(vrOn);
+
+        OnModeChanged?.Invoke(vrOn);
     }
 
     void Reparent(RectTransform child, Transform newParent, bool worldPositionStays)
@@ -340,18 +354,24 @@ public class UiModeSwitcher : MonoBehaviour
         return true;
     }
 
+    
     public void SwitchToDesktop()
     {
         _force = ForceMode.Desktop;     // 자동 전환에 덮어씌움
         _curVrOn = false;
-        ApplyMode(false);                // ← 기존 ApplyMode 재사용
+        ApplyMode(false);                
+
+        MoveSharedRoot(desktopContainer);
     }
+    
 
     public void SwitchToVR()
     {
         _force = ForceMode.VR;
         _curVrOn = true;
         ApplyMode(true);
+
+        MoveSharedRoot(vrContainer);
     }
 
     public void ToggleMode()
@@ -386,5 +406,70 @@ public class UiModeSwitcher : MonoBehaviour
         desktopLock = false;
         _force = ForceMode.None;  // 자동 전환 복귀
         ApplyMode(IsXRRunning());
+    }
+
+    static void ResetRect(RectTransform rt, bool stretch = true)
+    {
+        // 앵커/오프셋 초기화
+        if (stretch)
+        {
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+        }
+
+        // 포즈 초기화 (Z 누적 방지 핵심)
+        rt.localScale = Vector3.one;
+        rt.localRotation = Quaternion.identity;
+        rt.anchoredPosition = Vector2.zero;
+        rt.anchoredPosition3D = Vector3.zero; // ← Z=0 보장
+        rt.localPosition = Vector3.zero;      // 안전빵
+        rt.SetAsLastSibling();
+    }
+
+    void MoveSharedRoot(RectTransform newParent)
+    {
+        if (!sharedPageRoot || !newParent) return;
+
+        sharedPageRoot.SetParent(newParent, worldPositionStays: false);
+        ResetRect(sharedPageRoot, stretch: true);
+    }
+
+    Transform ResolveApplicant()
+    {
+        if (applicantRoot != null) return applicantRoot;
+
+        // 인스펙터에서 안 넣어줬다면 이름으로 한 번 찾아본다.
+        var obj = GameObject.Find("Applicant01");
+        if (obj != null) applicantRoot = obj.transform;
+        return applicantRoot;
+    }
+
+    void UpdateApplicantParent(bool vrOn)
+    {
+        var app = ResolveApplicant();
+        if (app == null) return;
+
+        Transform targetParent = null;
+
+        if (vrOn)
+        {
+            if (xrMainCamera != null)
+                targetParent = xrMainCamera.transform;
+        }
+        else
+        {
+            if (desktopCamera != null)
+                targetParent = desktopCamera.transform;
+        }
+
+        if (targetParent == null) return;
+
+        // 부모를 현재 모드 카메라로 옮기고, 카메라 기준 (0,0,0)에 위치시킨다.
+        app.SetParent(targetParent, worldPositionStays: false);
+        app.localPosition = Vector3.zero;
+        app.localRotation = Quaternion.identity;
+        // 스케일은 기존 값 유지
     }
 }

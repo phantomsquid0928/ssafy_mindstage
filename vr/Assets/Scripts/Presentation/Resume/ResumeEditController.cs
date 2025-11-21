@@ -16,7 +16,10 @@ public class ResumeEditController : MonoBehaviour
 {
     [Header("Selectors")]
     public TMP_Dropdown ddCompany;
+    public TMP_Text tCompany;
     public TMP_Dropdown ddJob;
+    public TMP_Text tJob;
+    public Button btnSelect;
 
     [Tooltip("드롭다운을 감싼 행(레이블+드롭다운)")]
     public GameObject companyRow;
@@ -80,6 +83,9 @@ public class ResumeEditController : MonoBehaviour
             if (ddCompany) ddCompany.interactable = false;
             if (ddJob) ddJob.interactable = false;
             if (btnSave) btnSave.gameObject.SetActive(false);
+            tCompany.gameObject.SetActive(false);
+            tJob.gameObject.SetActive(false);
+            btnSelect.gameObject.SetActive(false);
 
             // 서버 문항/답으로 바로 테이블 구성
             _prefillAnswers = _model.answers?.ToList() ?? new List<AnswerItem>();
@@ -98,6 +104,9 @@ public class ResumeEditController : MonoBehaviour
             // ===== 신규 작성 모드 =====
             if (companyRow) companyRow.SetActive(true);
             if (jobRow) jobRow.SetActive(true);
+            tCompany.gameObject.SetActive(true);
+            tJob.gameObject.SetActive(true);
+            btnSelect.gameObject.SetActive(true);
         }
     }
 
@@ -157,8 +166,10 @@ public class ResumeEditController : MonoBehaviour
             var go = Instantiate(answerRowPrefab, answersContent);
             go.name = q.id; // 편집 시 매칭 용이
 
-            go.transform.Find("Number").GetComponent<TMP_Text>().text = q.number;
-            go.transform.Find("Question").GetComponent<TMP_Text>().text = q.text;
+            var goHeader = go.transform.Find("Header");
+
+            goHeader.transform.Find("Number").GetComponent<TMP_Text>().text = q.number;
+            goHeader.transform.Find("Question").GetComponent<TMP_Text>().text = q.text;
 
             var input = go.transform.Find("Input_Answer").GetComponent<TMP_InputField>();
 

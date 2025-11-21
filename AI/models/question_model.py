@@ -12,7 +12,7 @@ configured (e.g. OpenAI via environment variable). If LangChain or an API
 key are not available, it falls back to a deterministic, rule-based generator
 that produces reasonable starter questions.
 """
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Tuple
 import os
 import re
 from threading import Lock
@@ -22,6 +22,10 @@ import requests
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+# Suppress verbose HuggingFace HTTP debug logs
+logging.getLogger("urllib3.connectionpool").setLevel(logging.WARNING)
+logging.getLogger("transformers.tokenization_utils_base").setLevel(logging.WARNING)
 
 # Normalize credentials and base URL for GMS API gateway
 if os.getenv("GMS_KEY") and not os.getenv("OPENAI_API_KEY"):
@@ -168,7 +172,7 @@ def _ensure_intent_loaded():
             repo_root = Path(__file__).resolve().parents[2]
             model_path = os.getenv(
                 "INTENT_MODEL_PATH",
-                str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_quantized.pt"),
+                str(repo_root / "ai" / "v1_code" / "using_custom_models" / "model_intent_v2_quantized.pt"),
             )
             label_map_path = os.getenv(
                 "INTENT_LABEL_MAP_PATH",
@@ -198,6 +202,9 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
 
     Returns a dict like {top_label: str, confidence: float, probs: {label: score, ...}}
     or None on failure/disabled.
+    
+    Note: Now uses analyze_paragraph() for multi-sentence text instead of predict_intent()
+    for single sentences, which is more efficient.
     """
     if not _KOBERT_ENABLE or not text:
         try:
@@ -215,17 +222,51 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
         model = _INTENT_CACHE["model"]
         tok = _INTENT_CACHE["tokenizer"]
         label_map = _INTENT_CACHE["label_map"]
-        # Use the whole answer as one unit
+        
         t_int = time.perf_counter()
-        pred_label, conf, probs = im.predict_intent(model, tok, text, label_map)  # type: ignore
+        # Use analyze_paragraph for full text (handles sentence splitting internally)
+        results = im.analyze_paragraph(model, tok, text, label_map)  # type: ignore
         dur_int = time.perf_counter() - t_int
-        # Build normalized probability map
-        probs_map = {label_map[i]: float(probs[i]) for i in range(len(probs))}
-        out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map}
+        
+        # Aggregate results from all sentences to get overall intent
+        if not results or len(results) == 0:
+            return None
+        
+        # If single sentence, use its result directly
+        if len(results) == 1:
+            res = results[0]
+            probs_map = {label_map[i]: float(res['probabilities'][i]) for i in range(len(res['probabilities']))}
+            out = {
+                "top_label": res['intent'],
+                "confidence": float(res['confidence']),
+                "probs": probs_map,
+                "top2": res['top2']
+            }
+        else:
+            # Multiple sentences: aggregate by averaging probabilities
+            num_labels = len(label_map)
+            avg_probs = [0.0] * num_labels
+            for res in results:
+                for i in range(num_labels):
+                    avg_probs[i] += res['probabilities'][i]
+            avg_probs = [p / len(results) for p in avg_probs]
+            
+            # Find top label and confidence
+            max_idx = avg_probs.index(max(avg_probs))
+            pred_label = label_map[max_idx]
+            conf = avg_probs[max_idx]
+            
+            # Build top-2
+            sorted_indices = sorted(range(num_labels), key=lambda i: avg_probs[i], reverse=True)
+            top2 = [(label_map[i], avg_probs[i]) for i in sorted_indices[:2]]
+            
+            probs_map = {label_map[i]: float(avg_probs[i]) for i in range(num_labels)}
+            out = {"top_label": pred_label, "confidence": float(conf), "probs": probs_map, "top2": top2}
+        
         try:
-            top3 = sorted(probs_map.items(), key=lambda x: x[1], reverse=True)[:3]
+            top3 = sorted(out["probs"].items(), key=lambda x: x[1], reverse=True)[:3]
             logger.info(
-                f"KoBERT intent took {dur_int:.3f}s: top={pred_label} conf={float(conf):.2f}; top3="
+                f"KoBERT intent took {dur_int:.3f}s ({len(results)} sentences): top={out['top_label']} conf={out['confidence']:.2f}; top3="
                 + ", ".join(f"{k}={v:.2f}" for k, v in top3)
             )
         except Exception:
@@ -234,6 +275,155 @@ def _safe_analyze_intent(text: str) -> Dict[str, Any] | None:
     except Exception as e:
         logger.warning(f"KoBERT intent analysis failed: {e}")
         return None
+
+def _analyze_sentence_with_models(sentence: str) -> Dict[str, Any]:
+    """Analyze a single sentence with emotion and intent models.
+    
+    Returns:
+        Dict with keys: sentence, emotion, emotion_score, intent, intent_score, top2_intents
+    """
+    result = {
+        "sentence": sentence,
+        "emotion": "neutral",
+        "emotion_score": 0.0,
+        "intent": "Unknown",
+        "intent_score": 0.0,
+        "top2_intents": []
+    }
+    
+    # Analyze emotion
+    emo = _safe_analyze_emotion(sentence)
+    if emo:
+        result["emotion"] = emo.get("label", "neutral")
+        probs = emo.get("probs", {})
+        # Get score for the predicted emotion label
+        result["emotion_score"] = float(probs.get(result["emotion"], 0.0))
+    
+    # Analyze intent
+    inten = _safe_analyze_intent(sentence)
+    if inten:
+        result["intent"] = inten.get("top_label", "Unknown")
+        result["intent_score"] = float(inten.get("confidence", 0.0))
+        result["top2_intents"] = inten.get("top2", [])
+    
+    return result
+
+
+def _annotate_text_with_analysis(text: str) -> tuple[str, List[Dict[str, Any]]]:
+    """Annotate text with emotion and intent analysis for each sentence.
+    
+    Args:
+        text: Input text to analyze (can be full paragraph/answer)
+        
+    Returns:
+        Tuple of (annotated_text, analysis_list)
+        - annotated_text: Text with inline annotations
+        - analysis_list: List of analysis dicts for statistics
+        
+    Note: This function now passes the full text to analysis functions,
+    which internally use KoBERT's sentence splitter for efficiency.
+    Pre-splitting sentences was causing redundant BERT calls.
+    """
+    if not text or not text.strip():
+        return "", []
+    
+    # Pass full text directly - let KoBERT's models handle sentence splitting internally
+    # This avoids double-splitting (regex then emo.split_sentences) which caused excessive BERT calls
+    analysis = _analyze_sentence_with_models(text)
+    
+    # The analysis now represents the entire text (not individual sentences)
+    # For backward compatibility, wrap in a list
+    analysis_list = [analysis]
+    
+    # Create annotation for the full text
+    annotation = f"\\[emotion: {analysis['emotion']}, intent: {analysis['intent']}\\]"
+    annotated_text = f"{text.strip()} {annotation}"
+    
+    return annotated_text, analysis_list
+
+
+def _get_emotion_statistics(analysis_list: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Calculate emotion statistics from analysis list.
+    
+    Returns:
+        Dict with most_positive, most_negative, average, and sentence texts
+    """
+    if not analysis_list:
+        return {
+            "most_positive": 0.0,
+            "most_positive_sentence": "",
+            "most_negative": 0.0,
+            "most_negative_sentence": "",
+            "average": 0.0,
+            "total_sentences": 0
+        }
+    
+    # Map emotion labels to scores (positive=1, neutral=0, negative=-1)
+    emotion_scores = []
+    most_pos_idx = 0
+    most_neg_idx = 0
+    max_pos_score = -1.0
+    max_neg_score = 2.0  # Start high for finding minimum
+    
+    for idx, analysis in enumerate(analysis_list):
+        emotion = analysis["emotion"]
+        score = analysis["emotion_score"]
+        
+        # Calculate sentiment value
+        if emotion == "positive":
+            sentiment = score
+        elif emotion == "negative":
+            sentiment = -score
+        else:  # neutral
+            sentiment = 0.0
+        
+        emotion_scores.append(sentiment)
+        
+        # Track most positive (highest positive sentiment)
+        if emotion == "positive" and score > max_pos_score:
+            max_pos_score = score
+            most_pos_idx = idx
+        
+        # Track most negative (highest negative sentiment)
+        if emotion == "negative" and score > max_neg_score:
+            max_neg_score = score
+            most_neg_idx = idx
+    
+    # Calculate average
+    avg_sentiment = sum(emotion_scores) / len(emotion_scores) if emotion_scores else 0.0
+    
+    # Get actual scores and sentences
+    most_pos_score = max_pos_score if max_pos_score >= 0 else 0.0
+    most_neg_score = max_neg_score if max_neg_score < 2.0 else 0.0
+    
+    return {
+        "most_positive": most_pos_score,
+        "most_positive_sentence": analysis_list[most_pos_idx]["sentence"] if most_pos_score > 0 else "",
+        "most_negative": most_neg_score,
+        "most_negative_sentence": analysis_list[most_neg_idx]["sentence"] if most_neg_score > 0 else "",
+        "average": avg_sentiment,
+        "total_sentences": len(analysis_list)
+    }
+
+
+def _format_emotion_statistics(stats: Dict[str, Any]) -> str:
+    """Format emotion statistics for inclusion in prompt."""
+    if not stats or stats["total_sentences"] == 0:
+        return ""
+    
+    parts = ["Emotion Analysis Summary:"]
+    
+    if stats["most_positive"] > 0:
+        parts.append(f"- Most Positive ({stats['most_positive']:.2f}): \"{stats['most_positive_sentence']}\"")
+    
+    if stats["most_negative"] > 0:
+        parts.append(f"- Most Negative ({stats['most_negative']:.2f}): \"{stats['most_negative_sentence']}\"")
+    
+    parts.append(f"- Average Sentiment: {stats['average']:.2f}")
+    parts.append(f"- Total Sentences: {stats['total_sentences']}")
+    
+    return "\n".join(parts)
+
 
 def _get_llama_instance():
     """Lazily initialize and cache a llama-cpp Llama instance."""
@@ -473,27 +663,47 @@ def _chat_completion_via_gms(messages: List[Dict[str, str]]) -> str:
     return content
 
 
-def _flatten_resume(resume: List[Dict[str, Any]]) -> str:
-    """Convert resume list-of-dicts into a readable text block.
+def _flatten_resume(resume: List[Dict[str, Any]]) -> tuple[str, List[List[Dict[str, Any]]]]:
+    """Convert resume list-of-dicts into annotated text with emotion/intent analysis.
 
     Expected resume format (flexible):
       [{"1_q": "..."}, {"1_a": "..."}, {"2_q": "..."}, {"2_a": "..."}]
     or
       [{"num": 1, "question": "...", "answer": "..."}, ...]
+      
+    Returns:
+        Tuple of (annotated_text, per_answer_analysis_list)
+        - per_answer_analysis_list: [[sentences_for_answer1], [sentences_for_answer2], ...]
     """
     parts: List[str] = []
+    per_answer_analysis: List[List[Dict[str, Any]]] = []
+    
     # try common shapes
     for item in resume:
         if not isinstance(item, dict):
             continue
+        
         # if item contains explicit fields
         if "question" in item and "answer" in item:
-            parts.append(f"Q: {item['question']}\nA: {item['answer']}")
+            q = item['question']
+            a = item['answer']
+            # Annotate answer
+            annotated_answer, analysis = _annotate_text_with_analysis(a)
+            per_answer_analysis.append(analysis)  # Keep structure: one list per answer
+            parts.append(f"Q: {q}\nA: {annotated_answer}")
             continue
+        
         # if keys encode q/a pair e.g. "1_q" or separate single-key dicts
         for k, v in item.items():
-            parts.append(f"{k}: {v}")
-    return "\n".join(parts)
+            # If it's an answer field, annotate it
+            if k.endswith('_a') or 'answer' in k.lower():
+                annotated_v, analysis = _annotate_text_with_analysis(str(v))
+                per_answer_analysis.append(analysis)  # Keep structure: one list per answer
+                parts.append(f"{k}: {annotated_v}")
+            else:
+                parts.append(f"{k}: {v}")
+    
+    return "\n".join(parts), per_answer_analysis
 
 
 def _estimate_tokens(text: str) -> int:
@@ -503,7 +713,7 @@ def _estimate_tokens(text: str) -> int:
     words = text.split()
     return len(words) * 1.3  # Add 30% for tokenization overhead
 
-def _select_relevant_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tokens: int = 3000) -> List[Dict[str, Any]]:
+def _select_relevant_qna(qna: List[Dict[str, Any]], max_items: int = 8, max_tokens: int = 1800) -> List[Dict[str, Any]]:
     """
     Select most relevant QnA pairs while staying under token limit.
     Strategies:
@@ -540,25 +750,39 @@ def _select_relevant_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tok
     
     return selected
 
-def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tokens: int = 3000) -> str:
+def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 8, max_tokens: int = 1800, annotate_only_latest: bool = False) -> tuple[str, List[Dict[str, Any]]]:
     """
-    Convert QnA history to text, limiting size to control costs.
+    Convert QnA history to annotated text with emotion/intent analysis, limiting size to control costs.
     Args:
         qna: List of QnA dictionaries
         max_items: Maximum number of QnA pairs to include
         max_tokens: Approximate maximum tokens to include
+        
+    Returns:
+        Tuple of (annotated_text, analysis_list)
     """
     # First select relevant QnA pairs
     selected_qna = _select_relevant_qna(qna, max_items, max_tokens)
     
-    # Then format them
+    # Then format and annotate them
     parts: List[str] = []
-    for item in selected_qna:
+    all_analysis: List[Dict[str, Any]] = []
+    
+    for idx, item in enumerate(selected_qna):
         if not isinstance(item, dict):
             continue
         q = item.get("question") or item.get("q") or list(item.keys())[0]
         a = item.get("answer") or item.get("a") or item.get(q)
-        parts.append(f"Q: {q}\nA: {a}")
+        
+        # Decide whether to annotate this answer
+        if annotate_only_latest and idx != len(selected_qna) - 1:
+            # Older QnA: include plain text without invoking models
+            parts.append(f"Q: {q}\nA: {str(a).strip()}")
+        else:
+            # Annotate (either all items, or only the latest one)
+            annotated_answer, analysis = _annotate_text_with_analysis(str(a))
+            all_analysis.extend(analysis)
+            parts.append(f"Q: {q}\nA: {annotated_answer}")
     
     result = "\n".join(parts)
     
@@ -567,7 +791,7 @@ def _flatten_qna(qna: List[Dict[str, Any]], max_items: int = 15, max_tokens: int
         omitted = len(qna) - len(selected_qna)
         result = f"[{omitted} earlier questions omitted for brevity]\n\n" + result
     
-    return result
+    return result, all_analysis
 
 
 def _parse_numbered_list(text: str) -> List[str]:
@@ -595,63 +819,166 @@ def _parse_numbered_list(text: str) -> List[str]:
     return items
 
 
-def determine_interviewer_type(question: str, jd: str, qna_history: List[Dict[str, Any]] = None) -> int:
+
+def _parse_interviewer_types_output(text: str, n: int) -> List[int]:
+    """Parse a model output into a list of 0/1 types of length n.
+    Accepts formats like "0 1 1 0", "0,1,1,0", or lines with digits.
+    Fills missing with 1 (friendly) if fewer than n parsed.
     """
-    Determine the interviewer type for a given question.
-    Returns: 0 for strict, 1 for friendly
+    # Find all 0/1 digits in order
+    digits = re.findall(r"[01]", text)
+    types: List[int] = [int(d) for d in digits[:n]]
+    while len(types) < n:
+        types.append(1)
+    return types
+
+
+def determine_interviewer_types(questions: List[str], jd: str, qna_history: List[Dict[str, Any]] | None = None) -> List[int]:
     """
+    Determine interviewer types for multiple questions at once.
+    Returns a list of length len(questions) with 0=strict, 1=friendly.
+    """
+    if not questions:
+        return []
+
+    # Fast heuristic path if no LLM configured
     if not _HAS_LANGCHAIN or not os.getenv("OPENAI_API_KEY"):
-        # Fallback logic without LangChain
-        question_lower = question.lower()
-        # Default to strict (0) for technical/performance questions
-        if any(word in question_lower for word in ['technical', 'explain', 'how did you', 'performance', 'challenging']):
-            return 0
-        # Default to friendly (1) for behavioral/motivation questions
-        return 1
+        types: List[int] = []
+        for q in questions:
+            ql = (q or "").lower()
+            if any(w in ql for w in ["technical", "explain", "how did you", "performance", "challenging"]):
+                types.append(0)
+            else:
+                types.append(1)
+        return types
 
-    prompt = (
-        "Given this interview question and context, determine if a strict (formal, professional) "
-        "or friendly (warm, encouraging) interviewer would be more appropriate.\n\n"
-        "Question: {question}\n"
-        "Job Description: {jd}\n"
-        "Previous responses: {history}\n\n"
-        "Consider:\n"
-        "1. Technical questions often need formality (strict)\n"
-        "2. Behavioral questions benefit from warmth (friendly)\n"
-        "3. Past nervous responses suggest need for friendly approach\n"
-        "4. Strong technical answers allow for more formal follow-up\n\n"
-        "Respond with only a single number:\n"
-        "0 - for strict/formal interviewer\n"
-        "1 - for friendly/warm interviewer"
-    )
-
+    # Prepare context
     history_text = ""
     if qna_history:
-        last_qa = qna_history[-1] if qna_history else None
-        if last_qa:
-            history_text = f"Last answer: {last_qa.get('answer', '')}"
+        last_qa = qna_history[-1]
+        history_text = f"Last answer: {last_qa.get('answer', '')}"
 
-    template = PromptTemplate(input_variables=["question", "jd", "history"], template=prompt)
+    # Try LangChain chat first
     llm = _get_openai_chat()
     if llm is not None:
-        chain = LLMChain(llm=llm, prompt=template)
         try:
-            result = chain.run(question=question, jd=jd, history=history_text)
-            return int(result.strip())
-        except Exception:
-            pass
-    # Fallback: direct GMS chat
+            # Avoid importing langchain message classes; pass raw strings instead if supported
+            sys_msg = (
+                "You output only a sequence of 0/1 digits (no words). Each digit corresponds to the interviewer style for the numbered question in order. "
+                "0=strict, 1=friendly. Output exactly N digits separated by spaces or commas."
+            )
+            q_block = "\n".join(f"{i+1}) {q}" for i, q in enumerate(questions))
+            jd_block = jd if (jd and jd.strip()) else "[JD not provided]"
+            user_msg = (
+                f"Job Description:\n{jd_block}\n\n"
+                f"Previous responses:\n{history_text}\n\n"
+                f"Questions ({len(questions)}):\n{q_block}\n\n"
+                f"Respond with exactly {len(questions)} digits (0 or 1) in order."
+            )
+            # Use _chat_completion_via_gms-compatible format even when llm is available, for consistency
+            out = _chat_completion_via_gms([
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": user_msg},
+            ])
+            return _parse_interviewer_types_output(out, len(questions))
+        except Exception as e:
+            logger.debug(f"LangChain batch interviewer type failed: {e}")
+
+    # Fallback to GMS direct chat
     try:
-        system = "You are to output only a single digit (0 or 1) based on the instruction."
-        user = template.template.format(question=question, jd=jd, history=history_text)  # type: ignore
+        sys_msg = (
+            "You output only a sequence of 0/1 digits (no extra text). Each digit corresponds to the interviewer style for the numbered question in order. "
+            "0=strict, 1=friendly. Output exactly N digits separated by spaces or commas."
+        )
+        q_block = "\n".join(f"{i+1}) {q}" for i, q in enumerate(questions))
+        jd_block = jd if (jd and jd.strip()) else "[JD not provided]"
+        user_msg = (
+            f"Job Description:\n{jd_block}\n\n"
+            f"Previous responses:\n{history_text}\n\n"
+            f"Questions ({len(questions)}):\n{q_block}\n\n"
+            f"Respond with exactly {len(questions)} digits (0 or 1) in order."
+        )
         out = _chat_completion_via_gms([
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_msg},
         ])
-        return int(out.strip())
+        return _parse_interviewer_types_output(out, len(questions))
     except Exception as e:
-        logger.warning(f"Interviewer type via GMS fallback failed: {e}")
-        return 1  # Default to friendly on error
+        logger.warning(f"Batch interviewer types via GMS failed: {e}")
+        # Final fallback: heuristic per question
+        types: List[int] = []
+        for q in questions:
+            ql = (q or "").lower()
+            types.append(0 if any(w in ql for w in ["technical", "explain", "how did you", "performance", "challenging"]) else 1)
+        return types
+
+def _build_initial_question_prompts(jd_text: str, resume_text: str, n_questions: int) -> Tuple[str, str]:
+    """Build system & user prompt for initial (s1) question generation."""
+    system_prompt = (
+        "You are an experienced interviewer conducting NCS-based interviews. "
+        "Generate concise, relevant Korean conversational prompts as a numbered list (1., 2., 3., ...), one per line. Do not require lines to end with '?'.\n\n"
+        "Guidelines:\n"
+        "- Tailor to the JD and the candidate's resume (entry-level focus)\n"
+        "- Prefer abstract framing: focus on concepts, principles, decision criteria, or frameworks rather than concrete cases\n"
+        "- Use a natural, polite conversational tone (존댓말), 1–2 short sentences per item on a single line\n"
+        "- Avoid written-style request verbs (예: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요'); prefer spoken forms like '말씀해 주세요/말해 주세요/알려주세요'\n"
+        "- Cover diverse NCS areas: Job_Competency, Communication, Teamwork_Leadership, Integrity, Adaptability\n"
+        "- Korean only; no explanatory meta text\n"
+        "- Avoid yes/no formulations unless necessary as a quick qualifier.\n"
+        "- Assume exactly one interviewee; NEVER address a group. Ban plural audience terms like '여러분/여러분들/모두'; use second-person singular or subjectless polite phrasing."
+    )
+    user_prompt = (
+        "아래 정보를 참고해 {n}개의 초기 면접 질문을 생성하세요. (추상적·대화체)\n\n"
+        "Job Description:\n{jd}\n\n"
+        "Resume:\n{resume}\n\n"
+        "요구사항:\n"
+        "1) 각 항목은 하나의 명확한 포인트만 탐색\n"
+        "2) 상위 개념/원리/의사결정 기준 수준의 추상적 프레이밍(도구·숫자 나열 지양)\n"
+        "3) 자연스러운 대화체(존댓말), 항목당 1~2문장을 한 줄에 작성\n"
+        "4) 문어체 요청어휘 금지: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요' 대신 '말씀해 주세요/말해 주세요/알려주세요' 사용\n"
+        "5) 5가지 NCS 역량을 가능한 한 고르게 포함\n"
+        "6) 각 항목은 150자 이내, 출력은 번호 + 문장만 (예: 1. ...)"
+    )
+    formatted_user = user_prompt.format(n=n_questions, jd=jd_text, resume=resume_text)
+    return system_prompt, formatted_user
+
+def _build_tail_question_prompts(jd_text: str, resume_text: str, qna_text: str, n_questions: int) -> Tuple[str, str]:
+    """Build system & user prompt for tail (follow-up, s2) question generation."""
+    system_prompt = (
+        "You are an experienced interviewer conducting NCS-based follow-up. "
+        "Generate concise Korean follow-up questions referencing the latest answer context.\n\n"
+        "Guidelines:\n"
+        "- Focus on depth, clarification, or shifting to under-represented NCS competencies\n"
+        "- Avoid repeating prior questions verbatim; change angle if exploring same area\n"
+        "- Use natural spoken Korean (구어체·존댓말); avoid written-style request verbs like '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요'; prefer '말씀해 주세요/말해 주세요/알려주세요'\n"
+        "- Korean only; no meta commentary\n"
+        "- Latest answer is annotated; use markers implicitly (do not reproduce them).\n"
+        "- Assume exactly one interviewee; NEVER address a group. Ban plural audience terms like '여러분/여러분들/모두'; use second-person singular or subjectless polite phrasing."
+    )
+    adaptive_guidelines = (
+        "- 답변이 모호/부족/'잘 모르겠습니다' 유형이면: 첫 질문에서만 아주 짧게(<=12자) 언급 후 쉬운 관점(기초 개념, 작은 단계, 최근 시도, 단일 사례)으로 재질문\n"
+        "- 동일 주제 확장 시 단순 재표현 금지; 관점 변경 (가정 시나리오, 작은 활동 단계, 경험 회상) 활용\n"
+        "- 매우 짧은 답변이면 구체 요소(역할, 단계, 어려움 중 1~2개)만 선택해 깊이 질문\n"
+        "- 부정·불확실 직후 공격적 추궁 금지; 작은 학습/의도 드러낼 기회 제공\n"
+        "- 각 질문은 두 전략 중 하나만 선택: (확장/명확화) 또는 (주제 전환/다른 역량). 라벨이나 전략명은 출력에 포함하지 말 것\n"
+        "- 가능하면 생성된 질문 집합 안에 최소 1개 이상 '주제 전환/다른 역량' 유형 포함"
+    )
+    user_prompt = (
+        "아래 정보를 참고해 {n}개의 꼬리(후속) 면접 질문을 생성하세요.\n\n"
+        "Job Description:\n{jd}\n\n"
+        "Resume:\n{resume}\n\n"
+        "Conversation Context:\n{qna}\n\n"
+        "요구사항:\n"
+        "1) 최신 답변을 활용해 자연스럽게 이어지며 한 번에 한 방향만 깊게\n"
+        "2) 이미 다룬 주제는 재진술 금지; 필요 시 다른 NCS 역량 전환\n"
+        "3) 부족한 의도(intent) 영역을 우선 탐색\n"
+        "4) 구어체(존댓말) 사용, 문어체 요청어휘 금지: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요' 대신 '말씀해 주세요/말해 주세요/알려주세요' 사용\n"
+        "5) 150자 이내, 번호 매김\n"
+        "6) 출력에는 괄호/라벨 불포함\n"
+        "[적응형 지침]\n{adaptive}"
+    )
+    formatted_user = user_prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text, adaptive=adaptive_guidelines)
+    return system_prompt, formatted_user
 
 def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 3) -> List[str]:
     """
@@ -671,106 +998,131 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     resume = context.get("resume") or context.get("resume_text") or []
     qna = context.get("qna") or context.get("qna_history") or []
 
-    resume_text = resume if isinstance(resume, str) else _flatten_resume(resume)
-    qna_text = qna if isinstance(qna, str) else _flatten_qna(qna)
+    # Track total BERT analysis time for this request
+    t_bert_start = time.perf_counter()
 
-    # Limit prompt size to accelerate encoding
-    max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "8000"))
+    # Only analyze resume if we have NO QnA history (i.e., s1 - start of interview)
+    # In s2 (during interview), skip resume analysis to save processing time
+    if not qna or len(qna) == 0:
+        # s1: analyze resume since we don't have interview responses yet
+        resume_text, resume_analysis = (resume, []) if isinstance(resume, str) else _flatten_resume(resume)
+    else:
+        # s2: skip resume analysis, just format as plain text (no BERT calls)
+        if isinstance(resume, str):
+            resume_text, resume_analysis = resume, []
+        else:
+            # Simple text formatting without analysis
+            parts = []
+            for item in resume:
+                if isinstance(item, dict):
+                    if "question" in item and "answer" in item:
+                        parts.append(f"Q: {item['question']}\nA: {item['answer']}")
+                    else:
+                        for k, v in item.items():
+                            parts.append(f"{k}: {v}")
+            resume_text, resume_analysis = "\n".join(parts), []
+    
+    # Build QnA text:
+    # s1 (no QnA): qna_text empty
+    # s2 (has QnA): include ONLY previous questions (no answers) + latest Q/A with annotated latest answer
+    if not qna or len(qna) == 0:
+        qna_text = ""
+        qna_analysis: List[Dict[str, Any]] = []
+    else:
+        if isinstance(qna, str):
+            # Unexpected shape; treat as opaque text (no extra analysis to avoid cost)
+            qna_text = qna[:5000]
+            qna_analysis = []
+        else:
+            # Previous questions (exclude last item) – no answers to reduce redundancy & cost
+            prev_questions: List[str] = []
+            for item in qna[:-1]:
+                if isinstance(item, dict):
+                    q = item.get("question") or item.get("q")
+                    if q:
+                        prev_questions.append(str(q).strip())
+            latest = qna[-1] if isinstance(qna[-1], dict) else {}
+            latest_question = (latest.get("question") or latest.get("q") or "").strip()
+            latest_answer_raw = (latest.get("answer") or latest.get("a") or "").strip()
+            annotated_latest_answer = latest_answer_raw
+            latest_analysis: List[Dict[str, Any]] = []
+            if latest_answer_raw:
+                # Single KoBERT call for latest answer only
+                annotated_latest_answer, latest_analysis = _annotate_text_with_analysis(latest_answer_raw)
+            # Compose prompt section
+            parts: List[str] = []
+            if prev_questions:
+                parts.append("[이전 질문 목록]")
+                for pq in prev_questions[-15:]:  # safety cap
+                    parts.append(f"Q: {pq}")
+            parts.append("\n[최신 질답]")
+            if latest_question:
+                parts.append(f"Q: {latest_question}")
+            if latest_answer_raw:
+                parts.append(f"A: {annotated_latest_answer}")
+            qna_text = "\n".join(parts)
+            qna_analysis = latest_analysis
+
+    # Log total BERT analysis time
+    bert_total_time = time.perf_counter() - t_bert_start
+    logger.info(f"Total BERT analysis time: {bert_total_time:.3f}s")
+
+    # Limit prompt size to accelerate encoding (lower default)
+    max_input_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "5000"))
     if max_input_chars > 0:
         jd_text = jd_text[:max_input_chars]
         resume_text = str(resume_text)[:max_input_chars]
         qna_text = str(qna_text)[:max_input_chars]
 
-    # Augment prompt with latest answer KoBERT analysis (emotion/intent)
-    kobert_hint = ""
-    try:
-        last_answer = ""
-        if isinstance(qna, list) and qna:
-            last_answer = (qna[-1].get("answer") or "").strip()
-        emo = _safe_analyze_emotion(last_answer)
-        inten = _safe_analyze_intent(last_answer)
-        if emo or inten:
-            parts = ["KoBERT analysis of last answer:"]
-            if emo:
-                ep = emo.get("probs", {})
-                parts.append(
-                    f"- Emotion: {emo.get('label','unknown')} (pos={ep.get('positive',0):.2f}, neu={ep.get('neutral',0):.2f}, neg={ep.get('negative',0):.2f})"
-                )
-            if inten:
-                tops = inten.get("top_label", "?")
-                parts.append(f"- Intent top: {tops}, confidence={inten.get('confidence',0):.2f}")
-                # Include compact intent distribution
-                dist = ", ".join(f"{k}={v:.2f}" for k, v in list(inten.get("probs", {}).items())[:5])
-                parts.append(f"- Intent distribution: {dist}")
-            kobert_hint = "\n" + "\n".join(parts) + "\n"
-    except Exception as e:
-        logger.debug(f"Failed to prepare KoBERT hint: {e}")
+    # Note: Removed kobert_hint statistics and markers to reduce runtime and prompt size
+    if not qna or len(qna) == 0:
+        system_prompt, formatted_user = _build_initial_question_prompts(jd_text, resume_text, n_questions)
+    else:
+        system_prompt, formatted_user = _build_tail_question_prompts(jd_text, resume_text, qna_text, n_questions)
 
-    # Separate system and user prompts for clarity
-    system_prompt = (
-        "You are an experienced technical interviewer conducting NCS (National Competency Standards) based interviews. "
-        "Your role is to generate concise, relevant interview questions in Korean tailored to each candidate. "
-        "Always produce questions as a numbered list (1., 2., 3., etc.) with one question per line. "
-        "Each question must end with a question mark (?).\n\n"
-        "Core Principles:\n"
-        "- Ensure questions cover diverse NCS competency areas (avoid focusing on just one)\n"
-        "- Match question difficulty to the seniority level indicated in the job description\n"
-        "- Use behavioral (past experience) and situational (hypothetical scenario) formats\n"
-        "- Questions must be in Korean only\n\n"
-        "NCS Competency Areas:\n"
-        "1. Job_Competency (직무수행능력): Technical skills, job-specific knowledge, problem-solving in work context\n"
-        "2. Communication (의사소통능력): Verbal/written communication, presentation, active listening, clarity\n"
-        "3. Teamwork_Leadership (팀워크 및 리더십): Collaboration, conflict resolution, leading teams, mentoring\n"
-        "4. Integrity (도덕성/윤리성): Ethics, honesty, responsibility, workplace values, professionalism\n"
-        "5. Adaptability (적응력/유연성): Handling change, learning new skills, stress management, flexibility"
-    )
-    
-    user_prompt = (
-        "Generate {n} interview questions based on the following context:\n\n"
-        "Job Description:\n{jd}\n\n"
-        "Resume Snippets:\n{resume}\n\n"
-        "Previous Q&A:\n{qna}\n\n"
-        "{kobert}"
-        "CRITICAL Requirements:\n"
-        "1. The candidate's MOST RECENT answer is at the END of Previous Q&A above\n"
-        "2. BUILD DIRECTLY on their latest response (probe deeper or shift competency areas)\n"
-        "3. USE their specific examples/details as springboard (reference actual technologies, situations, outcomes)\n"
-        "4. NEVER repeat similar topics already covered in previous questions\n"
-        "5. AVOID asking about the same competency area consecutively (vary NCS competencies)\n\n"
-        "Before generating each question:\n"
-        "- What specific details did they mention in their last answer?\n"
-        "- Which NCS competency areas have NOT been explored yet?\n"
-        "- How can I dig deeper or pivot based on their response?\n\n"
-        "Output {n} questions in Korean as a numbered list. Each question should target one of the 5 NCS competencies.\n"
-        "IMPORTANT: Do NOT include competency labels (like '의사소통능력', 'Communication', etc.) at the end of questions. "
-        "Questions should be clean without any category tags or labels in parentheses."
-    )
-
-    # Format the user prompt with actual data
-    formatted_user = user_prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text, kobert=kobert_hint)
-
-    # --- Debug/logging: help diagnose repeated-question issues in real tests ---
+    # --- Enhanced logging with LOG_ANNOTATED control ---
     try:
         qna_len = len(qna) if isinstance(qna, list) else 0
         logger.info(
-            "QG: prompt prepared (n=%s, jd_chars=%s, resume_chars=%s, qna_pairs=%s, qna_chars=%s)",
-            n_questions, len(jd_text), len(str(resume_text)), qna_len, len(str(qna_text))
+            "QG: prompt prepared (n=%s, jd_chars=%s, resume_chars=%s, qna_pairs=%s, qna_chars=%s, mode=%s)",
+            n_questions, len(jd_text), len(str(resume_text)), qna_len, len(str(qna_text)), "initial" if qna_len == 0 else "tail"
         )
+        
+        # Single env var for annotated text logging
+        if os.getenv("LOG_ANNOTATED", "false").lower() == "true":
+            max_chars = 2000
+            
+            # Log annotated resume
+            if resume_text:
+                resume_preview = str(resume_text)[:max_chars]
+                if len(str(resume_text)) > max_chars:
+                    resume_preview += "\n...[truncated]"
+                logger.info("=== ANNOTATED RESUME ===\n%s", resume_preview)
+            
+            # Log annotated QnA history
+            if qna_text:
+                qna_preview = str(qna_text)[:max_chars]
+                if len(str(qna_text)) > max_chars:
+                    qna_preview += "\n...[truncated]"
+                logger.info("=== ANNOTATED QNA HISTORY ===\n%s", qna_preview)
+            
+            # Emotion statistics logging removed to reduce overhead
+        
         # Optional full prompt logging (guarded by env var)
         if os.getenv("LOG_QUESTION_PROMPT", "false").lower() == "true":
             # Truncate extremely large prompts to avoid log blowup
             max_log = int(os.getenv("LOG_QUESTION_PROMPT_MAX_CHARS", "4000"))
             full_prompt = f"[System]\n{system_prompt}\n\n[User]\n{formatted_user}"
             to_log = full_prompt if len(full_prompt) <= max_log else (full_prompt[:max_log] + "\n...[truncated]...")
-            logger.info("QG Prompt:\n%s", to_log)
-        else:
-            # Always provide a small QnA preview to verify it is included
+            logger.info("=== FULL QG PROMPT ===\n%s", to_log)
+        elif not os.getenv("LOG_ANNOTATED", "false").lower() == "true":
+            # Provide minimal preview if neither logging is enabled
             qna_preview = str(qna_text)[:500].replace("\n", " ")
             logger.info("QG: QnA preview (first 500 chars): %r%s",
                         qna_preview, " ..." if len(str(qna_text)) > 500 else "")
-    except Exception:
-        # Logging should never break generation; ignore any logging errors
-        pass
+    except Exception as e:
+        # Logging should never break generation; log error but continue
+        logger.warning("Logging failed: %s", e)
 
     # If the environment requests a local LLM, use a local GGUF model via llama-cpp
     use_local = os.getenv("USE_LOCAL_LLM", "false").lower() == "true"
@@ -783,9 +1135,9 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 "당신은 경험 많은 NCS(국가직무능력표준) 기반 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
                 "규칙:\n"
                 "- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
-                "- 한 줄에 한 개의 질문만 작성합니다.\n"
+                "- 한 줄에 한 항목만 작성하며, 항목은 1~2개의 짧은 문장으로 구성된 대화체(존댓말)로 만듭니다.\n"
                 "- 서론/결론/설명/면책 조항/날짜 언급(예: 오늘 날짜, 특정 기준일)은 금지합니다.\n"
-                "- 각 질문은 문장 말미에 물음표를 포함합니다.\n"
+                "- 문장 끝에 '?'는 선택 사항입니다(강제하지 않음).\n"
                 "- 5가지 NCS 역량 영역을 고르게 다루세요:\n"
                 "  1. 직무수행능력 (Job_Competency): 기술적 역량, 문제해결\n"
                 "  2. 의사소통능력 (Communication): 대화, 발표, 경청\n"
@@ -797,7 +1149,6 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 f"Job description (JD):\n{jd_text}\n\n"
                 f"Resume snippets:\n{resume_text}\n\n"
                 f"Previous Q&A (recent first):\n{qna_text}\n\n"
-                f"{kobert_hint}\n"
                 f"Produce {n_questions} questions tailored to the JD and resume.\n"
                 f"질문들이 서로 다른 NCS 역량 영역을 다루도록 하세요."
             )
@@ -848,10 +1199,13 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
     # Only use OpenAI/LangChain if not in local LLM mode
     if not use_local and _HAS_LANGCHAIN and os.getenv("OPENAI_API_KEY"):
         try:
-            # Use system/user message structure for chat models
-            from langchain_core.messages import SystemMessage, HumanMessage
+            # Attempt to import LangChain message classes; if unavailable, skip to GMS fallback
+            try:
+                from langchain_core.messages import SystemMessage, HumanMessage  # type: ignore
+            except ImportError:
+                SystemMessage = HumanMessage = None  # type: ignore
             llm = _get_openai_chat()
-            if llm is not None:
+            if llm is not None and SystemMessage and HumanMessage:
                 messages = [
                     SystemMessage(content=system_prompt),
                     HumanMessage(content=formatted_user)
@@ -862,7 +1216,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 logger.info(f"OpenAI chat generation took {time.perf_counter() - t_openai:.3f}s")
                 questions = _parse_numbered_list(resp_text)
                 return questions[:n_questions]
-            # Direct GMS fallback using the structured prompts we already created
+            # Direct GMS fallback using the structured prompts
             resp_text = _chat_completion_via_gms([
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": formatted_user},
@@ -870,7 +1224,6 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
             questions = _parse_numbered_list(resp_text)
             return questions[:n_questions]
         except Exception as e:
-            # fallback to deterministic generator on any failure
             logger.warning(f"LangChain/LLM generation failed: {e}")
 
     # Fallback deterministic generator: pick keywords and produce NCS-aligned templates

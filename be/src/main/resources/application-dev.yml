@@ -15,7 +15,7 @@ spring:
     properties:
       hibernate:
         format_sql: true
-        show_sql: true
+        show_sql: false
         dialect: org.hibernate.dialect.MySQL8Dialect
     open-in-view: false
 
@@ -40,6 +40,17 @@ logging:
     org.springframework.web: info
   file:
     name: ${SPRING_LOG_PATH:/var/log/spring/app-dev.log}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "prometheus,health,info,metrics"
+    endpoint:
+      metrics:
+        enabled: true
+      prometheus:
+        enabled: true
 
 ai:
   fastapi:

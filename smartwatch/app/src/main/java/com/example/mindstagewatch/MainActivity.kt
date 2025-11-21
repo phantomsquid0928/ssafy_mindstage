@@ -15,9 +15,17 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.example.mindstagewatch.net.Api
+import com.example.mindstagewatch.net.TokenCommitRequest
 import com.example.mindstagewatch.hr.HrCaptureService
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import com.example.mindstagewatch.fcm.MyFirebaseMessagingService
 
-// 1. 서비스의 콜백 인터페이스를 구현
+// 1. 서비스 인터랙션을 위한 콜백 인터페이스 구현
 class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
 
     private lateinit var etInterviewId: EditText
@@ -29,17 +37,19 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
 
     private var hrService: HrCaptureService? = null
     private var isBound = false
+    private var pendingStartId: Long = -1L
+    private var pendingDurationSec: Long = -1L
 
-    // 2. 서비스 연결 상태를 관리하는 ServiceConnection 객체 정의
+    // 2. 서비스 연결자
     private val connection = object : ServiceConnection {
-        override fun onServiceConnected(className: ComponentName, service: IBinder) {
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {
             val binder = service as HrCaptureService.LocalBinder
             hrService = binder.getService()
-            hrService?.callback = this@MainActivity // 서비스에 현재 액티비티를 콜백으로 등록
+            hrService?.callback = this@MainActivity
             isBound = true
         }
 
-        override fun onServiceDisconnected(arg0: ComponentName) {
+        override fun onServiceDisconnected(name: ComponentName) {
             isBound = false
             hrService?.callback = null
             hrService = null
@@ -50,6 +60,10 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        // 프로덕션 서버
+        Api.setBaseUrl("https://mindstage.duckdns.org")
+
+        // UI 바인딩
         etInterviewId = findViewById(R.id.etInterviewId)
         btnSave = findViewById(R.id.btnSave)
         btnStart = findViewById(R.id.btnStart)
@@ -57,11 +71,49 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
         tvStatus = findViewById(R.id.tvStatus)
         tvBpm = findViewById(R.id.tvBpm)
 
-        // --- UUID 확인용 코드 추가 ---
+        // 권한 미리 확보 (Android 10+/13+ 권장)
+        ensureSensorsPermission()
+
+        // 장치 UUID 로그
         val uuid = deviceUuid()
         Log.d("MainActivity", "Device UUID: $uuid")
-        toast("UUID: $uuid")
-        // --------------------------
+        toast("$uuid")
+
+        // HMAC용 provider 등록
+        Api.setUuidProvider { deviceUuid() }
+        Api.setDeviceSecretProvider { prefs.getString(KEY_DEVICE_SECRET, null) }
+
+        // 앱 시작 시 토큰 동기화: 토큰 변경, 시크릿 없음, 마지막 커밋 오래됨이면 서버에 커밋
+        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+            if (task.isSuccessful) {
+                val t = task.result
+                if (!t.isNullOrBlank()) {
+                    val savedToken = prefs.getString(KEY_FCM_TOKEN, null)
+                    val lastCommitAt = prefs.getLong(KEY_LAST_COMMIT_AT, 0L)
+                    val now = System.currentTimeMillis()
+                    val stale = now - lastCommitAt > 6L * 60L * 60L * 1000L // 6시간
+                    val needCommit = (savedToken != t) || prefs.getString(KEY_DEVICE_SECRET, null).isNullOrBlank() || stale
+                    if (needCommit) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            try {
+                                val res = Api.galaxy.commitFcmToken(
+                                    TokenCommitRequest(uuid = deviceUuid(), token = t)
+                                )
+                                // 성공 시 토큰/시크릿 저장
+                                prefs.edit().putString(KEY_FCM_TOKEN, t).apply()
+                                prefs.edit().putLong(KEY_LAST_COMMIT_AT, System.currentTimeMillis()).apply()
+                                res.data?.deviceSecret?.let { secret ->
+                                    prefs.edit().putString(KEY_DEVICE_SECRET, secret).apply()
+                                    Api.setDeviceSecretProvider { secret }
+                                    Log.d("MainActivity", "Device secret bootstrapped on app start")
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         updateUi(isMeasuring = false)
         etInterviewId.setText(prefs.getString(KEY_INTERVIEW_ID, "") ?: "")
@@ -88,22 +140,11 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
                 toast("Interview ID는 숫자여야 합니다.")
                 return@setOnClickListener
             }
-
-            val i = Intent(this, HrCaptureService::class.java).apply {
-                action = HrCaptureService.ACTION_START
-                putExtra("interviewId", interviewId)
-                putExtra("deviceUuid", deviceUuid())
-            }
-            ContextCompat.startForegroundService(this, i)
-            // 서비스에 바인딩(연결)
-            bindService(i, connection, Context.BIND_AUTO_CREATE)
-
-            updateUi(isMeasuring = true)
-            tvStatus.text = "[측정 시작 요청…]"
+            startMeasurement(interviewId, 20L * 60L)
         }
 
         btnStop.setOnClickListener {
-            // 서비스에 바인딩 해제
+            // 바인딩 해제 후 종료 지시
             if (isBound) {
                 unbindService(connection)
                 isBound = false
@@ -116,17 +157,77 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
             updateUi(isMeasuring = false)
             tvStatus.text = "[측정 종료 요청…]"
         }
+
+        // FCM 알림 클릭으로 들어온 경우 처리 (자동 시작/종료)
+        handlePushIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePushIntent(intent)
+    }
+
+    private fun handlePushIntent(i: Intent?) {
+        if (i == null) return
+        // 종료 요청 알림
+        if (i.getBooleanExtra(MyFirebaseMessagingService.EXTRA_STOP_REQUEST, false)) {
+            val stop = Intent(this, HrCaptureService::class.java).apply {
+                action = HrCaptureService.ACTION_STOP_AND_POST
+            }
+            try { startService(stop) } catch (_: Exception) {}
+            tvStatus.text = "[측정 종료 요청…]"
+            return
+        }
+        // 시작 요청 알림: 인터뷰 ID와 duration 전달
+        val startId = i.getLongExtra(MyFirebaseMessagingService.EXTRA_START_INTERVIEW_ID, -1L)
+        val durationSec = i.getLongExtra(MyFirebaseMessagingService.EXTRA_START_DURATION_SEC, 20L * 60L)
+        if (startId > 0L) {
+            etInterviewId.setText(startId.toString())
+            prefs.edit().putString(KEY_INTERVIEW_ID, startId.toString()).apply()
+            if (ensureSensorsPermission()) {
+                startMeasurement(startId, durationSec)
+            } else {
+                // 권한 허용 후 자동 시작
+                pendingStartId = startId
+                pendingDurationSec = durationSec
+                toast("권한 허용 후 자동으로 측정을 시작합니다.")
+            }
+        }
+    }
+
+    private fun startMeasurement(interviewId: Long, durationSec: Long) {
+        val i = Intent(this, HrCaptureService::class.java).apply {
+            action = HrCaptureService.ACTION_START
+            putExtra("interviewId", interviewId)
+            putExtra("deviceUuid", deviceUuid())
+        }
+        try {
+            ContextCompat.startForegroundService(this, i)
+            bindService(i, connection, Context.BIND_AUTO_CREATE)
+            updateUi(isMeasuring = true)
+            tvStatus.text = "[푸시로 측정 시작] interviewId=$interviewId"
+            // duration 후 자동 종료 트리거
+            CoroutineScope(Dispatchers.Main).launch {
+                delay(durationSec * 1000L)
+                val stop = Intent(this@MainActivity, HrCaptureService::class.java).apply {
+                    action = HrCaptureService.ACTION_STOP_AND_POST
+                }
+                startService(stop)
+            }
+        } catch (e: Exception) {
+            Log.e("MainActivity", "startForegroundService failed", e)
+        }
     }
 
     override fun onStart() {
         super.onStart()
-        // 액티비티가 시작될 때 서비스에 연결
+        // 서비스와 바인딩 (상태 업데이트 수신)
         bindService(Intent(this, HrCaptureService::class.java), connection, Context.BIND_AUTO_CREATE)
     }
 
     override fun onStop() {
         super.onStop()
-        // 액티비티가 중지될 때 연결 해제
         if (isBound) {
             unbindService(connection)
             isBound = false
@@ -134,11 +235,9 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
         }
     }
 
-    // --- 3. 서비스가 호출할 콜백 함수들 구현 ---
+    // --- 콜백 구현 ---
     override fun onBpmChanged(bpm: Int) {
-        runOnUiThread {
-            if (bpm >= 0) tvBpm.text = "$bpm bpm"
-        }
+        runOnUiThread { if (bpm >= 0) tvBpm.text = "$bpm bpm" }
     }
 
     override fun onStatusChanged(msg: String) {
@@ -164,11 +263,8 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
         btnStop.isEnabled = isMeasuring
         etInterviewId.isEnabled = !isMeasuring
         btnSave.isEnabled = !isMeasuring
-
         if (isMeasuring) {
-            tvStatus.text = "[측정 중]"
-        } else {
-            tvStatus.text = "[대기]"
+            tvStatus.text = "[지속 측정 중]"
             tvBpm.text = "- bpm"
         }
     }
@@ -178,9 +274,14 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             perms += Manifest.permission.FOREGROUND_SERVICE
         }
-        val notGranted = perms.filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms += Manifest.permission.POST_NOTIFICATIONS
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Android 10+ activity recognition permission
+            perms += Manifest.permission.ACTIVITY_RECOGNITION
+        }
+        val notGranted = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (notGranted.isNotEmpty()) {
             ActivityCompat.requestPermissions(this, notGranted.toTypedArray(), 10)
             return false
@@ -188,9 +289,28 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
         return true
     }
 
-    private fun deviceUuid(): String {
-        return Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 10) {
+            val allGranted = grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            if (allGranted && pendingStartId > 0L) {
+                val id = pendingStartId
+                val dur = if (pendingDurationSec > 0L) pendingDurationSec else 20L * 60L
+                pendingStartId = -1L
+                pendingDurationSec = -1L
+                startMeasurement(id, dur)
+            } else if (!allGranted) {
+                toast("권한 허용 후 다시 시도해 주세요.")
+            }
+        }
     }
+
+    private fun deviceUuid(): String =
+        Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
@@ -200,7 +320,10 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
 
     companion object {
         private const val KEY_INTERVIEW_ID = "interview_id"
-        // Action 상수는 서비스 시작/중지용으로만 사용됨
+        private const val KEY_DEVICE_SECRET = "device_secret"
+        private const val KEY_FCM_TOKEN = "fcm_token"
+        private const val KEY_LAST_COMMIT_AT = "last_commit_at"
+        // Service action constants
         const val ACTION_START = "com.example.mindstagewatch.START"
         const val ACTION_STOP_AND_POST = "com.example.mindstagewatch.STOP_AND_POST"
     }

@@ -30,6 +30,7 @@ import com.ssafy.s13p21b204.report.service.ReportService;
 import com.ssafy.s13p21b204.resume.entity.Resume;
 import com.ssafy.s13p21b204.resume.event.InterviewStatusService;
 import com.ssafy.s13p21b204.resume.repository.ResumeRepository;
+import com.ssafy.s13p21b204.notification.service.FirebasePushService;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -58,6 +59,7 @@ public class InterviewServiceImpl implements InterviewService {
   private final ApplicationEventPublisher eventPublisher;
   private final ReportService reportService;
   private final InterviewStatusService interviewStatusService;
+  private final FirebasePushService firebasePushService;
 
 
   @Override
@@ -103,7 +105,7 @@ public class InterviewServiceImpl implements InterviewService {
           return new InterviewQuestionResponseDto(
               question.getInterviewQuestionId(),
               presignedUrl,
-              question.getContent()
+              question.getDifficult()
           );
         })
         .collect(Collectors.toList());
@@ -111,6 +113,17 @@ public class InterviewServiceImpl implements InterviewService {
     // 면접 상태를 IN_PROGRESS로 변경
     interview.start();
     interviewRepository.save(interview);
+
+    // 워치에 건강데이터 전송 요청 푸시 전송 (인터뷰 시작 시점)
+    try {
+      int durationSec = 20 * 60; // 기본 20분
+      firebasePushService.sendHealthRequest(userId, interviewId, durationSec);
+      log.info("[InterviewService] 건강데이터 요청 푸시 전송 완료 - interviewId={}, userId={}, durationSec={}",
+          interviewId, userId, durationSec);
+    } catch (Exception e) {
+      log.warn("[InterviewService] 건강데이터 요청 푸시 전송 실패 - interviewId={}, userId={}, err={}",
+          interviewId, userId, e.getMessage());
+    }
 
     log.info("[InterviewService] 질문 Presigned URL 조회 완료 및 면접 상태 변경 - interviewId={}, 질문 수={}",
         interviewId, responseDtoList.size());
@@ -356,7 +369,8 @@ public class InterviewServiceImpl implements InterviewService {
     return new RelatedQuestionResponseDto(
         childQuestion.getInterviewQuestionId(),
         childQuestionPresignedUrl,
-        childQuestion.getContent()
+        childQuestion.getContent(),
+        childQuestion.getDifficult()
     );
   }
 
@@ -483,6 +497,16 @@ public class InterviewServiceImpl implements InterviewService {
     log.info("[InterviewService] 인터뷰 상태 변경 완료 - COMPLETED (interviewId: {})", 
         interview.getInterviewId());
     
+    // 워치에 종료 요청 푸시 전송
+    try {
+      firebasePushService.sendStopRequest(userId, interview.getInterviewId());
+      log.info("[InterviewService] 건강데이터 종료 푸시 전송 완료 - interviewId={}, userId={}",
+          interview.getInterviewId(), userId);
+    } catch (Exception e) {
+      log.warn("[InterviewService] 건강데이터 종료 푸시 전송 실패 - interviewId={}, userId={}, err={}",
+          interview.getInterviewId(), userId, e.getMessage());
+    }
+
     // 리포트를 CREATING 상태로 생성
     reportService.createReport(interview.getInterviewId());
     log.info("[InterviewService] 리포트 생성 완료 (CREATING 상태) - interviewId: {}", 

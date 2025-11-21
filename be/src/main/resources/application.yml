@@ -3,6 +3,11 @@ spring:
     name: be
   jackson:
     time-zone: Asia/Seoul
+  http:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
   profiles:
     active: local
 # Server
