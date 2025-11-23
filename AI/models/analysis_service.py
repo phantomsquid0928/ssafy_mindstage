@@ -75,6 +75,24 @@ async def _ensure_models_loaded() -> Dict[str, Any]:
         logger.info(f"Analysis models loaded in {dur:.3f}s; intent labels={labels_preview}")
         return _MODEL_CACHE
 
+def _map_question_to_competencies(question: str) -> List[str]:
+    """질문 키워드 분석을 통해 관련 역량 추출. 매칭 실패 시 전체 역량 반환."""
+    mappings = {
+        "Communication": ["설명", "전달", "소통", "발표", "의사소통", "커뮤니케이션", "이야기", "말씀"],
+        "Teamwork_Leadership": ["팀", "협업", "리더", "조율", "갈등", "협력", "동료", "함께"],
+        "Integrity": ["책임", "윤리", "성실", "신뢰", "약속", "원칙", "정직", "도덕"],
+        "Adaptability": ["변화", "적응", "유연", "새로운", "배움", "도전", "학습", "성장"],
+        "Job_Competency": ["기술", "역량", "프로젝트", "업무", "개발", "경험", "능력", "지식"],
+    }
+    
+    relevant = []
+    for comp, keywords in mappings.items():
+        if any(kw in question for kw in keywords):
+            relevant.append(comp)
+    
+    # 매칭 실패 시 전체 역량 평가 (보수적 접근)
+    return relevant if relevant else list(mappings.keys())
+
 def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]]) -> Tuple[Dict[str, int], List[int]]:
     """Synchronous CPU-bound inference logic. Run in thread pool."""
     im = cache["intent_mod"]
@@ -84,13 +102,18 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
     label_map = cache["intent_label_map"]
 
     intent_probs_sum = {label_map[i]: 0.0 for i in range(len(label_map))}
-    intent_count = 0
+    intent_count = {label_map[i]: 0 for i in range(len(label_map))}  # 역량별 카운트
     emotion_labels: List[int] = []
 
     for qa in qna_history:
         answer = (qa.get("answer") or "").strip()
+        question = (qa.get("question") or "").strip()
         if not answer:
             continue
+        
+        # 질문 분석으로 관련 역량 식별
+        relevant_competencies = _map_question_to_competencies(question)
+        logger.debug(f"Question mapped to competencies: {relevant_competencies}")
         
         # Process full answer at once using analyze_paragraph (more efficient)
         # Intent analysis
@@ -98,18 +121,23 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
             # analyze_paragraph returns list of per-sentence results
             intent_results = im.analyze_paragraph(model, tokenizer, answer, label_map)
             for result in intent_results:
-                # Aggregate probabilities for competency scoring
-                probs = result['probabilities']
-                for idx, prob_val in enumerate(probs):
-                    intent_probs_sum[label_map[idx]] += float(prob_val)
-                intent_count += 1
-                try:
-                    # Optional debug: log top-2 intents
-                    top2 = result.get('top2')
-                    if top2:
-                        logger.debug("Top-2 intents for sentence: %s", ", ".join(f"{lbl}={val:.2f}" for lbl, val in top2))
-                except Exception:
-                    pass
+                # Top-2 역량만 반영 (관련 역량 내에서)
+                top2 = result.get('top2')
+                if top2:
+                    for comp_label, prob_val in top2:
+                        # 질문과 관련된 역량만 점수 누적
+                        if comp_label in relevant_competencies:
+                            intent_probs_sum[comp_label] += float(prob_val)
+                            intent_count[comp_label] += 1
+                    logger.debug("Top-2 intents for sentence: %s", ", ".join(f"{lbl}={val:.2f}" for lbl, val in top2))
+                else:
+                    # Fallback: top2 없으면 전체 확률 중 임계값 이상만 반영
+                    probs = result['probabilities']
+                    for idx, prob_val in enumerate(probs):
+                        comp_label = label_map[idx]
+                        if comp_label in relevant_competencies and prob_val >= 0.3:
+                            intent_probs_sum[comp_label] += float(prob_val)
+                            intent_count[comp_label] += 1
         except Exception as e:
             logger.warning(f"Intent prediction failed for answer: {e}")
         
@@ -125,14 +153,16 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
             logger.warning(f"Emotion prediction failed for answer: {e}")
 
     scores: Dict[str, int] = {}
-    if intent_count > 0:
-        for comp, total_prob in intent_probs_sum.items():
-            avg_prob = total_prob / intent_count
+    for comp, total_prob in intent_probs_sum.items():
+        if intent_count[comp] > 0:
+            avg_prob = total_prob / intent_count[comp]
             scores[comp] = int(round(avg_prob * 100)) // 20
-    else:
-        for comp in intent_probs_sum.keys():
+        else:
+            # 해당 역량 관련 질문/답변이 없으면 0점 (평가 불가)
             scores[comp] = 0
-    logger.info(f"Analysis: computed intent scores from {intent_count} sentences; {len(emotion_labels)} emotion labels")
+    
+    total_sentences = sum(intent_count.values())
+    logger.info(f"Analysis: computed intent scores from {total_sentences} sentences; competency distribution: {intent_count}; {len(emotion_labels)} emotion labels")
     return scores, emotion_labels
 
 async def compute_intent_scores_and_emotion_labels(qna_history: List[Dict[str, str]]) -> tuple[Dict[str, int], List[int]]:
