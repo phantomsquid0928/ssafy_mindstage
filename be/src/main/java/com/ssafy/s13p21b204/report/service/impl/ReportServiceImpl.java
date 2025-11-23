@@ -427,7 +427,7 @@ public class ReportServiceImpl implements ReportService {
         
         // REPORTED 상태인 리포트만 필터링
         List<Report> reports = allReports.stream()
-            .filter(r -> r.getProgressStatus().equals(ProgressStatus.REPORTED))
+            .filter(r -> r.getProgressStatus().equals(ProgressStatus.COMPLETED))
             .collect(Collectors.toList());
         
         // scores 평균 계산
