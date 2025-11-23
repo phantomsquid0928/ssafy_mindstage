@@ -187,3 +187,7 @@ ai/model_test/qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf
 ai/model_test/qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf
 
 model_test/
+
+########################################### 
+# 데이터셋
+015.감성_및_발화_스타일별_음성합성_데이터/
