@@ -27,7 +27,7 @@ public class CustomUserDetailsService implements UserDetailsService {
     User user = userRepository.findByEmail(email)
         .orElseThrow(() -> {
           log.warn("[UserDetailsService] 사용자를 찾을 수 없음 Status = {}, message={}", HttpStatus.NOT_FOUND.value(), ErrorMessage.USER_NOT_FOUND);
-          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.USER_NOT_FOUND);
+          return new UsernameNotFoundException("해당 이메일을 가진 유저를 찾을 수 없습니다.");
         });
 
     log.info("[UserDetailsService] 사용자 인증 정보 조회 성공");
