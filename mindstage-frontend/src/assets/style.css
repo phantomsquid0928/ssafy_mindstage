@@ -1,0 +1,367 @@
+/* Reset & Base Styles */
+:root {
+    --color-navy: #0B1D41;
+    --color-blue: #2B4FFF;
+    --color-bg: #F7F8FA;
+    --color-text-main: #111111;
+    --color-text-sub: #666666;
+    --color-border: #E2E4E8;
+    --color-white: #FFFFFF;
+    --color-danger: #dc3545;
+    --color-success: #28a745;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+  
+body {
+    font-family: 'Pretendard', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background-color: var(--color-bg);
+    color: var(--color-text-main);
+    min-height: 100vh;
+    line-height: 1.6;
+}
+  
+.container {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 20px;
+}
+
+/* Card Style */
+.card {
+    background: var(--color-white);
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    padding: 30px;
+    margin-bottom: 20px;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.card:hover {
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+}
+  
+/* Typography */
+h1 {
+    color: var(--color-text-main);
+    margin-bottom: 15px;
+    font-size: 28px;
+    font-weight: 700;
+}
+  
+h2 {
+    color: var(--color-text-main);
+    margin-bottom: 20px;
+    font-size: 22px;
+    font-weight: 600;
+}
+
+h3 {
+    color: var(--color-text-main);
+    margin-bottom: 15px;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+p {
+    color: var(--color-text-sub);
+}
+  
+/* Form Elements */
+.form-group {
+    margin-bottom: 24px;
+}
+  
+label {
+    display: block;
+    margin-bottom: 8px;
+    color: var(--color-text-main);
+    font-weight: 600;
+    font-size: 14px;
+}
+  
+input[type="text"],
+input[type="email"],
+input[type="password"],
+input[type="datetime-local"],
+input[type="number"],
+input[type="file"],
+select,
+textarea {
+    width: 100%;
+    padding: 12px 16px;
+    border: 1px solid var(--color-border); /* 심플한 그레이 라인 */
+    border-radius: 4px;
+    font-size: 15px;
+    color: var(--color-text-main);
+    background-color: var(--color-white);
+    transition: border-color 0.2s;
+}
+  
+input:focus,
+select:focus,
+textarea:focus {
+    outline: none;
+    border-color: var(--color-blue);
+}
+
+input::placeholder,
+textarea::placeholder {
+    color: #999;
+}
+  
+/* Buttons - Option 2: Outline Style */
+button {
+    background-color: transparent;
+    color: var(--color-blue);
+    border: 1px solid var(--color-blue);
+    padding: 10px 20px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 15px;
+    font-weight: 600;
+    transition: all 0.2s ease;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+}
+  
+button:hover {
+    background-color: var(--color-blue);
+    color: var(--color-white);
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(43, 79, 255, 0.2);
+}
+  
+button:active {
+    transform: translateY(0);
+}
+  
+button:disabled {
+    border-color: #ccc;
+    color: #999;
+    background-color: #f5f5f5;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+
+/* Secondary / Danger Buttons */
+button.secondary {
+    border-color: var(--color-text-sub);
+    color: var(--color-text-sub);
+}
+
+button.secondary:hover {
+    background-color: var(--color-text-sub);
+    color: var(--color-white);
+}
+  
+button.danger {
+    border-color: var(--color-danger);
+    color: var(--color-danger);
+}
+
+button.danger:hover {
+    background-color: var(--color-danger);
+    color: var(--color-white);
+    box-shadow: 0 2px 8px rgba(220, 53, 69, 0.2);
+}
+  
+.btn-group {
+    display: flex;
+    gap: 12px;
+    margin-top: 15px;
+}
+  
+/* Messages */
+.message {
+    padding: 14px;
+    border-radius: 4px;
+    margin-bottom: 20px;
+    font-weight: 500;
+    font-size: 14px;
+}
+  
+.message.success {
+    background: #e8f5e9;
+    color: #1b5e20;
+    border: 1px solid #c8e6c9;
+}
+  
+.message.error {
+    background: #ffebee;
+    color: #c62828;
+    border: 1px solid #ffcdd2;
+}
+  
+.hidden {
+    display: none;
+}
+
+/* Specific Components */
+.question-item {
+    background: var(--color-white);
+    padding: 24px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    border: 1px solid var(--color-border);
+}
+  
+.question-item h4 {
+    margin-bottom: 12px;
+    color: var(--color-text-main);
+    font-size: 16px;
+    line-height: 1.5;
+}
+
+/* Q Badge Styling */
+.q-label, .q-badge {
+    color: var(--color-blue); /* 포인트 블루 */
+    font-weight: 700;
+    margin-right: 8px;
+}
+
+/* Table (if used) */
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 20px;
+}
+  
+th, td {
+    padding: 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--color-border);
+}
+  
+th {
+    background: #fafafa;
+    font-weight: 600;
+    color: var(--color-text-main);
+}
+  
+tr:hover {
+    background: #fafafa;
+}
+  
+/* Login Container Override */
+.login-container {
+    max-width: 420px;
+    margin: 80px auto;
+    background: var(--color-white);
+    padding: 40px;
+    border-radius: 12px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.06);
+    border: 1px solid var(--color-border);
+}
+
+/* Header & Nav Styles (Global) */
+header {
+    background-color: var(--color-navy);
+    padding: 0;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+}
+
+nav {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 20px;
+    height: 70px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: transparent; /* 상속받은 배경 사용 */
+    box-shadow: none;
+    border-radius: 0;
+}
+
+.logo a {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--color-white);
+    text-decoration: none;
+    background: none;
+    -webkit-text-fill-color: initial;
+}
+
+.menu {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+}
+
+.menu a {
+    text-decoration: none;
+    color: rgba(255, 255, 255, 0.7);
+    font-weight: 500;
+    font-size: 15px;
+    transition: color 0.2s;
+    margin-right: 0;
+}
+
+.menu a:hover, 
+.menu a.router-link-active {
+    color: var(--color-white);
+}
+
+.welcome-msg {
+    color: rgba(255, 255, 255, 0.9);
+    font-size: 14px;
+    margin-right: 10px;
+}
+
+/* Logout Button in Header - White Outline */
+.menu button.logout-btn {
+    border-color: rgba(255, 255, 255, 0.3);
+    color: var(--color-white);
+    padding: 6px 16px;
+    font-size: 13px;
+}
+
+.menu button.logout-btn:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+    border-color: var(--color-white);
+}
+
+/* Badge Styles */
+.badge {
+    display: inline-block;
+    padding: 4px 10px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+}
+
+/* Part Badges */
+.part-badge {
+    background-color: #eef2ff;
+    color: var(--color-blue);
+}
+.part-badge.SOFTWARE { background-color: #e3f2fd; color: #1565c0; }
+.part-badge.MARKETING { background-color: #fff3e0; color: #ef6c00; }
+.part-badge.QUALITY { background-color: #e8f5e9; color: #2e7d32; }
+
+/* Status Badges */
+.status-badge {
+    display: inline-block;
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 500;
+    background: #f0f0f0;
+    color: #555;
+}
+
+.status-badge.CREATING { background-color: #fff9c4; color: #fbc02d; } /* 면접 준비 중 (노랑) */
+.status-badge.NOT_STARTED { background-color: #e3f2fd; color: #1976d2; } /* 면접 준비 완료 (파랑) */
+.status-badge.IN_PROGRESS { background-color: #e1f5fe; color: #0288d1; } /* 면접 진행 중 (하늘) */
+.status-badge.COMPLETED { background-color: #f3e5f5; color: #7b1fa2; } /* 레포트 생성 중 (보라) */
+.status-badge.FAILED { background-color: #ffebee; color: #c62828; } /* 레포트 생성 실패 (빨강) */
+.status-badge.REPORTED { background-color: #e8f5e9; color: #2e7d32; } /* 보고서 생성 완료 (초록) */

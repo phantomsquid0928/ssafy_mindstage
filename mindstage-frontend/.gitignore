@@ -1,0 +1,25 @@
+node_modules
+dist
+dist-ssr
+.vite
+
+# 환경 변수
+.env
+.env.*
+!.env.example
+
+# 로그 및 진단 파일
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 테스트 및 커버리지 산출물
+coverage
+
+# 에디터 설정 및 OS 메타데이터
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
