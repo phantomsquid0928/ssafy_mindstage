@@ -186,4 +186,26 @@ ai/model_test/mistral-7b-instruct-v0.1.Q4_K_M.gguf
 ai/model_test/qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf
 ai/model_test/qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf
 
+
 model_test/
+
+########################################### 
+# 데이터셋
+015.감성_및_발화_스타일별_음성합성_데이터/
+
+############################################
+# Frontend (Node.js / Vite / Vue / React)
+############################################
+node_modules
+dist
+dist-ssr
+.vite
+
+# 로그 및 진단 파일
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 테스트 및 커버리지 산출물
+coverage
