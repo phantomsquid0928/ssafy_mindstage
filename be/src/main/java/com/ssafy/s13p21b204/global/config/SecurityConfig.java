@@ -84,9 +84,9 @@ public class SecurityConfig {
             session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(authorize -> authorize
             .requestMatchers(
-                "/api/v3/api-docs/**",
-                "/api/swagger-ui/**",
-                "/api/swagger-ui.html",
+                "/v3/api-docs/**",
+                "/swagger-ui/**",
+                "/swagger-ui.html",
                 "/h2-console/**",
                 "/api/auth/**",
                 "/api/GalaxyWatch/token/commit",
