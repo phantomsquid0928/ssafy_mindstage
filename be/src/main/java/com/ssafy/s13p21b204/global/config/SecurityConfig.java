@@ -54,7 +54,9 @@ public class SecurityConfig {
   public CorsConfigurationSource corsConfigurationSource() {
     CorsConfiguration configuration = new CorsConfiguration();
     configuration.setAllowedOriginPatterns(List.of(
-        "https://www.metarequest.shop",
+        "https://www.metarequest.shop",   // 메인 도메인
+        "https://metarequest.shop",       // www 없는 메인 도메인 (추가 권장)
+        "https://admin.metarequest.shop", // [중요] 관리자 도메인 추가 필수!
         "http://localhost:3000",
         "http://localhost:5173"
     ));

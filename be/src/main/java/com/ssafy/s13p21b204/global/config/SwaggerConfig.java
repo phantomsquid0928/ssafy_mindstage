@@ -25,12 +25,10 @@ public class SwaggerConfig {
     String jwtSecuritySchemeName = "JWT";
 
     return new OpenAPI()
-        // API 기본 정보 설정
         .info(apiInfo())
-        // 서버 정보 설정
         .servers(List.of(
             new Server()
-                .url("https://www.metarequest.shop/")
+                .url("https://www.metarequest.shop/api")
                 .description("운영 서버"),
             new Server()
                 .url("http://localhost:" + serverPort)
