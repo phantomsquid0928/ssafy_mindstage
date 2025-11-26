@@ -586,10 +586,10 @@ public class ReportDetailController : MonoBehaviour
             switch (label)
             {
                 case 1: // 부정
-                    colorHex = "#FF5555"; // 빨간색
+                    colorHex = "#FFFFFF"; // 빨간색 FF5555
                     break;
                 case 2: // 긍정
-                    colorHex = "#5599FF"; // 파란색
+                    colorHex = "#FFFFFF"; // 파란색 5599FF
                     break;
                 default: // 중립
                     colorHex = "#FFFFFF"; // 흰색
