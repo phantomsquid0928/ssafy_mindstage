@@ -65,14 +65,13 @@ namespace App.Presentation.Interview
                         if (!selectable) return;
                         var summary =
 $@"{it.companyName} | {it.jobName}
-{TryPrettyDate(it.modifiedAt)}
-InterviewID: {it.interviewId}";
+{TryPrettyDate(it.modifiedAt)}";
                         OnSelected?.Invoke(it, summary);
                         gameObject.SetActive(false);
                     });
                 }
 
-                Debug.Log($"[ResumeRow] id={it.id}, interviewId={it.interviewId}, enable={(!string.IsNullOrEmpty(it.interviewId))}");
+                //Debug.Log($"[ResumeRow] id={it.id}, interviewId={it.interviewId}, enable={(!string.IsNullOrEmpty(it.interviewId))}");
             }
         }
 

@@ -45227,6 +45227,8 @@ MonoBehaviour:
   xrOriginRoot: {fileID: 10596435}
   xrMainCamera: {fileID: 841048508}
   desktopCamera: {fileID: 550451556}
+  xrAudioListener: {fileID: 0}
+  desktopAudioListener: {fileID: 0}
   enableWhenVR:
   - {fileID: 1097812714}
   - {fileID: 1338228469}
@@ -45239,6 +45241,7 @@ MonoBehaviour:
   wearEnterDelay: 0.4
   wearExitDelay: 0.8
   desktopLock: 0
+  useDesktopCameraAsSpectatorInVR: 1
 --- !u!4 &409783817
 Transform:
   m_ObjectHideFlags: 0
@@ -46716,6 +46719,8 @@ MonoBehaviour:
   xrOriginRoot: {fileID: 0}
   xrMainCamera: {fileID: 0}
   desktopCamera: {fileID: 0}
+  xrAudioListener: {fileID: 0}
+  desktopAudioListener: {fileID: 0}
   enableWhenVR: []
   enableWhenDesktop: []
   applicantRoot: {fileID: 0}
@@ -46726,6 +46731,7 @@ MonoBehaviour:
   wearEnterDelay: 0.4
   wearExitDelay: 0.8
   desktopLock: 0
+  useDesktopCameraAsSpectatorInVR: 1
 --- !u!1 &424015933
 GameObject:
   m_ObjectHideFlags: 0
@@ -61244,6 +61250,7 @@ GameObject:
   - component: {fileID: 550451556}
   - component: {fileID: 550451555}
   - component: {fileID: 550451554}
+  - component: {fileID: 550451558}
   m_Layer: 0
   m_Name: Camera
   m_TagString: Untagged
@@ -61280,7 +61287,7 @@ MonoBehaviour:
   m_StopNaN: 0
   m_Dithering: 0
   m_ClearDepth: 1
-  m_AllowXRRendering: 1
+  m_AllowXRRendering: 0
   m_AllowHDROutput: 1
   m_UseScreenCoordOverride: 0
   m_ScreenSizeOverride: {x: 0, y: 0, z: 0, w: 0}
@@ -61370,6 +61377,24 @@ Transform:
   - {fileID: 371803060}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: -90, z: 0}
+--- !u!114 &550451558
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 550451553}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8a4d2253955383e4d999726dbd2f4d5f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  fixedAnchor: {fileID: 1259671537}
+  xrMainCamera: {fileID: 841048508}
+  startInFixedMode: 0
+  toggleAction: {fileID: -3599823989380923159, guid: 0be0028c24f2a4c14a96b6aa39055933,
+    type: 3}
+  enableKeyboardToggle: 1
 --- !u!1 &550699528
 GameObject:
   m_ObjectHideFlags: 0
@@ -62687,7 +62712,7 @@ MonoBehaviour:
   m_Material: {fileID: 0}
   m_Color: {r: 0.2830189, g: 0.507841, b: 1, a: 1}
   m_RaycastTarget: 1
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
+  m_RaycastPadding: {x: -10, y: -10, z: -10, w: -10}
   m_Maskable: 1
   m_OnCullStateChanged:
     m_PersistentCalls:
@@ -67341,7 +67366,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: New Text
+  m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: bd0c5234da33f00428e8ee39ff201643, type: 2}
   m_sharedMaterial: {fileID: 7925194792042916439, guid: bd0c5234da33f00428e8ee39ff201643,
@@ -80381,7 +80406,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\uAE34\uAE09\uC885\uB8CC"
+  m_text: "\uBA74\uC811\uC885\uB8CC"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: bd0c5234da33f00428e8ee39ff201643, type: 2}
   m_sharedMaterial: {fileID: 7925194792042916439, guid: bd0c5234da33f00428e8ee39ff201643,
@@ -86036,11 +86061,23 @@ MonoBehaviour:
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
-  samples: []
   baseline: 90
   yMin: 60
   yMax: 140
   lineWidth: 2
+  drawOuterFrame: 1
+  drawVerticalGrid: 1
+  verticalDivisions: 12
+  gridLineWidth: 1
+  gridColor: {r: 1, g: 1, b: 1, a: 0.25}
+  baselineColor: {r: 1, g: 1, b: 1, a: 0.35}
+  aboveColor: {r: 1, g: 0, b: 0, a: 0.25}
+  belowColor: {r: 0, g: 1, b: 0, a: 0.25}
+  lineColor: {r: 1, g: 1, b: 1, a: 1}
+  baselineLabel: {fileID: 0}
+  baselineLabelFormat: "\uD3C9\uADE0 \uC2EC\uBC15\uC218\n{0}"
+  baselineLabelXOffset: -40
+  samples: []
 --- !u!222 &793133355
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -124642,7 +124679,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: New Text
+  m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: bd0c5234da33f00428e8ee39ff201643, type: 2}
   m_sharedMaterial: {fileID: 7925194792042916439, guid: bd0c5234da33f00428e8ee39ff201643,
@@ -130255,9 +130292,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
+  m_Color: {r: 0.3881694, g: 1, b: 0, a: 1}
   m_RaycastTarget: 1
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
+  m_RaycastPadding: {x: -10, y: -10, z: -10, w: -10}
   m_Maskable: 1
   m_OnCullStateChanged:
     m_PersistentCalls:
@@ -136957,6 +136994,37 @@ Transform:
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 1665179806}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1259671536
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1259671537}
+  m_Layer: 0
+  m_Name: SpectatorAnchor
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1259671537
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1259671536}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: -0.7071068, z: 0, w: 0.7071068}
+  m_LocalPosition: {x: 3.476, y: 1.193, z: 2.307}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1260110697
 GameObject:
@@ -193379,7 +193447,7 @@ MonoBehaviour:
   m_Material: {fileID: 0}
   m_Color: {r: 1, g: 0.3584906, b: 0.3584906, a: 1}
   m_RaycastTarget: 1
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
+  m_RaycastPadding: {x: -10, y: -10, z: -10, w: -10}
   m_Maskable: 1
   m_OnCullStateChanged:
     m_PersistentCalls:
@@ -235368,3 +235436,4 @@ SceneRoots:
   - {fileID: 1996390254}
   - {fileID: 1460012802}
   - {fileID: 1701650067}
+  - {fileID: 1259671537}

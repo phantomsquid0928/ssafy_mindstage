@@ -43,6 +43,10 @@ public class UiModeSwitcher : MonoBehaviour
     public Camera xrMainCamera;                  // XR Origin/Main Camera (HMD)
     public Camera desktopCamera;                 // 씬에 있는 일반 Camera
 
+    [Header("Audio Listeners")]
+    public AudioListener xrAudioListener;
+    public AudioListener desktopAudioListener;
+
     [Header("Also Toggle")]
     [Tooltip("VR 모드에서만 활성화할 오브젝트들 (XR Interaction Manager, InputActionManagerObj, XR Device Simulator 등)")]
     public List<GameObject> enableWhenVR = new();
@@ -68,6 +72,9 @@ public class UiModeSwitcher : MonoBehaviour
 
     [Header("Runtime Lock")]
     public bool desktopLock; // 인스펙터에서 상태 확인용
+
+    [Header("Spectator Options")]
+    public bool useDesktopCameraAsSpectatorInVR = true;
 
     enum ForceMode { None, Desktop, VR }
     ForceMode _force = ForceMode.None;
@@ -133,6 +140,12 @@ public class UiModeSwitcher : MonoBehaviour
 
     void Start()
     {
+        if (!xrAudioListener && xrMainCamera)
+            xrAudioListener = xrMainCamera.GetComponent<AudioListener>();
+
+        if (!desktopAudioListener && desktopCamera)
+            desktopAudioListener = desktopCamera.GetComponent<AudioListener>();
+
         _curVrOn = IsXRRunning();                // 초기값 기억
         ApplyMode(_curVrOn);
         if (autoPollXR) StartCoroutine(PollXR());
@@ -205,7 +218,19 @@ public class UiModeSwitcher : MonoBehaviour
         // 1) 카메라/리그
         if (xrOriginRoot) xrOriginRoot.SetActive(vrOn);
         if (xrMainCamera) xrMainCamera.gameObject.SetActive(vrOn);
-        if (desktopCamera) desktopCamera.gameObject.SetActive(!vrOn);
+        if (desktopCamera)
+        {
+            // PC 모드에서는 항상 켜고,
+            // VR 모드에서는 옵션에 따라 '관전자 카메라'로 유지
+            bool enableDesktopCam = !vrOn || useDesktopCameraAsSpectatorInVR;
+            desktopCamera.gameObject.SetActive(enableDesktopCam);
+        }
+
+        if (xrAudioListener)
+            xrAudioListener.enabled = vrOn;          // VR 모드에서만 XR 리스너 ON
+
+        if (desktopAudioListener)
+            desktopAudioListener.enabled = !vrOn;    // PC 전용 모드에서만 PC 리스너 ON
 
         UpdateApplicantParent(vrOn);
 

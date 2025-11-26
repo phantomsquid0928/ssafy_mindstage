@@ -111,7 +111,7 @@ namespace App.Presentation.Interview
         {
             btnBack.onClick.AddListener(async () =>
             {
-                await SceneLoader.LoadSingleAsync(SceneIds.InterviewPrepare);
+                await SceneLoader.LoadSingleAsync(SceneIds.ResultsList);
             });
 
             if (btnStop != null)

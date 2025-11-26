@@ -121,8 +121,8 @@ namespace App.Presentation.Interview
         // 질문 팝업에서 콜백 받는 곳
         void OnQuestionSelected(ResumeListItem item, string prettySummary)
         {
-            _selectedResumeId = item.id;
-            _selectedSummary = prettySummary;      // ← 요약 텍스트 보존
+            //_selectedResumeId = item.id;
+            _selectedSummary = prettySummary;
             _questionSelected = true;
             questionSummary.text = prettySummary;
 
