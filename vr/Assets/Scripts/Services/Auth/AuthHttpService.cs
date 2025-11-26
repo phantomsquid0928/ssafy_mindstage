@@ -156,8 +156,8 @@ namespace App.Auth
                     PlayerPrefs.SetString("auth.pwHash", HashPw(password));
                     PlayerPrefs.Save();
 
-                    Debug.Log("access = " + PlayerPrefs.GetString("auth.accessToken", "<none>"));
-                    Debug.Log("refresh = " + PlayerPrefs.GetString("auth.refreshToken", "<none>"));
+                    //Debug.Log("access = " + PlayerPrefs.GetString("auth.accessToken", "<none>"));
+                    //Debug.Log("refresh = " + PlayerPrefs.GetString("auth.refreshToken", "<none>"));
 
                     return new LoginResult { ok = true, message = "로그인 성공", accessToken = access };
                 }

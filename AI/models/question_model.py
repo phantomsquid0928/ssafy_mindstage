@@ -924,7 +924,8 @@ def _build_initial_question_prompts(jd_text: str, resume_text: str, n_questions:
         "- Avoid written-style request verbs (예: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요'); prefer spoken forms like '말씀해 주세요/말해 주세요/알려주세요'\n"
         "- Cover diverse NCS areas: Job_Competency, Communication, Teamwork_Leadership, Integrity, Adaptability\n"
         "- Korean only; no explanatory meta text\n"
-        "- Avoid yes/no formulations unless necessary as a quick qualifier."
+        "- Avoid yes/no formulations unless necessary as a quick qualifier.\n"
+        "- Assume exactly one interviewee; NEVER address a group. Ban plural audience terms like '여러분/여러분들/모두'; use second-person singular or subjectless polite phrasing."
     )
     user_prompt = (
         "아래 정보를 참고해 {n}개의 초기 면접 질문을 생성하세요. (추상적·대화체)\n\n"
@@ -951,7 +952,8 @@ def _build_tail_question_prompts(jd_text: str, resume_text: str, qna_text: str, 
         "- Avoid repeating prior questions verbatim; change angle if exploring same area\n"
         "- Use natural spoken Korean (구어체·존댓말); avoid written-style request verbs like '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요'; prefer '말씀해 주세요/말해 주세요/알려주세요'\n"
         "- Korean only; no meta commentary\n"
-        "- Latest answer is annotated; use markers implicitly (do not reproduce them)."
+        "- Latest answer is annotated; use markers implicitly (do not reproduce them).\n"
+        "- Assume exactly one interviewee; NEVER address a group. Ban plural audience terms like '여러분/여러분들/모두'; use second-person singular or subjectless polite phrasing."
     )
     adaptive_guidelines = (
         "- 답변이 모호/부족/'잘 모르겠습니다' 유형이면: 첫 질문에서만 아주 짧게(<=12자) 언급 후 쉬운 관점(기초 개념, 작은 단계, 최근 시도, 단일 사례)으로 재질문\n"

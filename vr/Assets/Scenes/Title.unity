@@ -988,6 +988,7 @@ GameObject:
   - component: {fileID: 550451556}
   - component: {fileID: 550451555}
   - component: {fileID: 550451554}
+  - component: {fileID: 550451558}
   m_Layer: 0
   m_Name: Camera
   m_TagString: Untagged
@@ -1024,7 +1025,7 @@ MonoBehaviour:
   m_StopNaN: 0
   m_Dithering: 0
   m_ClearDepth: 1
-  m_AllowXRRendering: 1
+  m_AllowXRRendering: 0
   m_AllowHDROutput: 1
   m_UseScreenCoordOverride: 0
   m_ScreenSizeOverride: {x: 0, y: 0, z: 0, w: 0}
@@ -1113,6 +1114,21 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &550451558
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 550451553}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c86caaf4d2da5264e8b6541ece5995d2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  xrMainCamera: {fileID: 841048508}
+  lockRoll: 1
+  followLerp: 30
 --- !u!1 &645694286
 GameObject:
   m_ObjectHideFlags: 0
@@ -1254,7 +1270,7 @@ MonoBehaviour:
   distance: 1.2
   yOffset: 0
   followLerp: 30
-  facing: 3
+  facing: 2
   pitchClampDeg: 20
 --- !u!1 &832575517
 GameObject:
@@ -1588,6 +1604,11 @@ PrefabInstance:
     - target: {fileID: 1644442514686583371, guid: 149dd7a59d9c79648a402001b8e7066b,
         type: 3}
       propertyPath: m_AnchorMax.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1644442514686583371, guid: 149dd7a59d9c79648a402001b8e7066b,
+        type: 3}
+      propertyPath: m_SizeDelta.x
       value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 1644442514686583371, guid: 149dd7a59d9c79648a402001b8e7066b,
@@ -2745,6 +2766,8 @@ MonoBehaviour:
   xrOriginRoot: {fileID: 10596435}
   xrMainCamera: {fileID: 841048508}
   desktopCamera: {fileID: 550451556}
+  xrAudioListener: {fileID: 0}
+  desktopAudioListener: {fileID: 0}
   enableWhenVR:
   - {fileID: 1097812714}
   - {fileID: 1338228469}
@@ -2757,6 +2780,7 @@ MonoBehaviour:
   wearEnterDelay: 0.4
   wearExitDelay: 0.8
   desktopLock: 0
+  useDesktopCameraAsSpectatorInVR: 1
 --- !u!4 &1473813555
 Transform:
   m_ObjectHideFlags: 0
