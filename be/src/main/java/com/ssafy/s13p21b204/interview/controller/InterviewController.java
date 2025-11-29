@@ -7,7 +7,6 @@ import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiEndInterviewResponse;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewInput;
 import com.ssafy.s13p21b204.global.fastapi.dto.AiInterviewResponse;
-import com.ssafy.s13p21b204.interview.dto.DemoInterviewResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewEndRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewEndResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
@@ -381,54 +380,5 @@ public class InterviewController {
   ) {
     interviewService.endInterview(userPrincipal.getUserId(), interviewEndRequestDto);
     return ResponseEntity.ok(ApiResult.success(null));
-  }
-
-  @Operation(
-      summary = "시연용 면접 생성 (1분 자기소개)",
-      description = "시연용 면접을 생성합니다. 고정된 질문 1개('1분 자기소개 해주세요')만 생성되며, 자기소개서는 필요 없습니다. 기업 ID만 제공하면 됩니다."
-  )
-  @ApiResponses({
-      @ApiResponse(
-          responseCode = "200",
-          description = "시연용 면접 생성 성공"
-      ),
-      @ApiResponse(
-          responseCode = "400",
-          description = """
-              • 기업 ID는 필수입니다.
-              • 기업 ID는 양수여야 합니다.
-              """,
-          content = @Content(
-              examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"기업 ID는 필수입니다.\"}"
-              )
-          )
-      ),
-      @ApiResponse(
-          responseCode = "404",
-          description = """
-              • 기업이 없습니다.
-              """,
-          content = @Content(
-              examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"기업이 없습니다.\"}"
-              )
-          )
-      )
-  })
-  @PostMapping("/demo/create")
-  public ResponseEntity<ApiResult<DemoInterviewResponseDto>> createDemoInterview(
-      @AuthenticationPrincipal UserPrincipal userPrincipal,
-      @Parameter(description = "기업 ID", example = "1", required = true)
-      @RequestParam
-      @jakarta.validation.constraints.NotNull(message = "기업 ID는 필수입니다.")
-      @jakarta.validation.constraints.Positive(message = "기업 ID는 양수여야 합니다.")
-      Long companyId
-  ) {
-    DemoInterviewResponseDto response = interviewService.createDemoInterview(
-        userPrincipal.getUserId(), 
-        companyId
-    );
-    return ResponseEntity.ok(ApiResult.success(response));
   }
 }
