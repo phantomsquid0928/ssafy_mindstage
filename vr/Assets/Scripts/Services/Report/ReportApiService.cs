@@ -42,7 +42,7 @@ namespace App.Services
         private class ReportDetailApiDto
         {
             public string comment;
-            public List<int> heartBeats;
+            public List<HeartBeatSampleDto> heartBeats;
             public ScoresDto myScores;
             public ScoresDto averageScores;
             public List<QnaItemDto> qnaList;
@@ -89,7 +89,7 @@ namespace App.Services
             var d = env?.data ?? new ReportDetailApiDto
             {
                 comment = "",
-                heartBeats = new List<int>(),
+                heartBeats = new List<HeartBeatSampleDto>(),
                 myScores = new ScoresDto(),
                 averageScores = new ScoresDto(),
                 qnaList = new List<QnaItemDto>()
@@ -99,7 +99,7 @@ namespace App.Services
             var dto = new ReportDetailDto
             {
                 comment = d.comment,
-                heartBeats = d.heartBeats ?? new List<int>(),
+                heartBeats = d.heartBeats ?? new List<HeartBeatSampleDto>(),
                 myScores = d.myScores ?? new ScoresDto(),
                 averageScores = d.averageScores ?? new ScoresDto(),
                 qnaList = d.qnaList ?? new List<QnaItemDto>()
