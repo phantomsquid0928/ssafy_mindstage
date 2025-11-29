@@ -13,10 +13,15 @@ import com.ssafy.s13p21b204.global.exception.ApiException;
 import com.ssafy.s13p21b204.global.exception.ErrorMessage;
 import com.ssafy.s13p21b204.global.util.S3Util;
 import com.ssafy.s13p21b204.global.util.S3Util.S3UploadInfo;
+import com.ssafy.s13p21b204.interview.dto.DemoInterviewResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewEndRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewReplyRequestDto;
 import com.ssafy.s13p21b204.interview.dto.RelatedQuestionResponseDto;
+import com.ssafy.s13p21b204.company.entity.Company;
+import com.ssafy.s13p21b204.company.repository.CompanyRepository;
+import com.ssafy.s13p21b204.jobPosting.repository.JobPostingRepository;
+import java.util.Comparator;
 import com.ssafy.s13p21b204.interview.entity.Interview;
 import com.ssafy.s13p21b204.interview.entity.InterviewQuestion;
 import com.ssafy.s13p21b204.interview.entity.Reply;
@@ -60,6 +65,8 @@ public class InterviewServiceImpl implements InterviewService {
   private final ReportService reportService;
   private final InterviewStatusService interviewStatusService;
   private final FirebasePushService firebasePushService;
+  private final CompanyRepository companyRepository;
+  private final JobPostingRepository jobPostingRepository;
 
 
   @Override
@@ -78,9 +85,15 @@ public class InterviewServiceImpl implements InterviewService {
 
     // 권한 확인: 본인의 면접인지 검증
     Resume resume = interview.getResume();
-    if (resume == null || !resume.getUserId().equals(userId)) {
-      log.warn("[InterviewService] 질문 조회 실패 - 접근 권한 없음 ");
-      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    if (resume != null) {
+      // 기존 로직: Resume가 있을 때 (일반 면접)
+      if (!resume.getUserId().equals(userId)) {
+        log.warn("[InterviewService] 질문 조회 실패 - 접근 권한 없음 ");
+        throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+      }
+    } else {
+      // 시연용 면접: Resume가 null일 때 - 권한 검증 생략
+      log.info("[InterviewService] 시연용 면접 - 권한 검증 생략");
     }
 
     // 상태 확인: NOT_STARTED 상태일 때만 동작
@@ -212,28 +225,36 @@ public class InterviewServiceImpl implements InterviewService {
         });
 
     Resume resume = interview.getResume();
-    if (resume == null || !resume.getUserId().equals(userId)) {
-      log.warn("[InterviewService] 답변 등록 실패 - 접근 권한 없음");
-      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
-    }
-
-    // Step 3: Resume의 Answer 리스트 조회
-    List<Answer> answers = answerRepository.findByResumeId(resume.getResumeId());
-
-    // Step 4: Resume Q&A 배열 구성
     List<AiResumeQAItem> resumeQA = new ArrayList<>();
-    for (int i = 0; i < answers.size(); i++) {
-      Answer answer = answers.get(i);
-      String num = String.valueOf(i + 1);
-      String question = answer.getQuestion().getContent();
-      String answerContent = answer.getContent() != null ? answer.getContent() : "";
 
-      resumeQA.add(new AiResumeQAItem(
-          num,
-          question,
-          answerContent,
-          answerContent
-      ));
+    if (resume != null) {
+      // 기존 로직: Resume가 있을 때 (일반 면접)
+      if (!resume.getUserId().equals(userId)) {
+        log.warn("[InterviewService] 답변 등록 실패 - 접근 권한 없음");
+        throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+      }
+
+      // Step 3: Resume의 Answer 리스트 조회
+      List<Answer> answers = answerRepository.findByResumeId(resume.getResumeId());
+
+      // Step 4: Resume Q&A 배열 구성
+      for (int i = 0; i < answers.size(); i++) {
+        Answer answer = answers.get(i);
+        String num = String.valueOf(i + 1);
+        String question = answer.getQuestion().getContent();
+        String answerContent = answer.getContent() != null ? answer.getContent() : "";
+
+        resumeQA.add(new AiResumeQAItem(
+            num,
+            question,
+            answerContent,
+            answerContent
+        ));
+      }
+    } else {
+      // 시연용 면접: Resume가 null일 때 - 빈 배열 사용 (FastAPI에서 빈 배열 허용)
+      log.info("[InterviewService] 시연용 면접 - 빈 자소서 배열 사용");
+      resumeQA = new ArrayList<>();
     }
 
     // Step 5: qna_history 구성 (이전 질문-답변 쌍들)
@@ -410,24 +431,21 @@ public class InterviewServiceImpl implements InterviewService {
     
     // 권한 확인: 본인의 면접인지 검증
     Resume resume = interview.getResume();
-    if (resume == null || !resume.getUserId().equals(userId)) {
+    List<AiResumeQAItem> resumeQA = new ArrayList<>();
+    String jdPresignedUrl = "";
+
+    if (resume != null) {
+      // 기존 로직: Resume가 있을 때 (일반 면접)
+      if (!resume.getUserId().equals(userId)) {
         log.warn("[InterviewService] 인터뷰 종료 실패 - 접근 권한 없음");
         throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
-    }
-    
-    // 상태 확인: IN_PROGRESS 상태일 때만 종료 가능
-    if (interview.getProgressStatus() != ProgressStatus.IN_PROGRESS) {
-        log.warn("[InterviewService] 인터뷰 종료 실패 - 진행 중이 아닌 상태: {} (interviewId: {})",
-            interview.getProgressStatus(), interviewEndRequestDto.interviewId());
-        throw ApiException.of(HttpStatus.CONFLICT, ErrorMessage.INTERVIEW_NOT_IN_PROGRESS);
-    }
-    
-    // Resume의 Answer 리스트 조회
-    List<Answer> answers = answerRepository.findByResumeId(resume.getResumeId());
-    
-    // Resume Q&A 배열 구성
-    List<AiResumeQAItem> resumeQA = new ArrayList<>();
-    for (int i = 0; i < answers.size(); i++) {
+      }
+      
+      // Resume의 Answer 리스트 조회
+      List<Answer> answers = answerRepository.findByResumeId(resume.getResumeId());
+      
+      // Resume Q&A 배열 구성
+      for (int i = 0; i < answers.size(); i++) {
         Answer answer = answers.get(i);
         String num = String.valueOf(i + 1);
         String question = answer.getQuestion().getContent();
@@ -439,6 +457,40 @@ public class InterviewServiceImpl implements InterviewService {
             answerContent,
             answerContent
         ));
+      }
+      
+      // JD presigned URL 발급
+      JobPosting jobPosting = resume.getJobPosting();
+      if (jobPosting != null && jobPosting.getS3PreferenceFileKey() != null 
+          && !jobPosting.getS3PreferenceFileKey().isBlank()) {
+        jdPresignedUrl = s3Util.generateDownloadPresignedUrl(jobPosting.getS3PreferenceFileKey());
+      }
+    } else {
+      // 시연용 면접: Resume가 null일 때 - 빈 배열 사용 (FastAPI에서 빈 배열 허용)
+      log.info("[InterviewService] 시연용 면접 - 빈 자소서 배열 사용");
+      resumeQA = new ArrayList<>();
+      
+      // JD 찾기: companyId로 JobPosting 조회
+      Long companyId = interviewEndRequestDto.companyId();
+      if (companyId != null) {
+        List<JobPosting> jobPostings = jobPostingRepository.findByCompanyCompanyId(companyId);
+        Optional<JobPosting> latestJobPosting = jobPostings.stream()
+            .filter(jp -> jp.getS3PreferenceFileKey() != null && !jp.getS3PreferenceFileKey().isBlank())
+            .max(Comparator.comparing(JobPosting::getCreatedAt));
+        
+        if (latestJobPosting.isPresent()) {
+          jdPresignedUrl = s3Util.generateDownloadPresignedUrl(
+              latestJobPosting.get().getS3PreferenceFileKey());
+          log.info("[InterviewService] 시연용 면접 - JD 찾기 완료: companyId={}", companyId);
+        }
+      }
+    }
+    
+    // 상태 확인: IN_PROGRESS 상태일 때만 종료 가능
+    if (interview.getProgressStatus() != ProgressStatus.IN_PROGRESS) {
+        log.warn("[InterviewService] 인터뷰 종료 실패 - 진행 중이 아닌 상태: {} (interviewId: {})",
+            interview.getProgressStatus(), interviewEndRequestDto.interviewId());
+        throw ApiException.of(HttpStatus.CONFLICT, ErrorMessage.INTERVIEW_NOT_IN_PROGRESS);
     }
     
     // qna_history 구성 (모든 질문-답변 쌍들)
@@ -465,14 +517,6 @@ public class InterviewServiceImpl implements InterviewService {
             qaPair.put("answer", questionAnswerMap.getOrDefault(question.getInterviewQuestionId(), ""));
             qnaHistory.add(qaPair);
         }
-    }
-    
-    // JD presigned URL 발급
-    JobPosting jobPosting = resume.getJobPosting();
-    String jdPresignedUrl = "";
-    if (jobPosting != null && jobPosting.getS3PreferenceFileKey() != null 
-        && !jobPosting.getS3PreferenceFileKey().isBlank()) {
-        jdPresignedUrl = s3Util.generateDownloadPresignedUrl(jobPosting.getS3PreferenceFileKey());
     }
     
     // Step: S3 키 검증 및 presigned URL 생성
@@ -554,6 +598,67 @@ public class InterviewServiceImpl implements InterviewService {
       // 원본 예외를 다시 던져서 컨트롤러에서 처리할 수 있도록 함
       throw e;
     }
+  }
+
+  @Override
+  @Transactional
+  public DemoInterviewResponseDto createDemoInterview(Long userId, Long companyId) {
+    log.info("[InterviewService] 시연용 면접 생성 시도 - userId={}, companyId={}", userId, companyId);
+    
+    // 1. Company 조회 (존재 여부 확인)
+    Company company = companyRepository.findById(companyId)
+        .orElseThrow(() -> {
+          log.warn("[InterviewService] 시연용 면접 생성 실패 - 기업 없음 (companyId: {})", companyId);
+          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.COMPANY_NOT_FOUND);
+        });
+    
+    // 2. Interview 생성 (Resume = null)
+    Interview interview = Interview.builder()
+        .resume(null)  // Resume 없이 생성
+        .progressStatus(ProgressStatus.NOT_STARTED)
+        .relatedQuestion(true)  // 꼬리질문 활성화
+        .build();
+    Interview savedInterview = interviewRepository.save(interview);
+    log.info("[InterviewService] 시연용 Interview 생성 완료 - interviewId={}", savedInterview.getInterviewId());
+    
+    // 3. 고정된 질문 1개만 DB 저장
+    InterviewQuestion demoQuestion = InterviewQuestion.builder()
+        .interviewId(savedInterview.getInterviewId())
+        .content("1분 자기소개 해주세요")
+        .s3Key("interviews/demo/intro_question.wav")  // 고정된 S3 key
+        .difficult(InterviewQuestion.Difficult.LAX)
+        .build();
+    InterviewQuestion savedQuestion = interviewQuestionRepository.save(demoQuestion);
+    log.info("[InterviewService] 시연용 질문 생성 완료 - questionId={}", savedQuestion.getInterviewQuestionId());
+    
+    // 4. Presigned URL 생성
+    String presignedUrl = s3Util.generateDownloadPresignedUrl(savedQuestion.getS3Key());
+    
+    // 5. 1분 자기소개용 더미데이터 생성 (프론트에서 보여주기용)
+    String exampleIntroduction = getExampleIntroduction();
+    
+    log.info("[InterviewService] 시연용 면접 생성 완료 - interviewId={}, questionId={}", 
+        savedInterview.getInterviewId(), savedQuestion.getInterviewQuestionId());
+    
+    return new DemoInterviewResponseDto(
+        savedInterview.getInterviewId(),
+        savedQuestion.getInterviewQuestionId(),
+        presignedUrl,
+        exampleIntroduction
+    );
+  }
+
+  /**
+   * 1분 자기소개용 더미데이터 반환 (프론트에서 보여주기용)
+   * 사용자가 참고할 수 있는 예시 자기소개 텍스트
+   */
+  private String getExampleIntroduction() {
+    return "안녕하세요. 저는 OO대학교 컴퓨터공학과를 졸업한 홍길동입니다. " +
+           "주로 Unity를 활용한 VR/AR 개발과 Spring Boot 기반의 백엔드 개발에 관심이 많습니다. " +
+           "대학 졸업 프로젝트로 VR 시뮬레이션 게임을 개발한 경험이 있으며, " +
+           "팀 프로젝트를 통해 협업 능력과 문제 해결 능력을 기를 수 있었습니다. " +
+           "귀사에서 VR/AR 기술을 활용한 혁신적인 서비스를 개발하는 데 기여하고 싶습니다. " +
+           "감사합니다.";
   }
 
 }
