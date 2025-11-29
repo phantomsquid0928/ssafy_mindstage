@@ -1,6 +1,7 @@
 package com.ssafy.s13p21b204.interview.service;
 
 import com.ssafy.s13p21b204.global.util.S3Util.S3UploadInfo;
+import com.ssafy.s13p21b204.interview.dto.DemoInterviewResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewEndRequestDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewEndResponseDto;
 import com.ssafy.s13p21b204.interview.dto.InterviewQuestionResponseDto;
@@ -46,4 +47,13 @@ public interface InterviewService {
      * 면접 종료 및 리포트 생성
      */
     void endInterview(Long userId, InterviewEndRequestDto interviewEndRequestDto);
+
+    /**
+     * 시연용 면접 생성 (1분 자기소개)
+     * 
+     * @param userId 사용자 ID
+     * @param companyId 기업 ID (프론트에서 전달)
+     * @return 시연용 면접 정보 (interviewId, questionId, presignedUrl, exampleIntroduction)
+     */
+    DemoInterviewResponseDto createDemoInterview(Long userId, Long companyId);
 }
