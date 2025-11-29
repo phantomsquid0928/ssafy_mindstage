@@ -44,9 +44,16 @@ namespace App.Services
     public class ReportDetailDto
     {
         public string comment;
-        public List<int> heartBeats;
+        public List<HeartBeatSampleDto> heartBeats;
         public ScoresDto myScores;
         public ScoresDto averageScores;
         public List<QnaItemDto> qnaList;
+    }
+
+    [Serializable]
+    public class HeartBeatSampleDto
+    {
+        public int bpm;
+        public string measureAt;
     }
 }
