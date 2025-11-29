@@ -32,6 +32,9 @@ namespace App.Presentation.Settings
 
         public Action onClosed;
 
+        bool _micUiInitialized;
+        Coroutine _startMeterCo;
+
         void Awake()
         {
             if (!audioOut)
@@ -56,19 +59,51 @@ namespace App.Presentation.Settings
 
         void OnEnable()
         {
-            InitMicUI();
-            mic?.RestartMetering();
+            // 1) Mic 드롭다운 초기화는 생명주기 전체에서 한 번만
+            if (!_micUiInitialized)
+            {
+                InitMicUI();
+                _micUiInitialized = true;
+            }
 
+            // 2) 이미 미터링 중이면 재시작하지 않음
+            if (mic && !mic.IsRecording && _startMeterCo == null)
+            {
+                // 한 프레임 양보해서 UI 먼저 뜨게 한 뒤 마이크 시작
+                _startMeterCo = StartCoroutine(CoStartMeteringLazy());
+            }
+
+            // 3) 스피커/볼륨 UI 동기화
             if (speakerDeviceText) speakerDeviceText.text = GetSystemDefaultSpeakerLabel();
+
             float v = PlayerPrefs.GetFloat("pref.audio.masterVolume", 0.8f);
-            volumeSlider.SetValueWithoutNotify(Mathf.Clamp01(v));
+            v = Mathf.Clamp01(v);
+            volumeSlider.SetValueWithoutNotify(v);
             ApplyVolume(v);
+        }
+
+        IEnumerator CoStartMeteringLazy()
+        {
+            // UI 그려지는 프레임 양보
+            yield return null;
+
+            if (mic && !mic.IsRecording)
+            {
+                mic.StartMetering();  // RestartMetering 대신 StartMetering
+            }
+            _startMeterCo = null;
         }
 
         void OnDisable()
         {
-            mic?.StopMetering();
-            onClosed?.Invoke();   // 추가: 팝업이 닫힐 때 상위에 알림
+            if (_startMeterCo != null)
+            {
+                StopCoroutine(_startMeterCo);
+                _startMeterCo = null;
+            }
+
+            // MicRecorder는 OnDestroy에서 정리하므로 여기서 StopMetering 안 함
+            onClosed?.Invoke();
         }
 
         void Update()
@@ -82,32 +117,54 @@ namespace App.Presentation.Settings
 
         void InitMicUI()
         {
+            micDropdown.onValueChanged.RemoveAllListeners();
+
             micDropdown.ClearOptions();
             _micNames.Clear();
             _micNames.AddRange(Microphone.devices);
             if (_micNames.Count == 0) _micNames.Add("(장치 없음)");
             micDropdown.AddOptions(_micNames);
 
+            if (mic == null) return;
+
             // 저장된 장치 복원
             var saved = PlayerPrefs.GetString("pref.mic.device", "");
             if (!string.IsNullOrEmpty(saved) && _micNames.Contains(saved))
+            {
                 mic.selectedDevice = saved;
+            }
+            else if (string.IsNullOrEmpty(mic.selectedDevice) && _micNames.Count > 0)
+            {
+                if (_micNames[0] != "(장치 없음)")
+                    mic.selectedDevice = _micNames[0];
+            }
 
             var idx = Mathf.Max(0, _micNames.IndexOf(mic.selectedDevice));
-            micDropdown.value = idx;
-            micDropdown.onValueChanged.AddListener(i =>
-            {
-                var dev = _micNames[Mathf.Clamp(i, 0, _micNames.Count - 1)];
-                if (dev != "(장치 없음)")
-                {
-                    mic.selectedDevice = dev;
-                    mic.RestartMetering();
-                    PlayerPrefs.SetString("pref.mic.device", dev);
-                    PlayerPrefs.Save();
-                }
-            });
+            micDropdown.SetValueWithoutNotify(idx);
+
+            micDropdown.onValueChanged.AddListener(OnMicDropdownChanged);
 
             if (sampleRateText) sampleRateText.text = $"샘플레이트: {mic.sampleRate} Hz";
+        }
+
+        void OnMicDropdownChanged(int i)
+        {
+            if (mic == null || _micNames.Count == 0) return;
+
+            var dev = _micNames[Mathf.Clamp(i, 0, _micNames.Count - 1)];
+            if (dev == "(장치 없음)") return;
+
+            // 같은 장치로 다시 선택하면 아무것도 안 함
+            if (mic.selectedDevice == dev) return;
+
+            mic.selectedDevice = dev;
+
+            // 장치가 실제로 변경됐을 때만 미터링 재시작
+            if (mic.IsRecording)
+                mic.RestartMetering();
+
+            PlayerPrefs.SetString("pref.mic.device", dev);
+            // 실제 디스크 저장은 SaveAll()에서 한 번만
         }
 
         void PlayTestTone()
@@ -138,7 +195,7 @@ namespace App.Presentation.Settings
             v = Mathf.Clamp01(v);
             ApplyVolume(v);
             PlayerPrefs.SetFloat("pref.audio.masterVolume", v);
-            PlayerPrefs.Save();
+            //PlayerPrefs.Save();
         }
 
         void ApplyVolume(float v)
@@ -150,7 +207,7 @@ namespace App.Presentation.Settings
 
         void SaveAll()
         {
-            // 현재는 PlayerPrefs에 이미 저장됨. 추가로 필요하면 확장
+            PlayerPrefs.Save();
 #if UNITY_EDITOR
             Debug.Log("[Audio/Mic] Saved.");
 #endif
