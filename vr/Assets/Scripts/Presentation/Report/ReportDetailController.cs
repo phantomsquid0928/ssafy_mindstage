@@ -11,6 +11,7 @@ using App.Services;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.Networking;
 
 public class ReportDetailController : MonoBehaviour
 {
@@ -55,6 +56,26 @@ public class ReportDetailController : MonoBehaviour
     public PdfQuestionPageBinder pdfQuestionPagePrefab;
     public GameObject pdfQnaItemPrefab;
 
+    private List<QuestionRange> _questionRanges;
+
+    [Serializable]
+    class QuestionHrAvgDto
+    {
+        public int questionId;
+        public string startAt;
+        public string endAt;
+        public int avgBpm;
+    }
+
+    [Serializable]
+    class QuestionHrAvgEnvelope
+    {
+        public bool success;
+        public string message;
+        public int code;
+        public List<QuestionHrAvgDto> data;
+    }
+
     async void Start()
     {
         _reports = Services.Resolve<IReportService>();
@@ -78,6 +99,16 @@ public class ReportDetailController : MonoBehaviour
         {
             _data = await _reports.GetDetailAsync(id);
 
+            List<QuestionHrAvgDto> qHr = null;
+            try
+            {
+                qHr = await LoadQuestionHrAvgAsync(id);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"LoadQuestionHrAvgAsync failed: {ex}");
+            }
+
             tSummary.richText = true;
             tSummary.text = string.IsNullOrEmpty(_data.comment) ? "(요약 없음)" : MdToTmp(_data.comment);
 
@@ -89,38 +120,64 @@ public class ReportDetailController : MonoBehaviour
             // 심박 그래프
             if (heartChart != null && _data.heartBeats != null && _data.heartBeats.Count >= 2)
             {
-                var beats = _data.heartBeats;
-                int count = beats.Count;
-
-                float sum = 0f;
-                int min = int.MaxValue;
-                int max = int.MinValue;
-
-                for (int i = 0; i < count; i++)
+                // 1) 서버에서 온 샘플들을 bpm 리스트로 변환
+                var beats = new List<int>(_data.heartBeats.Count);
+                foreach (var hb in _data.heartBeats)
                 {
-                    int v = beats[i];
-                    sum += v;
-                    if (v < min) min = v;
-                    if (v > max) max = v;
+                    beats.Add(hb.bpm);
                 }
 
-                // 1) 평균 심박수 → 기준선
-                int baselineBpm = Mathf.RoundToInt(sum / count);
+                if (beats.Count >= 2)
+                {
+                    int count = beats.Count;
 
-                // 2) baseline을 중심으로 위/아래가 대칭이 되도록 범위 계산
-                float dLower = Mathf.Abs(baselineBpm - min);
-                float dUpper = Mathf.Abs(max - baselineBpm);
-                float d = Mathf.Max(dLower, dUpper);
+                    float sum = 0f;
+                    int min = int.MaxValue;
+                    int max = int.MinValue;
 
-                // 약간의 여유(10% + 최소 2 bpm) 패딩
-                int pad = Mathf.Max(2, Mathf.CeilToInt(d * 0.1f));
-                int halfRange = Mathf.CeilToInt(d + pad);
+                    for (int i = 0; i < count; i++)
+                    {
+                        int v = beats[i];
+                        sum += v;
+                        if (v < min) min = v;
+                        if (v > max) max = v;
+                    }
 
-                int yMin = Mathf.Max(40, baselineBpm - halfRange);
-                int yMax = baselineBpm + halfRange;
+                    int baselineBpm = Mathf.RoundToInt(sum / count);
 
-                heartChart.SetValues(beats, baselineBpm, yMin, yMax);
+                    float dLower = Mathf.Abs(baselineBpm - min);
+                    float dUpper = Mathf.Abs(max - baselineBpm);
+                    float d = Mathf.Max(dLower, dUpper);
+
+                    int pad = Mathf.Max(2, Mathf.CeilToInt(d * 0.1f));
+                    int halfRange = Mathf.CeilToInt(d + pad);
+
+                    int yMin = Mathf.Max(40, baselineBpm - halfRange);
+                    int yMax = baselineBpm + halfRange;
+
+                    // 메인 심박수 곡선
+                    heartChart.SetValues(beats, baselineBpm, yMin, yMax);
+
+                    _questionRanges = BuildQuestionRanges(qHr, _data.heartBeats);
+
+                    if (_questionRanges != null && _questionRanges.Count > 0)
+                    {
+                        heartChart.SetQuestionRanges(_questionRanges);
+                    }
+                    else
+                    {
+                        // 워치를 안 썼거나, 데이터가 부족한 경우
+                        _questionRanges = null;
+                        heartChart.SetQuestionRanges(null);
+                    }
+                }
             }
+            else
+            {
+                if (heartChart != null)
+                    heartChart.gameObject.SetActive(false);
+            }
+
             // Q&A
             BuildQuestionPages(_data.qnaList);
         }
@@ -131,6 +188,131 @@ public class ReportDetailController : MonoBehaviour
         }
 
         ShowTab(-1);
+    }
+
+    List<QuestionRange> BuildQuestionRanges(
+    List<QuestionHrAvgDto> avgList,
+    List<HeartBeatSampleDto> beats)
+    {
+        var result = new List<QuestionRange>();
+        if (avgList == null || avgList.Count == 0) return result;
+        if (beats == null || beats.Count == 0) return result;
+
+        // 1) 심박수 전체 시간 범위
+        if (!TryGetBeatTimeRange(beats, out var beatStart, out var beatEnd))
+            return result;
+
+        double totalSec = (beatEnd - beatStart).TotalSeconds;
+        if (totalSec <= 0.1) return result;
+
+        // 2) 질문별 startAt 파싱
+        var starts = new List<DateTime>();
+        foreach (var item in avgList)
+        {
+            if (string.IsNullOrEmpty(item.startAt)) continue;
+            if (!DateTime.TryParse(item.startAt, out var s)) continue;
+            starts.Add(s);
+        }
+        if (starts.Count == 0) return result;
+
+        // 시간순 정렬
+        starts.Sort();
+
+        // 거의 같은 시각(startAt) 은 하나로 취급
+        var uniqueStarts = new List<DateTime>();
+        foreach (var s in starts)
+        {
+            if (uniqueStarts.Count == 0)
+            {
+                uniqueStarts.Add(s);
+            }
+            else
+            {
+                var last = uniqueStarts[uniqueStarts.Count - 1];
+                if (Math.Abs((s - last).TotalSeconds) > 0.01f)
+                    uniqueStarts.Add(s);
+            }
+        }
+
+        int uCount = uniqueStarts.Count;
+        if (uCount == 0) return result;
+
+        // 만들 구간 개수:
+        //  - 유니크한 시작 시간이 5개 이하이면 그대로 개수만큼
+        //  - 5개보다 많으면 앞에서 5개만 사용 (질문 5개)
+        int maxSegments = 5;
+        int segCount = Mathf.Min(maxSegments, uCount);
+
+        for (int i = 0; i < segCount; i++)
+        {
+            var sTime = uniqueStarts[i];
+            DateTime eTime;
+
+            if (i < segCount - 1)
+            {
+                // 다음 시작 시각까지
+                eTime = uniqueStarts[i + 1];
+            }
+            else
+            {
+                // 마지막 구간은 그래프 끝(마지막 심박수 시각)까지
+                eTime = beatEnd;
+            }
+
+            if (eTime <= sTime) continue;
+
+            float x0 = (float)((sTime - beatStart).TotalSeconds / totalSec);
+            float x1 = (float)((eTime - beatStart).TotalSeconds / totalSec);
+
+            result.Add(new QuestionRange(Mathf.Clamp01(x0), Mathf.Clamp01(x1), i + 1));
+        }
+
+        return result;
+    }
+
+
+
+    bool TryGetBeatTimeRange(List<HeartBeatSampleDto> beats, out DateTime first, out DateTime last)
+    {
+        first = default;
+        last = default;
+        bool hasAny = false;
+
+        foreach (var hb in beats)
+        {
+            if (string.IsNullOrEmpty(hb.measureAt)) continue;
+            if (!DateTime.TryParse(hb.measureAt, out var t)) continue;
+
+            if (!hasAny)
+            {
+                first = last = t;
+                hasAny = true;
+            }
+            else
+            {
+                if (t < first) first = t;
+                if (t > last) last = t;
+            }
+        }
+
+        return hasAny;
+    }
+
+
+    async Task<List<QuestionHrAvgDto>> LoadQuestionHrAvgAsync(string reportId)
+    {
+        var url = $"{HttpClientBase.BaseUrl}/api/report/{reportId}/heartbeat/questions-avg";
+        var (status, text, result, error) =
+            await HttpClientBase.GetAuto(url, auth: true);
+
+        if (result != UnityWebRequest.Result.Success || status >= 400)
+        {
+            Debug.LogWarning($"GET {url} failed {status} {error}\n{text}");
+            return null;
+        }
+
+        var env = JsonUtility.FromJson<QuestionHrAvgEnvelope>(text);
+        return env?.data;
     }
 
 
@@ -427,7 +609,7 @@ public class ReportDetailController : MonoBehaviour
 
         var overview = Instantiate(pdfOverviewPagePrefab, pdfPagesRoot);
         overview.gameObject.SetActive(false);
-        overview.Bind(_data, tCompany.text, tJob.text, tDate.text);
+        overview.Bind(_data, tCompany.text, tJob.text, tDate.text, _questionRanges);
 
         var rtOverview = overview.GetComponent<RectTransform>();
         if (rtOverview != null) pages.Add(rtOverview);

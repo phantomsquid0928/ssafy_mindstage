@@ -25,17 +25,25 @@ public class DummyReportService : IReportService
 
     public Task<ReportDetailDto> GetDetailAsync(string reportId)
     {
+        var beats = Enumerable.Range(0, 300)
+            .Select(i => new HeartBeatSampleDto
+            {
+                bpm = 80 + (int)(5 * Math.Sin(i / 10f)),
+                measureAt = DateTime.UtcNow.AddSeconds(i).ToString("o")
+            })
+            .ToList();
+
         var dto = new ReportDetailDto
         {
             comment = "# 더미 보고서\n\n이건 더미 데이터입니다.",
-            heartBeats = Enumerable.Range(0, 300).Select(i => 80 + (int)(5 * Math.Sin(i / 10f))).ToList(),
+            heartBeats = beats,
             myScores = new ScoresDto { Job_Competency = 72, Communication = 68, Teamwork_Leadership = 61, Integrity = 80, Adaptability = 66 },
             averageScores = new ScoresDto { Job_Competency = 70, Communication = 70, Teamwork_Leadership = 70, Integrity = 70, Adaptability = 70 },
             qnaList = new List<QnaItemDto>
-            {
-                new QnaItemDto { question = "자기소개 부탁드립니다.", relatedQuestion = null, answer = "안녕하세요, 더미입니다.", labels = null },
-                new QnaItemDto { question = null, relatedQuestion = "방금 답변에서 협업 경험을 구체화해보세요.", answer = "", labels = null },
-            }
+        {
+            new QnaItemDto { question = "자기소개 부탁드립니다.", relatedQuestion = null, answer = "안녕하세요, 더미입니다.", labels = null },
+            new QnaItemDto { question = null, relatedQuestion = "방금 답변에서 협업 경험을 구체화해보세요.", answer = "", labels = null },
+        }
         };
         return Task.FromResult(dto);
     }
