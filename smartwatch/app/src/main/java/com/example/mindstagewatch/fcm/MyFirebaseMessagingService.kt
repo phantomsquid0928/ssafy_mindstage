@@ -73,12 +73,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                     return
                 }
 
-                // 백그라운드 FGS 제한 및 권한 미수락 케이스를 고려해 알림을 통해 사용자 액션으로 시작
-                if (!hasSensorsPermission()) {
-                    Log.w(TAG, "Required sensor permissions not granted; posting notification to request start")
-                    showStartNotification(interviewId, durationSec)
-                    return
-                }
+                Log.d(TAG, "Showing start notification for interviewId=$interviewId, durationSec=$durationSec")
                 // 보수적으로 항상 사용자 액션을 요구 (Wear OS/Android 13+의 FGS 제한 회피)
                 showStartNotification(interviewId, durationSec)
             }
@@ -88,6 +83,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                     Log.w(TAG, "Missing or invalid interviewId in stop payload")
                     return
                 }
+                Log.d(TAG, "Showing stop notification for interviewId=$interviewId")
                 showStopNotification(interviewId)
             }
             else -> {
@@ -105,11 +101,21 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     private fun showStartNotification(interviewId: Long, durationSec: Long) {
+        // Android 13+ 알림 권한 체크
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) 
+                != PackageManager.PERMISSION_GRANTED) {
+                Log.e(TAG, "POST_NOTIFICATIONS permission not granted! Cannot show notification.")
+                return
+            }
+        }
+
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = "ms_watch_ctrl"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(channelId, "MindStage Control", NotificationManager.IMPORTANCE_HIGH)
             nm.createNotificationChannel(ch)
+            Log.d(TAG, "Notification channel created: $channelId")
         }
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -128,14 +134,25 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             .addAction(0, "시작", pi)
             .build()
         nm.notify(2001, notif)
+        Log.d(TAG, "Start notification posted: interviewId=$interviewId")
     }
 
     private fun showStopNotification(interviewId: Long) {
+        // Android 13+ 알림 권한 체크
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) 
+                != PackageManager.PERMISSION_GRANTED) {
+                Log.e(TAG, "POST_NOTIFICATIONS permission not granted! Cannot show notification.")
+                return
+            }
+        }
+
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = "ms_watch_ctrl"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(channelId, "MindStage Control", NotificationManager.IMPORTANCE_HIGH)
             nm.createNotificationChannel(ch)
+            Log.d(TAG, "Notification channel created: $channelId")
         }
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -154,6 +171,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             .addAction(0, "종료", pi)
             .build()
         nm.notify(2002, notif)
+        Log.d(TAG, "Stop notification posted: interviewId=$interviewId")
     }
 
     private fun getPrefs() =
