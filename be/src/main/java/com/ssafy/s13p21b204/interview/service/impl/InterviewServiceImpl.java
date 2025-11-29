@@ -157,10 +157,16 @@ public class InterviewServiceImpl implements InterviewService {
         });
 
     Resume resume = interview.getResume();
-    if (resume == null || !resume.getUserId().equals(userId)) {
-      log.warn("[InterviewService] 답변 등록 실패 - 접근 권한 없음 (userId: {}, resumeUserId: {})",
-          userId, resume != null ? resume.getUserId() : null);
-      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    if (resume != null) {
+      // 기존 로직: Resume가 있을 때 (일반 면접)
+      if (!resume.getUserId().equals(userId)) {
+        log.warn("[InterviewService] 답변 등록 실패 - 접근 권한 없음 (userId: {}, resumeUserId: {})",
+            userId, resume.getUserId());
+        throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+      }
+    } else {
+      // 시연용 면접: Resume가 null일 때 - 권한 검증 생략
+      log.info("[InterviewService] 시연용 면접 - 권한 검증 생략");
     }
 
     // Step 4: S3 key로 presigned URL 발급 (FastAPI에 전달할 용도)
