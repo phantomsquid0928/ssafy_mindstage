@@ -18,25 +18,80 @@ namespace App.Presentation.Interview
 
         public Action<ResumeListItem, string> OnSelected;
 
-        IResumeService ResumeSvc;
+        InterviewMode _mode = InterviewMode.QuestionSet;
+
+        Func<Task<ResumeListItem[]>> _loadInterview;
+        Func<Task<ResumeListItem[]>> _loadSelfIntro;
+
+        //IResumeService ResumeSvc;
 
         void Awake()
         {
-            ResumeSvc = App.Infra.Services.Resolve<IResumeService>();
+            //ResumeSvc = App.Infra.Services.Resolve<IResumeService>();
             if (btnClose) btnClose.onClick.AddListener(() => gameObject.SetActive(false));
+        }
+
+        public void ConfigureLoaders(
+    Func<Task<ResumeListItem[]>> interviewLoader,
+    Func<Task<ResumeListItem[]>> selfIntroLoader)
+        {
+            _loadInterview = interviewLoader;
+            _loadSelfIntro = selfIntroLoader;
+        }
+
+        public void SetMode(InterviewMode mode)
+        {
+            _mode = mode;
         }
 
         public async void Open()
         {
             gameObject.SetActive(true);
-            foreach (Transform c in listRoot) Destroy(c.gameObject);
-            await BuildListAsync();
+            _ = BuildListAsync();
         }
 
         async Task BuildListAsync()
         {
-            var list = await ResumeSvc.GetListAsync(); // /api/resume/me
-            if (list == null || list.Length == 0) return;
+            // 기존 행 제거
+            if (listRoot != null)
+            {
+                foreach (Transform child in listRoot)
+                    Destroy(child.gameObject);
+            }
+
+            ResumeListItem[] list = Array.Empty<ResumeListItem>();
+
+            Debug.Log($"[Popup] BuildListAsync 시작. 현재 모드: {_mode}");
+
+            try
+            {
+                Func<Task<ResumeListItem[]>> loader =
+                    _mode == InterviewMode.SelfIntro1Min
+                        ? _loadSelfIntro
+                        : _loadInterview;
+
+                if (loader == null)
+                {
+                    Debug.LogWarning(
+                        $"PopupQuestionSelect: loader for mode {_mode} 가 설정되지 않았습니다. " +
+                        $"PanelPrepare에서 ConfigureLoaders 호출 여부를 확인하세요.");
+                    return;
+                }
+
+                list = await loader();
+                Debug.Log($"[Popup] 로더 실행 완료. 가져온 아이템 수: {list?.Length ?? 0}");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"PopupQuestionSelect.BuildListAsync() 실패: {ex}");
+            }
+
+            //var list = await ResumeSvc.GetListAsync(); // /api/resume/me
+            if (list == null || list.Length == 0)
+            {
+                Debug.LogWarning("[Popup] 표시할 리스트가 없습니다.");
+                return;
+            }
 
             foreach (var it in list.OrderByDescending(x => x.modifiedAt))
             {
@@ -51,10 +106,15 @@ namespace App.Presentation.Interview
 
                 if (tCompany) tCompany.text = it.companyName;
                 if (tJob) tJob.text = it.jobName;
-                if (tModified) tModified.text = TryPrettyDate(it.modifiedAt);
-
+                if (tModified)
+                {
+                    tModified.text = string.IsNullOrEmpty(it.modifiedAt)
+                        ? "-"
+                        : TryPrettyDate(it.modifiedAt);
+                }
                 // interviewId가 NULL이면 선택 불가
                 bool selectable = string.Equals(it.progressStatus, "NOT_STARTED", StringComparison.OrdinalIgnoreCase);
+
                 if (btnSelect) btnSelect.interactable = selectable;
                 if (btnText) btnText.text = selectable ? "선택" : "선택 불가";
 
