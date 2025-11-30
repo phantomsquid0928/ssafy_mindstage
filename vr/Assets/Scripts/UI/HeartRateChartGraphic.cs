@@ -450,6 +450,8 @@ public class HeartRateChartGraphic : Graphic
 
         if (questionRanges == null || questionRanges.Count == 0) return;
 
+        if (questionRanges.Count < 5) return;
+
         var chartRt = (RectTransform)transform;
         var rect = chartRt.rect;
         float width = rect.width;

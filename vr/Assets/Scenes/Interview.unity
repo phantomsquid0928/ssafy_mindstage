@@ -241848,7 +241848,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 2419327bf5be99c41a4268c435522a7c, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  target: {fileID: 0}
+  target: {fileID: 371803060}
   headBone: {fileID: 1782927401}
   leftEyeBone: {fileID: 1158875515}
   rightEyeBone: {fileID: 597348338}
@@ -241896,8 +241896,8 @@ MonoBehaviour:
   audioSource: {fileID: 0}
   provider: 1
   enableAcceleration: 1
-  enableKeyboardInput: 1
-  enableTouchInput: 1
+  enableKeyboardInput: 0
+  enableTouchInput: 0
   audioLoopback: 1
   loopbackKey: 108
   showVisemes: 0

@@ -614,7 +614,12 @@ public class ReportDetailController : MonoBehaviour
 
         var hiddenCamObj = new GameObject("PdfLayoutCam_Hidden");
         var hiddenCam = hiddenCamObj.AddComponent<Camera>();
-        hiddenCam.enabled = false;
+
+        // 화면 해상도와 동일한 임시 텍스처 생성
+        var dummyRt = RenderTexture.GetTemporary(Screen.width, Screen.height, 24, RenderTextureFormat.ARGB32);
+
+        hiddenCam.targetTexture = dummyRt; // 렌더링 결과를 텍스처로 보냄 (화면 표시 X)
+        hiddenCam.enabled = true;          // 카메라는 켜둠 (UI 갱신 O)
         hiddenCam.backgroundColor = Color.white;
         hiddenCam.clearFlags = CameraClearFlags.SolidColor;
         hiddenCam.orthographic = true;
@@ -623,6 +628,7 @@ public class ReportDetailController : MonoBehaviour
         var oldRenderMode = pdfCanvas.renderMode;
         var oldWorldCamera = pdfCanvas.worldCamera;
 
+        // 캔버스 연결
         pdfCanvas.renderMode = RenderMode.ScreenSpaceCamera;
         pdfCanvas.worldCamera = hiddenCam;
 
@@ -651,6 +657,7 @@ public class ReportDetailController : MonoBehaviour
                 rt.gameObject.SetActive(true);
         }
 
+        // 레이아웃 안정화 대기 (카메라가 켜져있으므로 정상 계산됨)
         for (int i = 0; i < 3; i++)
         {
             Canvas.ForceUpdateCanvases();
@@ -658,11 +665,15 @@ public class ReportDetailController : MonoBehaviour
             yield return new WaitForEndOfFrame();
         }
 
+        // 확실한 업데이트를 위해 강제 렌더링 호출
+        hiddenCam.Render();
+
         yield return new WaitForSecondsRealtime(0.1f);
 
         bool done = false;
         Exception err = null;
 
+        // 캡처 수행
         yield return PdfExporterMulti.SaveUiPagesToPdfCoroutine(
             pages,
             path,
@@ -671,12 +682,13 @@ public class ReportDetailController : MonoBehaviour
             ex => err = ex
         );
 
+        // [복구 및 정리]
         pdfCanvas.gameObject.SetActive(false);
-
         pdfCanvas.renderMode = oldRenderMode;
         pdfCanvas.worldCamera = oldWorldCamera;
 
-        // 임시 카메라 삭제
+        hiddenCam.targetTexture = null;
+        RenderTexture.ReleaseTemporary(dummyRt); // 임시 텍스처 해제
         Destroy(hiddenCamObj);
 
         if (footer) footer.SetActive(true);
