@@ -39,12 +39,12 @@ public class HeartbeatServiceimpl implements HeartbeatService {
    */
   @Override
   public void saveHeartbeatBatch(HeartbeatBatchRequestDto request) {
-    log.info("[HeartbeatService] 심박수 데이터 배치 저장 시도");
+    log.info("[HeartbeatService] 심박수 데이터 배치 저장 시도 - interviewId: {}", request.interviewId());
     
-    // 면접 세션 검증
-    interviewRepository.findByIdWithResume(request.interviewId())
+    // 면접 세션 검증 (시연용 면접도 포함)
+    interviewRepository.findById(request.interviewId())
         .orElseThrow(() -> {
-          log.warn("[HeartbeatService] 심박수 데이터 배치 저장 실패 - 존재하지 않는 면접");
+          log.warn("[HeartbeatService] 심박수 데이터 배치 저장 실패 - 존재하지 않는 면접 (interviewId: {})", request.interviewId());
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
         });
 
@@ -97,9 +97,12 @@ public class HeartbeatServiceimpl implements HeartbeatService {
   public List<HeartbeatQuestionAvgDto> mapBpmByInterview(Long interviewId) {
     log.info("[HeartbeatService] 인터뷰 기반 자동 매핑 시도 - interviewId: {}", interviewId);
 
-    // 면접 세션 검증
-    interviewRepository.findByIdWithResume(interviewId)
-        .orElseThrow(() -> ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND));
+    // 면접 세션 검증 (시연용 면접도 포함)
+    interviewRepository.findById(interviewId)
+        .orElseThrow(() -> {
+          log.warn("[HeartbeatService] 인터뷰 기반 자동 매핑 실패 - 존재하지 않는 면접 (interviewId: {})", interviewId);
+          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
+        });
 
     // 심박 전체 로드(시간순)
     List<Heartbeat> all = heartbeatRepository.findByInterviewIdOrderByMeasuredAtAsc(interviewId);
