@@ -470,8 +470,8 @@ public class InterviewServiceImpl implements InterviewService {
       log.info("[InterviewService] 시연용 면접 - 빈 자소서 배열 사용");
       resumeQA = new ArrayList<>();
       
-      // JD 찾기: companyId로 JobPosting 조회
-      Long companyId = interviewEndRequestDto.companyId();
+      // JD 찾기: Interview 엔티티에 저장된 companyId로 JobPosting 조회
+      Long companyId = interview.getCompanyId();
       if (companyId != null) {
         List<JobPosting> jobPostings = jobPostingRepository.findByCompanyCompanyId(companyId);
         Optional<JobPosting> latestJobPosting = jobPostings.stream()
@@ -612,9 +612,10 @@ public class InterviewServiceImpl implements InterviewService {
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.COMPANY_NOT_FOUND);
         });
     
-    // 2. Interview 생성 (Resume = null)
+    // 2. Interview 생성 (Resume = null, companyId 저장)
     Interview interview = Interview.builder()
         .resume(null)  // Resume 없이 생성
+        .companyId(companyId)  // 시연용 면접은 companyId 직접 저장
         .progressStatus(ProgressStatus.NOT_STARTED)
         .relatedQuestion(true)  // 꼬리질문 활성화
         .build();
