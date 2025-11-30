@@ -682,17 +682,23 @@ public class ReportServiceImpl implements ReportService {
       throw ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.REPORT_NOT_FOUND);
     }
 
-    // Step 3: Interview 조회 및 권한 확인
-    Interview interview = interviewRepository.findByIdWithResume(report.getInterviewId())
+    // Step 3: Interview 조회 및 권한 확인 (시연용 면접도 포함)
+    Interview interview = interviewRepository.findById(report.getInterviewId())
         .orElseThrow(() -> {
           log.warn("[ReportService] 인터뷰 조회 실패 - interviewId={}", report.getInterviewId());
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
         });
 
     Resume resume = interview.getResume();
-    if (resume == null || !resume.getUserId().equals(userId)) {
-      log.warn("[ReportService] 보고서 삭제 실패 - 접근 권한 없음 (reportId: {}, userId: {})", reportId, userId);
-      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    if (resume != null) {
+      // 일반 면접: userId 확인
+      if (!resume.getUserId().equals(userId)) {
+        log.warn("[ReportService] 보고서 삭제 실패 - 접근 권한 없음 (reportId: {}, userId: {})", reportId, userId);
+        throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+      }
+    } else {
+      // 시연용 면접: 권한 검증 생략 (모든 사용자가 삭제 가능)
+      log.info("[ReportService] 시연용 면접 - 권한 검증 생략");
     }
 
     // Step 4: 소프트 딜리트 수행
@@ -714,18 +720,35 @@ public class ReportServiceImpl implements ReportService {
       return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.REPORT_NOT_FOUND);
     });
 
-    // Interview 조회 및 권한 확인
-    Interview interview = interviewRepository.findByIdWithResume(report.getInterviewId())
-        .orElseThrow(() -> {
-          log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 인터뷰 없음 (interviewId: {})",
-              report.getInterviewId());
-          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
-        });
+    // Interview 조회 및 권한 확인 (시연용 면접도 포함)
+    Long interviewId = report.getInterviewId();
+    log.info("[ReportService] 인터뷰 조회 시도 - interviewId: {}", interviewId);
+    
+    Optional<Interview> interviewOpt = interviewRepository.findById(interviewId);
+    if (interviewOpt.isEmpty()) {
+      log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 인터뷰 없음 (interviewId: {})", interviewId);
+      // 디버깅: findAll로 확인
+      List<Interview> allInterviews = interviewRepository.findAll();
+      log.warn("[ReportService] 디버깅 - 전체 인터뷰 수: {}, interviewId 목록: {}", 
+          allInterviews.size(), 
+          allInterviews.stream().map(Interview::getInterviewId).collect(Collectors.toList()));
+      throw ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
+    }
+    
+    Interview interview = interviewOpt.get();
+    log.info("[ReportService] 인터뷰 조회 성공 - interviewId: {}, resume: {}", 
+        interviewId, interview.getResume() != null ? "있음" : "null(시연용)");
 
     Resume resume = interview.getResume();
-    if (resume == null || !resume.getUserId().equals(userId)) {
-      log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 접근 권한 없음");
-      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    if (resume != null) {
+      // 일반 면접: userId 확인
+      if (!resume.getUserId().equals(userId)) {
+        log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 접근 권한 없음");
+        throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+      }
+    } else {
+      // 시연용 면접: 권한 검증 생략 (모든 사용자가 조회 가능)
+      log.info("[ReportService] 시연용 면접 - 권한 검증 생략");
     }
 
     // 위임 실행
