@@ -61,6 +61,8 @@ namespace App.Presentation.Interview
 
             ResumeListItem[] list = Array.Empty<ResumeListItem>();
 
+            Debug.Log($"[Popup] BuildListAsync 시작. 현재 모드: {_mode}");
+
             try
             {
                 Func<Task<ResumeListItem[]>> loader =
@@ -77,6 +79,7 @@ namespace App.Presentation.Interview
                 }
 
                 list = await loader();
+                Debug.Log($"[Popup] 로더 실행 완료. 가져온 아이템 수: {list?.Length ?? 0}");
             }
             catch (Exception ex)
             {
@@ -84,7 +87,11 @@ namespace App.Presentation.Interview
             }
 
             //var list = await ResumeSvc.GetListAsync(); // /api/resume/me
-            if (list == null || list.Length == 0) return;
+            if (list == null || list.Length == 0)
+            {
+                Debug.LogWarning("[Popup] 표시할 리스트가 없습니다.");
+                return;
+            }
 
             foreach (var it in list.OrderByDescending(x => x.modifiedAt))
             {
@@ -99,8 +106,12 @@ namespace App.Presentation.Interview
 
                 if (tCompany) tCompany.text = it.companyName;
                 if (tJob) tJob.text = it.jobName;
-                if (tModified) tModified.text = TryPrettyDate(it.modifiedAt);
-
+                if (tModified)
+                {
+                    tModified.text = string.IsNullOrEmpty(it.modifiedAt)
+                        ? "-"
+                        : TryPrettyDate(it.modifiedAt);
+                }
                 // interviewId가 NULL이면 선택 불가
                 bool selectable = string.Equals(it.progressStatus, "NOT_STARTED", StringComparison.OrdinalIgnoreCase);
 

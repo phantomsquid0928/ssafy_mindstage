@@ -51,6 +51,9 @@ namespace App.Presentation.Interview
         bool _bootstrapped;        // 초기화 1회 가드
         string _selectedSummary;   // UI 요약 텍스트
 
+        // 선택된 데이터 임시 저장
+        int _selectedJobPostingId = 0; // 1분 자기소개 모드용
+
         void Awake()
         {
             _wear = App.Infra.Services.Resolve<IWearLinkService>();
@@ -63,15 +66,15 @@ namespace App.Presentation.Interview
             if (popupMode) popupMode.gameObject.SetActive(false);
 
             // 질문 목록 로더 주입 (모드별로 분리 가능하게)
-            if (popupQuestion != null && _resume != null)
+            if (popupQuestion != null && _resume is ResumeApiService resumeApi)
             {
                 popupQuestion.ConfigureLoaders(
-                    // 기본 AI 면접 모드용
+                    // 1. 기본 모드: 내 자소서/면접 목록 (/api/resume/me)
                     interviewLoader: () => _resume.GetListAsync(),
 
-                    // 1분 자기소개 모드용 (지금은 임시로 같은 API 사용,
-                    // 나중에 자기소개 전용 API 구현되면 여기만 바꿔주면 됨)
-                    selfIntroLoader: () => _resume.GetListAsync()
+                    // 2. 1분 자기소개 모드: 채용 공고 목록 (/api/JobPosting/list)
+                    // ResumeApiService에 추가한 GetJobPostingsAsync 호출
+                    selfIntroLoader: () => resumeApi.GetJobPostingsAsync()
                 );
             }
 
@@ -170,7 +173,7 @@ namespace App.Presentation.Interview
 
             popupQuestion.SetMode(InterviewStartContext.Mode);
             popupQuestion.gameObject.SetActive(true);
-            popupQuestion.Open(); // 내부에서 /api/resume/me 호출
+            popupQuestion.Open();
         }
 
         async void OnClickWatch()
@@ -195,16 +198,28 @@ namespace App.Presentation.Interview
         // 질문 팝업에서 콜백 받는 곳
         void OnQuestionSelected(ResumeListItem item, string prettySummary)
         {
-            //_selectedResumeId = item.id;
             _selectedSummary = prettySummary;
             _questionSelected = true;
             questionSummary.text = prettySummary;
 
-            // interviewId 전달: 서버가 int였던 값을 문자열로 들고 있을 수 있음 → 안전 파싱
-            int parsed = 0;
-            if (!string.IsNullOrEmpty(item.interviewId))
-                int.TryParse(item.interviewId, out parsed);
-            InterviewStartContext.Set(parsed);          // ← 추가
+            if (InterviewStartContext.Mode == InterviewMode.SelfIntro1Min)
+            {
+                // 1분 자기소개 모드: JobPostingId 저장 (item.id에 매핑됨)
+                int.TryParse(item.id, out _selectedJobPostingId);
+
+                // 아직 면접 생성 전이므로 InterviewId는 없음
+                InterviewStartContext.Set(0);
+            }
+            else
+            {
+                // 기존 모드: InterviewId 저장
+                int parsed = 0;
+                if (!string.IsNullOrEmpty(item.interviewId))
+                    int.TryParse(item.interviewId, out parsed);
+
+                _selectedJobPostingId = 0;
+                InterviewStartContext.Set(parsed);
+            }
 
             UpdateReadyUi();
         }
@@ -223,33 +238,60 @@ namespace App.Presentation.Interview
         {
             if (btnDone == null || !btnDone.interactable) return;
 
-            // 중복 클릭 방지
             btnDone.interactable = false;
+
+            // 1. 1분 자기소개 모드: API 호출 후 이동
+            if (InterviewStartContext.Mode == InterviewMode.SelfIntro1Min)
+            {
+                if (doneHint) doneHint.text = "면접 생성 중...";
+
+                var apiService = _resume as ResumeApiService;
+                if (apiService != null)
+                {
+                    // POST /api/Interview/demo/create 호출
+                    var result = await apiService.CreateDemoInterviewAsync(_selectedJobPostingId);
+
+                    if (result != null)
+                    {
+                        // 응답 데이터 Context에 저장
+                        InterviewStartContext.Set(result.interviewId);
+                        InterviewStartContext.SetDemoData(
+                            result.questionId,
+                            result.questionPresignedUrl,
+                            result.exampleIntroduction
+                        );
+
+                        // 꼬리질문 없이 바로 이동
+                        InterviewStartContext.SetFollowups(false);
+                        await SceneLoader.LoadSingleAsync(SceneIds.Interview);
+                        return;
+                    }
+                    else
+                    {
+                        if (doneHint) doneHint.text = "<color=red>면접 생성 실패</color>";
+                        btnDone.interactable = true;
+                        return;
+                    }
+                }
+            }
+
+            // 2. 기존 모드: 꼬리질문 팝업 후 이동
             if (doneHint) doneHint.text = "로딩 중...";
 
-            // 꼬리질문 사용 여부 묻기
             if (popupTail != null)
             {
                 popupTail.Open(async useTail =>
                 {
-                    InterviewStartContext.SetFollowups(useTail);   // ← 선택값 저장
-                    try
-                    {
-                        await SceneLoader.LoadSingleAsync(SceneIds.Interview);
-                    }
-                    finally
-                    {
-                        // 씬 전환 실패 시 재시도 가능하도록 복구
-                        //btnDone.interactable = true;
-                    }
+                    InterviewStartContext.SetFollowups(useTail);
+                    await SceneLoader.LoadSingleAsync(SceneIds.Interview);
                 });
-                return; // 팝업 콜백에서 씬 이동
             }
-
-            // 팝업이 없으면 기본 false
-            InterviewStartContext.SetFollowups(false);
-            try { await SceneLoader.LoadSingleAsync(SceneIds.Interview); }
-            finally { btnDone.interactable = true; }
+            else
+            {
+                InterviewStartContext.SetFollowups(false);
+                await SceneLoader.LoadSingleAsync(SceneIds.Interview);
+                btnDone.interactable = true;
+            }
         }
     }
 
@@ -259,15 +301,30 @@ namespace App.Presentation.Interview
         public static bool Followups { get; private set; }
         public static InterviewMode Mode { get; private set; } = InterviewMode.QuestionSet;
 
+        public static int DemoQuestionId { get; private set; }
+        public static string DemoAudioUrl { get; private set; }
+        public static string DemoExampleText { get; private set; }
+
         public static void Set(int id) => InterviewId = id;
         public static void SetFollowups(bool on) => Followups = on;
         public static void SetMode(InterviewMode m) => Mode = m;
+
+        public static void SetDemoData(int qId, string url, string example)
+        {
+            DemoQuestionId = qId;
+            DemoAudioUrl = url;
+            DemoExampleText = example;
+        }
 
         public static void Clear()
         {
             InterviewId = 0;
             Followups = false;
             Mode = InterviewMode.QuestionSet;
+
+            DemoQuestionId = 0;
+            DemoAudioUrl = null;
+            DemoExampleText = null;
         }
     }
 }
