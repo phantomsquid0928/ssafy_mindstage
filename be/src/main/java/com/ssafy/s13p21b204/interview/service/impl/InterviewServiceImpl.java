@@ -602,27 +602,35 @@ public class InterviewServiceImpl implements InterviewService {
 
   @Override
   @Transactional
-  public DemoInterviewResponseDto createDemoInterview(Long userId, Long companyId) {
-    log.info("[InterviewService] 시연용 면접 생성 시도 - userId={}, companyId={}", userId, companyId);
+  public DemoInterviewResponseDto createDemoInterview(Long userId, Long jobPostingId) {
+    log.info("[InterviewService] 시연용 면접 생성 시도 - userId={}, jobPostingId={}", userId, jobPostingId);
     
-    // 1. Company 조회 (존재 여부 확인)
-    Company company = companyRepository.findById(companyId)
+    // 1. JobPosting 조회 (존재 여부 확인 및 Company 정보 포함)
+    JobPosting jobPosting = jobPostingRepository.findById(jobPostingId)
         .orElseThrow(() -> {
-          log.warn("[InterviewService] 시연용 면접 생성 실패 - 기업 없음 (companyId: {})", companyId);
-          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.COMPANY_NOT_FOUND);
+          log.warn("[InterviewService] 시연용 면접 생성 실패 - 채용 공고 없음 (jobPostingId: {})", jobPostingId);
+          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.JOB_POSTING_NOT_FOUND);
         });
     
-    // 2. Interview 생성 (Resume = null, companyId 저장)
+    // 2. Company 정보 추출
+    Company company = jobPosting.getCompany();
+    if (company == null) {
+      log.warn("[InterviewService] 시연용 면접 생성 실패 - 채용 공고에 회사 정보 없음 (jobPostingId: {})", jobPostingId);
+      throw ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.COMPANY_NOT_FOUND);
+    }
+    
+    // 3. Interview 생성 (Resume = null, companyId 저장)
     Interview interview = Interview.builder()
         .resume(null)  // Resume 없이 생성
-        .companyId(companyId)  // 시연용 면접은 companyId 직접 저장
+        .companyId(company.getCompanyId())  // JobPosting의 Company ID 저장
         .progressStatus(ProgressStatus.NOT_STARTED)
         .relatedQuestion(true)  // 꼬리질문 활성화
         .build();
     Interview savedInterview = interviewRepository.save(interview);
-    log.info("[InterviewService] 시연용 Interview 생성 완료 - interviewId={}", savedInterview.getInterviewId());
+    log.info("[InterviewService] 시연용 Interview 생성 완료 - interviewId={}, jobPostingId={}, companyId={}", 
+        savedInterview.getInterviewId(), jobPostingId, company.getCompanyId());
     
-    // 3. 고정된 질문 1개만 DB 저장
+    // 4. 고정된 질문 1개만 DB 저장
     InterviewQuestion demoQuestion = InterviewQuestion.builder()
         .interviewId(savedInterview.getInterviewId())
         .content("1분 자기소개 해주세요")
@@ -632,10 +640,10 @@ public class InterviewServiceImpl implements InterviewService {
     InterviewQuestion savedQuestion = interviewQuestionRepository.save(demoQuestion);
     log.info("[InterviewService] 시연용 질문 생성 완료 - questionId={}", savedQuestion.getInterviewQuestionId());
     
-    // 4. Presigned URL 생성
+    // 5. Presigned URL 생성
     String presignedUrl = s3Util.generateDownloadPresignedUrl(savedQuestion.getS3Key());
     
-    // 5. 1분 자기소개용 더미데이터 생성 (프론트에서 보여주기용)
+    // 6. 1분 자기소개용 더미데이터 생성 (프론트에서 보여주기용)
     String exampleIntroduction = getExampleIntroduction();
     
     log.info("[InterviewService] 시연용 면접 생성 완료 - interviewId={}, questionId={}", 

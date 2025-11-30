@@ -52,8 +52,8 @@ public interface InterviewService {
      * 시연용 면접 생성 (1분 자기소개)
      * 
      * @param userId 사용자 ID
-     * @param companyId 기업 ID (프론트에서 전달)
+     * @param jobPostingId 채용 공고 ID (프론트에서 전달)
      * @return 시연용 면접 정보 (interviewId, questionId, presignedUrl, exampleIntroduction)
      */
-    DemoInterviewResponseDto createDemoInterview(Long userId, Long companyId);
+    DemoInterviewResponseDto createDemoInterview(Long userId, Long jobPostingId);
 }
