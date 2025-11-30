@@ -403,17 +403,23 @@ public class ReportServiceImpl implements ReportService {
       return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.REPORT_NOT_FOUND);
     });
 
-    // Step 2: Interview 조회 및 권한 확인
-    Interview interview = interviewRepository.findByIdWithResume(report.getInterviewId())
+    // Step 2: Interview 조회 및 권한 확인 (시연용 면접도 포함)
+    Interview interview = interviewRepository.findById(report.getInterviewId())
         .orElseThrow(() -> {
           log.warn("[ReportService] 인터뷰 조회 실패 - interviewId={}", report.getInterviewId());
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
         });
 
     Resume resume = interview.getResume();
-    if (resume == null || !resume.getUserId().equals(userId)) {
-      log.warn("[ReportService] 보고서 조회 실패 - 접근 권한 없음 ");
-      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    if (resume != null) {
+      // 일반 면접: userId 확인
+      if (!resume.getUserId().equals(userId)) {
+        log.warn("[ReportService] 보고서 조회 실패 - 접근 권한 없음 ");
+        throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+      }
+    } else {
+      // 시연용 면접: 권한 검증 생략 (모든 사용자가 조회 가능)
+      log.info("[ReportService] 시연용 면접 - 권한 검증 생략");
     }
 
     // Step 3: Report 상태 확인 (COMPLETED 또는 REPORTED 상태일 때만 조회 가능)
@@ -452,7 +458,7 @@ public class ReportServiceImpl implements ReportService {
 
     // Step 6: Average Scores 계산 (같은 jobPostingId를 가진 모든 인터뷰의 REPORTED 상태인 리포트들의 scores 평균)
     HashMap<String, Integer> averageScores = new HashMap<>();
-    if (resume.getJobPosting() != null) {
+    if (resume != null && resume.getJobPosting() != null) {
       Long jobPostingId = resume.getJobPosting().getJobPostingId();
 
       // 같은 jobPostingId를 가진 모든 인터뷰 조회 (쿼리 최적화)
