@@ -385,7 +385,7 @@ public class InterviewController {
 
   @Operation(
       summary = "시연용 면접 생성 (1분 자기소개)",
-      description = "시연용 면접을 생성합니다. 고정된 질문 1개('1분 자기소개 해주세요')만 생성되며, 자기소개서는 필요 없습니다. 기업 ID만 제공하면 됩니다."
+      description = "시연용 면접을 생성합니다. 고정된 질문 1개('1분 자기소개 해주세요')만 생성되며, 자기소개서는 필요 없습니다. 채용 공고 ID를 제공하면 됩니다."
   )
   @ApiResponses({
       @ApiResponse(
@@ -394,10 +394,10 @@ public class InterviewController {
       ),
       @ApiResponse(
           responseCode = "404",
-          description = "기업을 찾을 수 없습니다.",
+          description = "채용 공고를 찾을 수 없습니다.",
           content = @Content(
               examples = @ExampleObject(
-                  value = "{\"success\": false, \"message\": \"기업을 찾을 수 없습니다.\"}"
+                  value = "{\"success\": false, \"message\": \"채용 공고를 찾을 수 없습니다.\"}"
               )
           )
       )
@@ -405,15 +405,15 @@ public class InterviewController {
   @PostMapping("/demo/create")
   public ResponseEntity<ApiResult<DemoInterviewResponseDto>> createDemoInterview(
       @AuthenticationPrincipal UserPrincipal userPrincipal,
-      @Parameter(description = "기업 ID", example = "1", required = true)
+      @Parameter(description = "채용 공고 ID", example = "1", required = true)
       @RequestParam
-      @jakarta.validation.constraints.NotNull(message = "기업 ID는 필수입니다.")
-      @jakarta.validation.constraints.Positive(message = "기업 ID는 양수여야 합니다.")
-      Long companyId
+      @jakarta.validation.constraints.NotNull(message = "채용 공고 ID는 필수입니다.")
+      @jakarta.validation.constraints.Positive(message = "채용 공고 ID는 양수여야 합니다.")
+      Long jobPostingId
   ) {
     DemoInterviewResponseDto response = interviewService.createDemoInterview(
         userPrincipal.getUserId(), 
-        companyId
+        jobPostingId
     );
     return ResponseEntity.ok(ApiResult.success(response));
   }
