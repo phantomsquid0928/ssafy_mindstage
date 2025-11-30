@@ -529,6 +529,8 @@ public class ReportServiceImpl implements ReportService {
     List<Long> interviewIds = interviews.stream()
         .map(Interview::getInterviewId)
         .collect(Collectors.toList());
+    
+    log.info("[ReportService] 조회할 인터뷰 ID 목록 - interviewIds: {}", interviewIds);
 
     // Step 3: 한 번의 쿼리로 모든 리포트 조회 (N+1 쿼리 문제 해결)
     List<Report> allReports = reportRepository.findByInterviewIdIn(interviewIds);
@@ -540,6 +542,24 @@ public class ReportServiceImpl implements ReportService {
       Map<ProgressStatus, Long> statusCount = allReports.stream()
           .collect(Collectors.groupingBy(Report::getProgressStatus, Collectors.counting()));
       log.info("[ReportService] 리포트 상태별 통계 - {}", statusCount);
+      
+      // 각 리포트의 상세 정보 로깅 (디버깅용)
+      for (Report report : allReports) {
+        log.info("[ReportService] 리포트 상세 - reportId: {}, interviewId: {}, progressStatus: {}, status: {}, deletedAt: {}",
+            report.getReportId(), report.getInterviewId(), report.getProgressStatus(), 
+            report.getStatus(), report.getDeletedAt());
+      }
+    } else {
+      log.warn("[ReportService] 리포트가 조회되지 않음 - interviewIds: {}", interviewIds);
+      // MongoDB에서 직접 조회해보기 (삭제된 것 포함)
+      for (Long interviewId : interviewIds) {
+        Optional<Report> reportOpt = reportRepository.findByInterviewIdIncludingDeleted(interviewId);
+        if (reportOpt.isPresent()) {
+          Report report = reportOpt.get();
+          log.warn("[ReportService] 삭제된 리포트 발견 - interviewId: {}, reportId: {}, status: {}, deletedAt: {}, progressStatus: {}",
+              interviewId, report.getReportId(), report.getStatus(), report.getDeletedAt(), report.getProgressStatus());
+        }
+      }
     }
 
     // Step 4: COMPLETED 또는 REPORTED 상태인 리포트만 필터링하고, interviewId를 키로 하는 Map 생성
