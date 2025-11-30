@@ -18,14 +18,7 @@ public record InterviewEndRequestDto(
         requiredMode = Schema.RequiredMode.REQUIRED
     )
     @NotBlank(message = "면접 음성 파일 S3 키는 필수입니다.")
-    String s3Key,
-    
-    @Schema(
-        description = "기업 ID (시연용 면접용, 선택적)", 
-        example = "1", 
-        requiredMode = Schema.RequiredMode.NOT_REQUIRED
-    )
-    Long companyId
+    String s3Key
 ) {
 }
 
