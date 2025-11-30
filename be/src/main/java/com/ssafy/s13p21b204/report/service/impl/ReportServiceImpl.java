@@ -537,7 +537,24 @@ public class ReportServiceImpl implements ReportService {
     
     log.info("[ReportService] 모든 리포트 조회 완료 - 리포트 수: {}", allReports.size());
     
-    // Step 4: 사용자 소유 인터뷰의 리포트만 필터링
+    // Step 4: 리포트의 interviewId 목록 추출
+    List<Long> reportInterviewIds = allReports.stream()
+        .map(Report::getInterviewId)
+        .distinct()
+        .collect(Collectors.toList());
+    
+    // Step 5: 리포트의 interviewId로 인터뷰 일괄 조회 (N+1 쿼리 방지)
+    List<Interview> reportInterviews = interviewRepository.findAllById(reportInterviewIds);
+    
+    // Step 6: 시연용 면접(resume이 null)의 interviewId 목록 추출
+    List<Long> demoInterviewIds = reportInterviews.stream()
+        .filter(interview -> interview.getResume() == null)
+        .map(Interview::getInterviewId)
+        .collect(Collectors.toList());
+    
+    log.info("[ReportService] 시연용 면접 ID 목록 - demoInterviewIds: {}", demoInterviewIds);
+    
+    // Step 7: 사용자 소유 인터뷰의 리포트만 필터링 (일반 면접 + 시연용 면접)
     List<Report> userReports = allReports.stream()
         .filter(report -> {
           Long interviewId = report.getInterviewId();
@@ -545,9 +562,8 @@ public class ReportServiceImpl implements ReportService {
           if (userInterviewIds.contains(interviewId)) {
             return true;
           }
-          // 시연용 면접(resume이 null)인 경우는 모든 사용자에게 표시하지 않음
-          // 필요시 여기서 추가 필터링 로직 구현
-          return false;
+          // 시연용 면접인 경우도 포함
+          return demoInterviewIds.contains(interviewId);
         })
         .collect(Collectors.toList());
     
@@ -558,19 +574,21 @@ public class ReportServiceImpl implements ReportService {
       return new ArrayList<>();
     }
 
-    // Step 5: 리포트의 interviewId로 Interview 조회 및 DTO 변환
+    // Step 8: 리포트의 interviewId로 Interview 조회 및 DTO 변환
+    // Step 5에서 이미 조회한 reportInterviews를 Map으로 변환하여 재사용
+    Map<Long, Interview> interviewMap = reportInterviews.stream()
+        .collect(Collectors.toMap(Interview::getInterviewId, interview -> interview));
+    
     List<ReportResponseSummaryDto> reportSummaries = new ArrayList<>();
     for (Report report : userReports) {
       Long interviewId = report.getInterviewId();
       
-      // Interview 조회 (시연용 면접도 포함)
-      Optional<Interview> interviewOpt = interviewRepository.findById(interviewId);
-      if (interviewOpt.isEmpty()) {
+      // Step 5에서 이미 조회한 인터뷰 사용
+      Interview interview = interviewMap.get(interviewId);
+      if (interview == null) {
         log.warn("[ReportService] 인터뷰 조회 실패 - interviewId: {}", interviewId);
         continue;
       }
-      
-      Interview interview = interviewOpt.get();
       Resume resume = interview.getResume();
       
       String companyName;
@@ -618,7 +636,7 @@ public class ReportServiceImpl implements ReportService {
       reportSummaries.add(summaryDto);
     }
 
-    // Step 6: 최신순 정렬 (createdAt 기준 내림차순)
+    // Step 9: 최신순 정렬 (createdAt 기준 내림차순)
     reportSummaries.sort((a, b) -> {
       LocalDateTime aCreatedAt = a.createdAt();
       LocalDateTime bCreatedAt = b.createdAt();
