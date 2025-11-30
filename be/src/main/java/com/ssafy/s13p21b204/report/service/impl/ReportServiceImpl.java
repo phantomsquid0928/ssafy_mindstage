@@ -469,9 +469,10 @@ public class ReportServiceImpl implements ReportService {
         log.info("[ReportService] 리포트 일괄 조회 완료 - 인터뷰 수: {}, 리포트 수: {}",
             interviewIds.size(), allReports.size());
 
-        // REPORTED 상태인 리포트만 필터링
+        // COMPLETED 또는 REPORTED 상태인 리포트만 필터링
         List<Report> reports = allReports.stream()
-            .filter(r -> r.getProgressStatus().equals(ProgressStatus.COMPLETED))
+            .filter(r -> r.getProgressStatus().equals(ProgressStatus.COMPLETED)
+                || r.getProgressStatus().equals(ProgressStatus.REPORTED))
             .collect(Collectors.toList());
 
         // scores 평균 계산
@@ -533,28 +534,21 @@ public class ReportServiceImpl implements ReportService {
     List<Report> allReports = reportRepository.findByInterviewIdIn(interviewIds);
     log.info("[ReportService] 리포트 일괄 조회 완료 - 인터뷰 수: {}, 리포트 수: {}",
         interviewIds.size(), allReports.size());
+    
+    // 리포트 상태별 통계 로깅 (디버깅용)
+    if (!allReports.isEmpty()) {
+      Map<ProgressStatus, Long> statusCount = allReports.stream()
+          .collect(Collectors.groupingBy(Report::getProgressStatus, Collectors.counting()));
+      log.info("[ReportService] 리포트 상태별 통계 - {}", statusCount);
+    }
 
-    // Step 4: REPORTED 상태인 리포트만 필터링하고, interviewId를 키로 하는 Map 생성
-    // 중복 키 발생 시 더 최신 리포트(createdAt이 더 큰 것)를 사용
+    // Step 4: COMPLETED 또는 REPORTED 상태인 리포트만 필터링하고, interviewId를 키로 하는 Map 생성
     Map<Long, Report> reportMap = allReports.stream()
-        .filter(report -> report.getProgressStatus().equals(ProgressStatus.COMPLETED))
+        .filter(report -> report.getProgressStatus().equals(ProgressStatus.COMPLETED)
+            || report.getProgressStatus().equals(ProgressStatus.REPORTED))
         .collect(Collectors.toMap(
             Report::getInterviewId,
-            report -> report,
-            (existing, replacement) -> {
-              // createdAt이 null이 아닌 경우 더 최신 것을 선택
-              LocalDateTime existingCreatedAt = existing.getCreatedAt();
-              LocalDateTime replacementCreatedAt = replacement.getCreatedAt();
-              
-              if (existingCreatedAt == null) {
-                return replacement;
-              }
-              if (replacementCreatedAt == null) {
-                return existing;
-              }
-              // 더 최신 리포트 반환 (createdAt이 더 큰 것)
-              return replacementCreatedAt.isAfter(existingCreatedAt) ? replacement : existing;
-            }
+            report -> report
         ));
 
     // Step 5: Interview와 Report를 매핑하여 DTO 변환
@@ -562,7 +556,7 @@ public class ReportServiceImpl implements ReportService {
     for (Interview interview : interviews) {
       Report report = reportMap.get(interview.getInterviewId());
       if (report == null) {
-        // REPORTED 상태인 리포트가 없으면 건너뜀
+        // COMPLETED 또는 REPORTED 상태인 리포트가 없으면 건너뜀
         continue;
       }
 
