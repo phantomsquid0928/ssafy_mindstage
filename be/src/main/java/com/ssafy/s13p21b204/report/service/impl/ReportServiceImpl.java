@@ -51,14 +51,17 @@ public class ReportServiceImpl implements ReportService {
   private final ReplyRepository replyRepository;
 
   @Override
+  @Transactional
   public void createReport(Long interviewId) {
     log.info("[ReportService] 리포트 생성 시도 (CREATING 상태) - interviewId={}", interviewId);
 
-    // 이미 리포트가 존재하는지 확인
-    Optional<Report> existingReport = reportRepository.findByInterviewId(interviewId);
-    if (existingReport.isPresent()) {
-      log.warn("[ReportService] 리포트가 이미 존재함 - interviewId={}, reportId={}",
-          interviewId, existingReport.get().getReportId());
+    // 이미 리포트가 존재하는지 확인 (여러 개가 있을 수 있으므로 가장 최신 것 확인)
+    List<Report> existingReports = reportRepository.findAllByInterviewId(interviewId);
+    Optional<Report> latestReportOpt = findLatestReport(existingReports);
+    if (latestReportOpt.isPresent()) {
+      Report latestReport = latestReportOpt.get();
+      log.warn("[ReportService] 리포트가 이미 존재함 - interviewId={}, reportId={}, 리포트 수={}",
+          interviewId, latestReport.getReportId(), existingReports.size());
       return;
     }
 
@@ -68,17 +71,33 @@ public class ReportServiceImpl implements ReportService {
         qnaList.size());
 
     // CREATING 상태로 리포트 생성
-    Report report = Report.builder()
-        .interviewId(interviewId)
-        .progressStatus(ProgressStatus.CREATING)
-        .scores(new HashMap<>())
-        .report("")
-        .qnaList(qnaList)
-        .build();
+    // MongoDB unique index가 있지만 동시성 문제로 중복 생성될 수 있으므로 try-catch로 처리
+    try {
+      Report report = Report.builder()
+          .interviewId(interviewId)
+          .progressStatus(ProgressStatus.CREATING)
+          .scores(new HashMap<>())
+          .report("")
+          .qnaList(qnaList)
+          .build();
 
-    reportRepository.save(report);
-    log.info("[ReportService] 리포트 생성 완료 (CREATING 상태) - reportId={}, interviewId={}, Q&A 개수: {}",
-        report.getReportId(), interviewId, qnaList.size());
+      reportRepository.save(report);
+      log.info("[ReportService] 리포트 생성 완료 (CREATING 상태) - reportId={}, interviewId={}, Q&A 개수: {}",
+          report.getReportId(), interviewId, qnaList.size());
+    } catch (org.springframework.dao.DuplicateKeyException e) {
+      // MongoDB unique index 위반 시 (동시 요청으로 인한 중복 생성)
+      log.warn("[ReportService] 리포트 생성 중복 시도 감지 - interviewId={}, 이미 다른 요청에서 생성됨", interviewId);
+      // 이미 생성된 리포트를 조회하여 반환 (정상 동작)
+      List<Report> reportsAfterSave = reportRepository.findAllByInterviewId(interviewId);
+      Optional<Report> savedReportOpt = findLatestReport(reportsAfterSave);
+      if (savedReportOpt.isPresent()) {
+        log.info("[ReportService] 중복 생성 시도 후 기존 리포트 확인 완료 - reportId={}", 
+            savedReportOpt.get().getReportId());
+      }
+    } catch (Exception e) {
+      log.error("[ReportService] 리포트 생성 실패 - interviewId={}, error={}", interviewId, e.getMessage(), e);
+      throw e;
+    }
   }
 
   @Override
@@ -86,12 +105,18 @@ public class ReportServiceImpl implements ReportService {
   public void updateReport(Long interviewId, AiEndInterviewResponse aiEndInterviewResponse) {
     log.info("[ReportService] 리포트 업데이트 시도 - interviewId={}", interviewId);
 
-    // 기존 리포트 조회
-    Report report = reportRepository.findByInterviewId(interviewId)
+    // 기존 리포트 조회 (여러 개가 있을 수 있으므로 가장 최신 것 선택)
+    List<Report> reports = reportRepository.findAllByInterviewId(interviewId);
+    Report report = findLatestReport(reports)
         .orElseThrow(() -> {
           log.error("[ReportService] 리포트 업데이트 실패 - 리포트 없음 (interviewId: {})", interviewId);
           return new RuntimeException("리포트를 찾을 수 없습니다. interviewId: " + interviewId);
         });
+    
+    if (reports.size() > 1) {
+      log.warn("[ReportService] 여러 리포트 발견 - interviewId={}, 리포트 수={}, 가장 최신 리포트 사용 (reportId={})",
+          interviewId, reports.size(), report.getReportId());
+    }
 
     // scores 추출
     Map<String, Integer> scores = aiEndInterviewResponse.getScores();
@@ -237,14 +262,20 @@ public class ReportServiceImpl implements ReportService {
   public void markReportAsFailed(Long interviewId) {
     log.info("[ReportService] 리포트 실패 처리 시도 - interviewId={}", interviewId);
 
-    // 기존 리포트 조회
-    Optional<Report> reportOpt = reportRepository.findByInterviewId(interviewId);
+    // 기존 리포트 조회 (여러 개가 있을 수 있으므로 가장 최신 것 선택)
+    List<Report> reports = reportRepository.findAllByInterviewId(interviewId);
+    Optional<Report> reportOpt = findLatestReport(reports);
     if (reportOpt.isEmpty()) {
       log.warn("[ReportService] 리포트가 존재하지 않아 실패 처리 불가 - interviewId={}", interviewId);
       return;
     }
 
     Report report = reportOpt.get();
+    
+    if (reports.size() > 1) {
+      log.warn("[ReportService] 여러 리포트 발견 - interviewId={}, 리포트 수={}, 가장 최신 리포트 사용 (reportId={})",
+          interviewId, reports.size(), report.getReportId());
+    }
 
     // 리포트를 FAILED 상태로 변경
     Report failedReport = Report.builder()
@@ -652,6 +683,28 @@ public class ReportServiceImpl implements ReportService {
         report.getInterviewId());
     log.info("[ReportService] 질문별 평균 심박 조회 완료 - count={}", result != null ? result.size() : 0);
     return result;
+  }
+
+  /**
+   * 여러 리포트 중 가장 최신 리포트를 선택 (createdAt 기준 내림차순)
+   * @param reports 리포트 리스트
+   * @return 가장 최신 리포트 (Optional)
+   */
+  private Optional<Report> findLatestReport(List<Report> reports) {
+    if (reports == null || reports.isEmpty()) {
+      return Optional.empty();
+    }
+    
+    return reports.stream()
+        .sorted((a, b) -> {
+          LocalDateTime aCreatedAt = a.getCreatedAt();
+          LocalDateTime bCreatedAt = b.getCreatedAt();
+          if (aCreatedAt == null && bCreatedAt == null) return 0;
+          if (aCreatedAt == null) return 1;
+          if (bCreatedAt == null) return -1;
+          return bCreatedAt.compareTo(aCreatedAt);
+        })
+        .findFirst();
   }
 
   /**
