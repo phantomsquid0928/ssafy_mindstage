@@ -1,5 +1,6 @@
 ﻿using App.Core;
 using App.Infra;
+using App.Services;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -57,6 +58,76 @@ public class ResumeApiService : IResumeService
         .ToArray();
 
         return list;
+    }
+
+    public async Task<ResumeListItem[]> GetJobPostingsAsync()
+    {
+        JobPostingDto[] rawList = Array.Empty<JobPostingDto>();
+
+        try
+        {
+            var response = await HttpClientBase.GetJson<JobPostingDto[]>("/api/JobPosting/list");
+
+            if (response == null)
+            {
+                Debug.LogError("[API] 응답이 NULL입니다.");
+            }
+            else
+            {
+                rawList = response;
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.LogError($"GetJobPostingsAsync 실패: {ex}");
+        }
+
+        // 변환 로직
+        var result = rawList.Select(x => new ResumeListItem
+        {
+            id = x.jobPostingId.ToString(),
+            title = $"{x.companyName} / {x.part}",
+            companyName = x.companyName,
+            jobName = x.part,
+            modifiedAt = null,
+            progressStatus = "NOT_STARTED",
+            interviewId = null
+        })
+        .ToArray();
+
+        return result;
+    }
+
+    public async Task<DemoInterviewResponse> CreateDemoInterviewAsync(int jobPostingId)
+    {
+        var url = $"/api/Interview/demo/create?jobPostingId={jobPostingId}";
+
+        try
+        {
+            // POST 요청
+            var (status, text, _, error) = await HttpClientBase.PostJsonAuto(
+                 HttpClientBase.BaseUrl + url, 
+                 "{}",
+                 auth: true
+            );
+
+            if (status >= 200 && status < 300)
+            {
+                var res = JsonUtility.FromJson<ApiResponse<DemoInterviewResponse>>(text);
+                if (res != null && res.success)
+                {
+                    return res.data;
+                }
+            }
+
+            Debug.LogError($"데모 면접 생성 실패 {status}: {error}\n{text}");
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Debug.LogError($"CreateDemoInterviewAsync 예외: {ex}");
+            return null;
+        }
     }
 
     public async Task<ResumeDetail> GetAsync(string resumeId)
@@ -176,5 +247,33 @@ public class ResumeApiService : IResumeService
     {
         public int questionId;
         public string content;
+    }
+
+    [Serializable]
+    class ApiResponse<T>
+    {
+        public bool success;
+        public string message;
+        public string code;
+        public T data;
+    }
+
+    // 채용 공고 DTO
+    [Serializable]
+    public class JobPostingDto
+    {
+        public long jobPostingId;
+        public string companyName;
+        public string part;
+    }
+
+    // 데모 면접 생성 응답 DTO
+    [Serializable]
+    public class DemoInterviewResponse
+    {
+        public int interviewId;
+        public int questionId;
+        public string questionPresignedUrl;
+        public string exampleIntroduction;
     }
 }
