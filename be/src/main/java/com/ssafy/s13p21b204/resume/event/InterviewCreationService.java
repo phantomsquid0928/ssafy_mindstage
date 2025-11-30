@@ -35,8 +35,15 @@ public class InterviewCreationService {
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.RESUME_NOT_FOUND);
         });
 
+    // Resume를 통해 Company ID 조회
+    Long companyId = null;
+    if (resume.getJobPosting() != null && resume.getJobPosting().getCompany() != null) {
+      companyId = resume.getJobPosting().getCompany().getCompanyId();
+    }
+
     Interview interview = Interview.builder()
         .resume(resume)
+        .companyId(companyId)  // 일반 면접은 Resume를 통해 companyId 저장
         .progressStatus(ProgressStatus.CREATING)
         .relatedQuestion(false)
         .build();
