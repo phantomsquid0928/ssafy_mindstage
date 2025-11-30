@@ -15,6 +15,8 @@ import com.ssafy.s13p21b204.interview.entity.Reply;
 import com.ssafy.s13p21b204.interview.repository.InterviewQuestionRepository;
 import com.ssafy.s13p21b204.interview.repository.InterviewRepository;
 import com.ssafy.s13p21b204.interview.repository.ReplyRepository;
+import com.ssafy.s13p21b204.company.repository.CompanyRepository;
+import com.ssafy.s13p21b204.jobPosting.entity.JobPosting.Part;
 import com.ssafy.s13p21b204.report.dto.ReportResponseDetailDto;
 import com.ssafy.s13p21b204.report.dto.ReportResponseSummaryDto;
 import com.ssafy.s13p21b204.report.entity.QnaItem;
@@ -49,6 +51,7 @@ public class ReportServiceImpl implements ReportService {
   private final HeartbeatService heartbeatService;
   private final InterviewQuestionRepository interviewQuestionRepository;
   private final ReplyRepository replyRepository;
+  private final CompanyRepository companyRepository;
 
   @Override
   @Transactional
@@ -516,91 +519,100 @@ public class ReportServiceImpl implements ReportService {
   public List<ReportResponseSummaryDto> getReports(Long userId) {
     log.info("[ReportService] 보고서 목록 조회 시도 - userId={}", userId);
 
-    // Step 1: userId로 해당 사용자의 모든 Interview 조회 (Resume, JobPosting, Company 함께 조회)
-    List<Interview> interviews = interviewRepository.findByUserId(userId);
-    log.info("[ReportService] 사용자 인터뷰 조회 완료 - userId: {}, 인터뷰 수: {}", userId, interviews.size());
+    // Step 1: userId로 해당 사용자의 모든 Interview 조회 (일반 면접만, Resume이 있는 것만)
+    List<Interview> userInterviews = interviewRepository.findByUserId(userId);
+    log.info("[ReportService] 사용자 일반 인터뷰 조회 완료 - userId: {}, 인터뷰 수: {}", userId, userInterviews.size());
 
-    if (interviews.isEmpty()) {
-      log.info("[ReportService] 보고서 목록 조회 완료 - 인터뷰가 없어 빈 리스트 반환");
-      return new ArrayList<>();
-    }
-
-    // Step 2: 모든 인터뷰 ID를 리스트로 추출
-    List<Long> interviewIds = interviews.stream()
+    // Step 2: 모든 인터뷰 ID를 리스트로 추출 (일반 면접)
+    List<Long> userInterviewIds = userInterviews.stream()
         .map(Interview::getInterviewId)
         .collect(Collectors.toList());
     
-    log.info("[ReportService] 조회할 인터뷰 ID 목록 - interviewIds: {}", interviewIds);
-
-    // Step 3: 한 번의 쿼리로 모든 리포트 조회 (N+1 쿼리 문제 해결)
-    List<Report> allReports = reportRepository.findByInterviewIdIn(interviewIds);
-    log.info("[ReportService] 리포트 일괄 조회 완료 - 인터뷰 수: {}, 리포트 수: {}",
-        interviewIds.size(), allReports.size());
-    
-    // 리포트 상태별 통계 로깅 (디버깅용)
-    if (!allReports.isEmpty()) {
-      Map<ProgressStatus, Long> statusCount = allReports.stream()
-          .collect(Collectors.groupingBy(Report::getProgressStatus, Collectors.counting()));
-      log.info("[ReportService] 리포트 상태별 통계 - {}", statusCount);
-      
-      // 각 리포트의 상세 정보 로깅 (디버깅용)
-      for (Report report : allReports) {
-        log.info("[ReportService] 리포트 상세 - reportId: {}, interviewId: {}, progressStatus: {}, status: {}, deletedAt: {}",
-            report.getReportId(), report.getInterviewId(), report.getProgressStatus(), 
-            report.getStatus(), report.getDeletedAt());
-      }
-    } else {
-      log.warn("[ReportService] 리포트가 조회되지 않음 - interviewIds: {}", interviewIds);
-      // MongoDB에서 직접 조회해보기 (삭제된 것 포함)
-      for (Long interviewId : interviewIds) {
-        Optional<Report> reportOpt = reportRepository.findByInterviewIdIncludingDeleted(interviewId);
-        if (reportOpt.isPresent()) {
-          Report report = reportOpt.get();
-          log.warn("[ReportService] 삭제된 리포트 발견 - interviewId: {}, reportId: {}, status: {}, deletedAt: {}, progressStatus: {}",
-              interviewId, report.getReportId(), report.getStatus(), report.getDeletedAt(), report.getProgressStatus());
-        }
-      }
-    }
-
-    // Step 4: COMPLETED 또는 REPORTED 상태인 리포트만 필터링하고, interviewId를 키로 하는 Map 생성
-    Map<Long, Report> reportMap = allReports.stream()
+    // Step 3: MongoDB에서 COMPLETED 또는 REPORTED 상태인 모든 리포트 조회
+    // (시연용 면접도 포함하기 위해 먼저 리포트를 조회)
+    List<Report> allReports = reportRepository.findAll().stream()
         .filter(report -> report.getProgressStatus().equals(ProgressStatus.COMPLETED)
             || report.getProgressStatus().equals(ProgressStatus.REPORTED))
-        .collect(Collectors.toMap(
-            Report::getInterviewId,
-            report -> report
-        ));
+        .collect(Collectors.toList());
+    
+    log.info("[ReportService] 모든 리포트 조회 완료 - 리포트 수: {}", allReports.size());
+    
+    // Step 4: 사용자 소유 인터뷰의 리포트만 필터링
+    List<Report> userReports = allReports.stream()
+        .filter(report -> {
+          Long interviewId = report.getInterviewId();
+          // 일반 면접인 경우 userId 확인
+          if (userInterviewIds.contains(interviewId)) {
+            return true;
+          }
+          // 시연용 면접(resume이 null)인 경우는 모든 사용자에게 표시하지 않음
+          // 필요시 여기서 추가 필터링 로직 구현
+          return false;
+        })
+        .collect(Collectors.toList());
+    
+    log.info("[ReportService] 사용자 리포트 필터링 완료 - 리포트 수: {}", userReports.size());
+    
+    if (userReports.isEmpty()) {
+      log.info("[ReportService] 보고서 목록 조회 완료 - 리포트가 없어 빈 리스트 반환");
+      return new ArrayList<>();
+    }
 
-    // Step 5: Interview와 Report를 매핑하여 DTO 변환
+    // Step 5: 리포트의 interviewId로 Interview 조회 및 DTO 변환
     List<ReportResponseSummaryDto> reportSummaries = new ArrayList<>();
-    for (Interview interview : interviews) {
-      Report report = reportMap.get(interview.getInterviewId());
-      if (report == null) {
-        // COMPLETED 또는 REPORTED 상태인 리포트가 없으면 건너뜀
+    for (Report report : userReports) {
+      Long interviewId = report.getInterviewId();
+      
+      // Interview 조회 (시연용 면접도 포함)
+      Optional<Interview> interviewOpt = interviewRepository.findById(interviewId);
+      if (interviewOpt.isEmpty()) {
+        log.warn("[ReportService] 인터뷰 조회 실패 - interviewId: {}", interviewId);
         continue;
       }
-
-      // Resume, JobPosting, Company 정보 추출
+      
+      Interview interview = interviewOpt.get();
       Resume resume = interview.getResume();
-      if (resume == null || resume.getJobPosting() == null) {
-        log.warn("[ReportService] 보고서 목록 조회 실패 - Resume 또는 JobPosting이 null (interviewId: {})",
-            interview.getInterviewId());
-        continue;
-      }
-
-      com.ssafy.s13p21b204.jobPosting.entity.JobPosting jobPosting = resume.getJobPosting();
-      if (jobPosting.getCompany() == null) {
-        log.warn("[ReportService] 보고서 목록 조회 실패 - Company가 null (interviewId: {})",
-            interview.getInterviewId());
-        continue;
+      
+      String companyName;
+      Part part;
+      LocalDateTime createdAt;
+      
+      if (resume != null && resume.getJobPosting() != null) {
+        // 일반 면접: Resume -> JobPosting -> Company
+        com.ssafy.s13p21b204.jobPosting.entity.JobPosting jobPosting = resume.getJobPosting();
+        if (jobPosting.getCompany() == null) {
+          log.warn("[ReportService] 보고서 목록 조회 실패 - Company가 null (interviewId: {})", interviewId);
+          continue;
+        }
+        companyName = jobPosting.getCompany().getName();
+        part = jobPosting.getPart();
+        createdAt = report.getCreatedAt() != null ? report.getCreatedAt() : interview.getCreatedAt();
+      } else {
+        // 시연용 면접: companyId로 Company 조회
+        Long companyId = interview.getCompanyId();
+        if (companyId == null) {
+          log.warn("[ReportService] 보고서 목록 조회 실패 - companyId가 null (interviewId: {})", interviewId);
+          continue;
+        }
+        com.ssafy.s13p21b204.company.entity.Company company = companyRepository.findById(companyId)
+            .orElse(null);
+        if (company == null) {
+          log.warn("[ReportService] 보고서 목록 조회 실패 - Company가 없음 (companyId: {}, interviewId: {})", 
+              companyId, interviewId);
+          continue;
+        }
+        companyName = company.getName();
+        // 시연용 면접은 part 정보가 없으므로 기본값 사용
+        part = Part.SOFTWARE;
+        createdAt = report.getCreatedAt() != null ? report.getCreatedAt() : interview.getCreatedAt();
       }
 
       // ReportResponseSummaryDto 생성
       ReportResponseSummaryDto summaryDto = new ReportResponseSummaryDto(
           report.getReportId(),
-          jobPosting.getCompany().getName(),
-          jobPosting.getPart(),
-          report.getCreatedAt() != null ? report.getCreatedAt() : interview.getCreatedAt()
+          companyName,
+          part,
+          createdAt
       );
 
       reportSummaries.add(summaryDto);
