@@ -376,34 +376,37 @@ public class ReportDetailController : MonoBehaviour
 
     void BuildQuestionPages(List<QnaItemDto> items)
     {
-        // 기존 페이지 정리
+        // 1. 기존 생성된 질문 페이지(스크롤뷰)들 삭제
         for (int i = questionsRoot.childCount - 1; i >= 0; i--)
             Destroy(questionsRoot.GetChild(i).gameObject);
 
+        // 데이터가 없으면 모든 질문 버튼 끄고 개요(Overview)만 보여줌
         if (items == null || items.Count == 0)
         {
-            WireTabButtons(0);
-            ShowTab(-1); // 개요 탭
+            WireTabButtons(0); // 0개를 전달하여 모든 질문 버튼 비활성화
+            ShowTab(-1);       // 개요 탭 열기
             return;
         }
 
-        int built = 0;
+        int builtPageCount = 0; // 실제 생성된 '질문 페이지(탭)' 수
 
         for (int i = 0; i < items.Count; i++)
         {
             var main = items[i];
-            if (string.IsNullOrEmpty(main.question)) continue; // 메인만 페이지 시작
 
-            // 페이지 생성
+            // 메인 질문 텍스트가 없으면 건너뜀 (데이터 오류 방지)
+            if (string.IsNullOrEmpty(main.question)) continue;
+
+            // --- 페이지 프리팹 생성 ---
             var page = Instantiate(questionPagePrefab, questionsRoot);
-            page.name = $"Question{built + 1}";
+            page.name = $"QuestionPage_{builtPageCount + 1}";
 
-            // 평균 BPM 텍스트가 있다면 비움(서버에 문항별 bpm 없음)
+            // 평균 BPM 등 헤더 텍스트 초기화
             var avgTxt = page.transform.Find("Header/AvgTxt")?.GetComponent<TMPro.TMP_Text>()
                      ?? page.transform.Find("Header/Avg")?.GetComponent<TMPro.TMP_Text>();
             if (avgTxt) avgTxt.SetText("");
 
-            // Content 찾기(가능한 모든 경로 + fallback)
+            // Content 영역 찾기
             var content = FindContent(page.transform);
             if (content == null)
             {
@@ -411,11 +414,11 @@ public class ReportDetailController : MonoBehaviour
                 continue;
             }
 
-            // 템플릿 비우기
+            // 기존 템플릿(예시 아이템) 제거
             for (int c = content.childCount - 1; c >= 0; c--)
                 Destroy(content.GetChild(c).gameObject);
 
-            // 메인 QnA
+            // 1) 메인 질문/답변 추가
             SetQnA(
                 Instantiate(qnaItemPrefab, content).transform,
                 main.question,
@@ -423,7 +426,7 @@ public class ReportDetailController : MonoBehaviour
                 main.labels
             );
 
-            // 바로 뒤에 연속되는 relatedQuestion들을 같은 페이지에 추가
+            // 꼬리질문(Related Question)이 이어지면 같은 페이지에 추가
             int k = i + 1;
             while (k < items.Count && !string.IsNullOrEmpty(items[k].relatedQuestion))
             {
@@ -437,13 +440,18 @@ public class ReportDetailController : MonoBehaviour
                 k++;
             }
 
-            i = k - 1;   // 소비한 만큼 index 점프
-            built++;
+            // 꼬리질문 처리한 만큼 인덱스 점프
+            i = k - 1;
+
+            // 페이지 생성 카운트 증가
+            builtPageCount++;
         }
 
-        WireTabButtons(built);
-        // 기본은 첫 문항 탭 열기(개요 먼저 보고 싶으면 -1로 바꿔도 됨)
-        ShowTab(built > 0 ? 0 : -1);
+        // 생성된 페이지 수만큼만 탭 버튼 활성화
+        WireTabButtons(builtPageCount);
+
+        // 첫 번째 질문 탭이 생성되었다면(built > 0) 1번 질문 탭을 열고, 아니면 개요 탭(-1)을 엶
+        ShowTab(builtPageCount > 0 ? 0 : -1);
     }
 
     // 2) Content 찾기: 다양한 프리팹 구조 대응
@@ -470,8 +478,9 @@ public class ReportDetailController : MonoBehaviour
     }
 
     // 3) 탭 버튼 연결: 개수만큼만 버튼을 살리고 클릭 시 ShowTab 호출
-    void WireTabButtons(int pageCount)
+    void WireTabButtons(int activeCount)
     {
+        // '전체(btnAll)' 버튼은 항상 활성화 및 리스너 연결
         if (btnAll)
         {
             btnAll.onClick.RemoveAllListeners();
@@ -480,15 +489,26 @@ public class ReportDetailController : MonoBehaviour
 
         if (btnQuestions != null)
         {
+            // btnQuestions 배열을 순회하며 activeCount보다 작은 인덱스만 SetActive(true)
             for (int i = 0; i < btnQuestions.Length; i++)
             {
-                var b = btnQuestions[i];
-                if (!b) continue;
+                var btn = btnQuestions[i];
+                if (!btn) continue;
 
-                int idx = i; // 클로저 캡처
-                b.gameObject.SetActive(idx < pageCount);
-                b.onClick.RemoveAllListeners();
-                b.onClick.AddListener(() => ShowTab(idx));
+                // 인덱스가 생성된 페이지 수보다 작으면 활성화 (예: 3개면 0,1,2 활성 / 3,4 비활성)
+                bool shouldActive = (i < activeCount);
+
+                btn.gameObject.SetActive(shouldActive);
+
+                if (shouldActive)
+                {
+                    int pageIndex = i; // 클로저 캡처
+                    btn.onClick.RemoveAllListeners();
+                    btn.onClick.AddListener(() => ShowTab(pageIndex));
+
+                    var txt = btn.GetComponentInChildren<TMP_Text>();
+                    if(txt) txt.text = $"Q{pageIndex + 1}";
+                }
             }
         }
     }
@@ -584,27 +604,36 @@ public class ReportDetailController : MonoBehaviour
         var fileName = $"Report_{DateTime.Now:yyyyMMdd_HHmm}_{safeJob}.pdf";
         var path = System.IO.Path.Combine(Application.persistentDataPath, fileName);
 
-        // 기존 푸터 숨기기
         if (footer) footer.SetActive(false);
 
-        // -------- 1) PDF 캔버스 / 페이지들 준비 --------
         if (!pdfCanvas || !pdfPagesRoot || !pdfOverviewPagePrefab || !pdfQuestionPagePrefab)
         {
             Debug.LogWarning("PDF export refs not set");
             yield break;
         }
 
-        // PDF 캔버스 + 루트 강제 활성화
+        var hiddenCamObj = new GameObject("PdfLayoutCam_Hidden");
+        var hiddenCam = hiddenCamObj.AddComponent<Camera>();
+        hiddenCam.enabled = false;
+        hiddenCam.backgroundColor = Color.white;
+        hiddenCam.clearFlags = CameraClearFlags.SolidColor;
+        hiddenCam.orthographic = true;
+
+        // 기존 상태 백업
+        var oldRenderMode = pdfCanvas.renderMode;
+        var oldWorldCamera = pdfCanvas.worldCamera;
+
+        pdfCanvas.renderMode = RenderMode.ScreenSpaceCamera;
+        pdfCanvas.worldCamera = hiddenCam;
+
         pdfCanvas.gameObject.SetActive(true);
         pdfPagesRoot.gameObject.SetActive(true);
 
-        // 기존 PDF 페이지 비우기
         for (int i = pdfPagesRoot.childCount - 1; i >= 0; i--)
         {
             Destroy(pdfPagesRoot.GetChild(i).gameObject);
         }
 
-        // 새 페이지 목록
         var pages = new List<RectTransform>();
 
         var overview = Instantiate(pdfOverviewPagePrefab, pdfPagesRoot);
@@ -616,7 +645,6 @@ public class ReportDetailController : MonoBehaviour
 
         BuildPdfQuestionPages(pages);
 
-        // 안전하게 한 번 더 전체 페이지 활성화
         foreach (var rt in pages)
         {
             if (rt && !rt.gameObject.activeSelf)
@@ -625,9 +653,9 @@ public class ReportDetailController : MonoBehaviour
 
         for (int i = 0; i < 3; i++)
         {
-            Canvas.ForceUpdateCanvases();   // 레이아웃 강제 갱신
-            yield return null;              // 레이아웃 계산 프레임
-            yield return new WaitForEndOfFrame(); // 그 프레임 렌더가 끝날 때까지 대기
+            Canvas.ForceUpdateCanvases();
+            yield return null;
+            yield return new WaitForEndOfFrame();
         }
 
         yield return new WaitForSecondsRealtime(0.1f);
@@ -644,6 +672,13 @@ public class ReportDetailController : MonoBehaviour
         );
 
         pdfCanvas.gameObject.SetActive(false);
+
+        pdfCanvas.renderMode = oldRenderMode;
+        pdfCanvas.worldCamera = oldWorldCamera;
+
+        // 임시 카메라 삭제
+        Destroy(hiddenCamObj);
+
         if (footer) footer.SetActive(true);
         Canvas.ForceUpdateCanvases();
 
