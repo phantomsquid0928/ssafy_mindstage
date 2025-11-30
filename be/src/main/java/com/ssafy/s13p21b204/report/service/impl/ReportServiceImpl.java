@@ -504,9 +504,27 @@ public class ReportServiceImpl implements ReportService {
         interviewIds.size(), allReports.size());
 
     // Step 4: REPORTED 상태인 리포트만 필터링하고, interviewId를 키로 하는 Map 생성
+    // 중복 키 발생 시 더 최신 리포트(createdAt이 더 큰 것)를 사용
     Map<Long, Report> reportMap = allReports.stream()
         .filter(report -> report.getProgressStatus().equals(ProgressStatus.COMPLETED))
-        .collect(Collectors.toMap(Report::getInterviewId, report -> report));
+        .collect(Collectors.toMap(
+            Report::getInterviewId,
+            report -> report,
+            (existing, replacement) -> {
+              // createdAt이 null이 아닌 경우 더 최신 것을 선택
+              LocalDateTime existingCreatedAt = existing.getCreatedAt();
+              LocalDateTime replacementCreatedAt = replacement.getCreatedAt();
+              
+              if (existingCreatedAt == null) {
+                return replacement;
+              }
+              if (replacementCreatedAt == null) {
+                return existing;
+              }
+              // 더 최신 리포트 반환 (createdAt이 더 큰 것)
+              return replacementCreatedAt.isAfter(existingCreatedAt) ? replacement : existing;
+            }
+        ));
 
     // Step 5: Interview와 Report를 매핑하여 DTO 변환
     List<ReportResponseSummaryDto> reportSummaries = new ArrayList<>();
