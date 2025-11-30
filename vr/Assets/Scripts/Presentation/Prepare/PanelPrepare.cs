@@ -10,6 +10,12 @@ using UnityEngine.UI;
 
 namespace App.Presentation.Interview
 {
+    public enum InterviewMode
+    {
+        QuestionSet,      // 기존 질문 세트 기반 AI 면접
+        SelfIntro1Min     // 1분 자기소개
+    }
+
     /// <summary>VR 면접 준비 메인 패널.</summary>
     public class PanelPrepare : MonoBehaviour
     {
@@ -24,11 +30,15 @@ namespace App.Presentation.Interview
         public TMP_Text questionSummary; // 버튼 아래 설명 텍스트
         public TMP_Text doneHint;        // "설정을 진행해주세요" / "설정이 완료되었습니다"
 
+        [Header("Question Button Label")]
+        public TMP_Text questionButtonLabel;
+
         [Header("Popups")]
         public PopupQuestionSelect popupQuestion; // 새로 추가(아래 2번 코드)
         public PanelAudioAndMic popupAudio;       // 기존 PanelAudioAndMic 프리팹
         public PanelWatch popupWatch;             // 기존 PanelWatch 프리팹
         public PanelQuestionSelect popupTail;
+        public PopupInterviewMode popupMode;
 
         // 내부 상태
         bool _questionSelected = false;
@@ -46,12 +56,24 @@ namespace App.Presentation.Interview
             _wear = App.Infra.Services.Resolve<IWearLinkService>();
             _resume = App.Infra.Services.Resolve<IResumeService>();
 
-
-            // 팝업은 기본 비활성
             if (popupQuestion) popupQuestion.gameObject.SetActive(false);
             if (popupAudio) popupAudio.gameObject.SetActive(false);
             if (popupWatch) popupWatch.gameObject.SetActive(false);
             if (popupTail) popupTail.gameObject.SetActive(false);
+            if (popupMode) popupMode.gameObject.SetActive(false);
+
+            // 질문 목록 로더 주입 (모드별로 분리 가능하게)
+            if (popupQuestion != null && _resume != null)
+            {
+                popupQuestion.ConfigureLoaders(
+                    // 기본 AI 면접 모드용
+                    interviewLoader: () => _resume.GetListAsync(),
+
+                    // 1분 자기소개 모드용 (지금은 임시로 같은 API 사용,
+                    // 나중에 자기소개 전용 API 구현되면 여기만 바꿔주면 됨)
+                    selfIntroLoader: () => _resume.GetListAsync()
+                );
+            }
 
             btnQuestion.onClick.AddListener(OnClickQuestion);
             btnAudioMic.onClick.AddListener(() => popupAudio.gameObject.SetActive(true));
@@ -65,19 +87,37 @@ namespace App.Presentation.Interview
 
         void OnEnable()
         {
+            // 모드 팝업 콜백 연결
+            if (popupMode != null)
+                popupMode.OnSelected = OnModeSelected;
+
+            // 질문 팝업 선택 결과 구독
+            if (popupQuestion)
+                popupQuestion.OnSelected = OnQuestionSelected;
+
             // 처음만 기본 문구로 초기화. 이후에는 유지
             if (!_bootstrapped)
             {
-                questionSummary.text = "<color=#FF6B6B>질문을 선택해주세요</color>";
+                // 기본 모드는 질문 세트 기반 AI 면접
+                InterviewStartContext.Clear();
+                InterviewStartContext.SetMode(InterviewMode.QuestionSet);
+
                 _questionSelected = false;
                 _selectedResumeId = null;
                 _selectedSummary = null;
                 _bootstrapped = true;
 
-                InterviewStartContext.Clear();
+                ApplyModeToUi();  // 모드에 따라 라벨/안내문 설정
+
+                // 첫 진입 시 모드 선택 팝업 오픈
+                if (popupMode != null)
+                    popupMode.Open(InterviewStartContext.Mode);
             }
             else
             {
+                // 씬 재활성화 시 기존 모드/선택 유지
+                ApplyModeToUi();
+
                 // 이전 선택 상태를 UI에 재적용
                 if (!string.IsNullOrEmpty(_selectedSummary))
                     questionSummary.text = _selectedSummary;
@@ -86,15 +126,49 @@ namespace App.Presentation.Interview
             // 워치 상태는 최신으로 갱신하되, 질문 선택은 건드리지 않음
             _ = RefreshWatchState();
             UpdateReadyUi();
+        }
 
-            // 질문 팝업 선택 결과 구독
-            if (popupQuestion)
-                popupQuestion.OnSelected = OnQuestionSelected;
+        void OnModeSelected(InterviewMode mode)
+        {
+            // 모드 변경 시 기존 질문 선택은 리셋
+            InterviewStartContext.SetMode(mode);
+
+            _questionSelected = false;
+            _selectedSummary = null;
+            _selectedResumeId = null;
+
+            ApplyModeToUi();
+            UpdateReadyUi();
+        }
+
+        void ApplyModeToUi()
+        {
+            // 버튼 라벨 변경
+            if (questionButtonLabel != null)
+            {
+                questionButtonLabel.text = InterviewStartContext.Mode == InterviewMode.SelfIntro1Min
+                    ? "자기소개 회사 선택"
+                    : "질문 세트 선택";
+            }
+
+            // 아직 아무 것도 선택 안 된 상태라면 안내 문구도 모드에 맞게
+            if (!_questionSelected && questionSummary != null)
+            {
+                questionSummary.text = InterviewStartContext.Mode == InterviewMode.SelfIntro1Min
+                    ? "<color=#FF6B6B>회사/직무를 선택해주세요</color>"
+                    : "<color=#FF6B6B>질문을 선택해주세요</color>";
+            }
+
+            // 질문 선택 팝업에도 모드 전달
+            if (popupQuestion != null)
+                popupQuestion.SetMode(InterviewStartContext.Mode);
         }
 
         void OnClickQuestion()
         {
             if (!popupQuestion) return;
+
+            popupQuestion.SetMode(InterviewStartContext.Mode);
             popupQuestion.gameObject.SetActive(true);
             popupQuestion.Open(); // 내부에서 /api/resume/me 호출
         }
@@ -182,10 +256,18 @@ namespace App.Presentation.Interview
     public static class InterviewStartContext
     {
         public static int InterviewId { get; private set; }
-        public static bool Followups { get; private set; } 
+        public static bool Followups { get; private set; }
+        public static InterviewMode Mode { get; private set; } = InterviewMode.QuestionSet;
 
         public static void Set(int id) => InterviewId = id;
         public static void SetFollowups(bool on) => Followups = on;
-        public static void Clear() { InterviewId = 0; Followups = false; }
+        public static void SetMode(InterviewMode m) => Mode = m;
+
+        public static void Clear()
+        {
+            InterviewId = 0;
+            Followups = false;
+            Mode = InterviewMode.QuestionSet;
+        }
     }
 }
