@@ -64,8 +64,6 @@ public class ResumeApiService : IResumeService
     {
         JobPostingDto[] rawList = Array.Empty<JobPostingDto>();
 
-        Debug.Log("[API] 채용 공고 목록 요청 시작 (/api/JobPosting/list)");
-
         try
         {
             var response = await HttpClientBase.GetJson<JobPostingDto[]>("/api/JobPosting/list");
@@ -77,12 +75,6 @@ public class ResumeApiService : IResumeService
             else
             {
                 rawList = response;
-                Debug.Log($"[API] 데이터 수신 성공. 개수: {rawList.Length}개");
-
-                if (rawList.Length > 0)
-                {
-                    Debug.Log($"[API] 첫 번째 데이터: ID={rawList[0].jobPostingId}, Comp={rawList[0].companyName}");
-                }
             }
         }
         catch (Exception ex)
@@ -102,8 +94,6 @@ public class ResumeApiService : IResumeService
             interviewId = null
         })
         .ToArray();
-
-        Debug.Log($"[API] 최종 반환 리스트 개수: {result.Length}");
 
         return result;
     }

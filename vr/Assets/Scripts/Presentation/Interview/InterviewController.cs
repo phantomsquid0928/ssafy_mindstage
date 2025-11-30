@@ -38,6 +38,12 @@ namespace App.Presentation.Interview
         public Button btnBack;
         public LipSyncRouter lipSyncRouter;
 
+        [Header("Demo UI (1분 자기소개)")]
+        public GameObject demoGuidePanel;
+        public TMP_Text txtDemoScript;
+        public Button btnGuide;       
+        public Button btnGuideClose;
+
         [Header("Config")]
         [Min(0f)] public float askHoldSeconds = 2f;
         public float prepSeconds = 3f;
@@ -143,6 +149,26 @@ namespace App.Presentation.Interview
 
             _session = new InterviewSession { sessionId = System.Guid.NewGuid().ToString(), prepSeconds = prepSeconds, answerSeconds = answerSeconds };
 
+            if (demoGuidePanel) demoGuidePanel.SetActive(false);
+
+            if (btnGuide)
+            {
+                btnGuide.gameObject.SetActive(false);
+                btnGuide.onClick.RemoveAllListeners();
+                btnGuide.onClick.AddListener(() =>
+                {
+                    if (demoGuidePanel) demoGuidePanel.SetActive(true);
+                });
+            }
+
+            if (btnGuideClose)
+            {
+                btnGuideClose.onClick.RemoveAllListeners();
+                btnGuideClose.onClick.AddListener(() =>
+                {
+                    if (demoGuidePanel) demoGuidePanel.SetActive(false);
+                });
+            }
 
             if (introPanel != null && btnIntroStart != null)
             {
@@ -289,6 +315,18 @@ namespace App.Presentation.Interview
                 var q = _qclips[_session.index];
 
                 _lastSpeakerLabel = q.speakerLabel;
+
+                if (InterviewStartContext.Mode == InterviewMode.SelfIntro1Min && _session.index == 0)
+                {
+                    if (txtDemoScript) txtDemoScript.text = InterviewStartContext.DemoExampleText;
+                    if (btnGuide) btnGuide.gameObject.SetActive(true);
+                }
+                else
+                {
+                    // 그 외에는 패널 숨기고 버튼도 숨김
+                    if (demoGuidePanel) demoGuidePanel.SetActive(false);
+                    if (btnGuide) btnGuide.gameObject.SetActive(false);
+                }
 
                 // 질문 오디오 재생
                 _state = InterviewState.Asking;

@@ -261,8 +261,7 @@ namespace App.Presentation.Interview
                             result.exampleIntroduction
                         );
 
-                        // 꼬리질문 없이 바로 이동
-                        InterviewStartContext.SetFollowups(false);
+                        InterviewStartContext.SetFollowups(true);
                         await SceneLoader.LoadSingleAsync(SceneIds.Interview);
                         return;
                     }
