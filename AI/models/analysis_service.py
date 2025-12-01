@@ -319,10 +319,10 @@ def generate_final_report(
 - {emotion_note}
 
 **직무 설명 (JD):**
-{jd_text[:500]}
+{jd_text[:2000]}
 
 **면접 Q&A:**
-{qna_text[:2000]}
+{qna_text[:4000]}
 
 작성 지침(면접자용):
 - 2인칭 존댓말로 직접 안내하고, 한 문장 안에 과도한 정보 나열을 피함
