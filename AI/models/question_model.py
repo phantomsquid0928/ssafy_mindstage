@@ -839,6 +839,53 @@ def _deduplicate_questions(questions: List[str], limit: int) -> List[str]:
     return unique
 
 
+def _ensure_polite_questions(questions: List[str]) -> List[str]:
+    """Ensure questions end with polite Korean endings; rewrite common casual forms.
+
+    Heuristics only: keeps existing polite endings; otherwise converts imperative/flat tone
+    to polite requests or questions. Designed to be conservative.
+    """
+    if not questions:
+        return questions
+
+    allowed_re = re.compile(r"(요[.?!]*$|세요[.?!]*$|습니까\?$|습니까[.?!]*$|주시겠어요[.?!]*$|주실 수 있나요[.?!]*$|하시겠어요[.?!]*$|하실 수 있나요[.?!]*$|인지 말씀해 주세요[.?!]*$)")
+    casual_end_re = re.compile(r"(해라|하라|해봐|말해봐|얘기해봐|설명해봐|해|한다|한다\?|다[.?!]*$|하자$)")
+
+    def politeify(s: str) -> str:
+        t = (s or "").strip()
+        if not t:
+            return t
+        # If already polite, keep
+        if allowed_re.search(t):
+            return t
+        # Fix common casual imperatives
+        t = re.sub(r"(말해봐|얘기해봐|설명해봐|말해)$", "말씀해 주세요", t)
+        t = re.sub(r"(해봐)$", "해 주세요", t)
+        t = re.sub(r"(해라|하라)$", "해 주세요", t)
+        # Replace declarative '...다' with polite request
+        t = re.sub(r"다[.?!]*$", "인지 말씀해 주세요.", t)
+        # If ends with casual '해', make it a request
+        t = re.sub(r"해$", "해 주세요", t)
+        # If it is a question without polite ending, make it '~요?'
+        if t.endswith("?") and not allowed_re.search(t):
+            if t.endswith("요?") or t.endswith("세요?") or t.endswith("습니까?"):
+                return t
+            # Append 요 before ? if possible
+            if not t.endswith("요?"):
+                t = t[:-1] + "요?"
+        # If no punctuation and not polite, append a polite request
+        if not allowed_re.search(t):
+            if t.endswith("요") or t.endswith("세요") or t.endswith("습니까"):
+                return t + "."
+            # default polite request
+            if t.endswith("해 주세요") or t.endswith("말씀해 주세요"):
+                return t + "."
+            t = t.rstrip(".?!") + " 말씀해 주세요."
+        return t
+
+    return [politeify(q) for q in questions]
+
+
 def _parse_interviewer_types_output(text: str, n: int) -> List[int]:
     """Parse a model output into a list of 0/1 types of length n.
     Accepts formats like "0 1 1 0", "0,1,1,0", or lines with digits.
@@ -948,7 +995,9 @@ def _build_initial_question_prompts(jd_text: str, resume_text: str, n_questions:
         "- 문어체 요청어휘 금지: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요' 대신 '말씀해 주세요/말해 주세요/알려주세요' 사용.\n"
         "- NCS 역량 5개를 가능하면 고르게 분포: 직무수행능력(Job_Competency), 의사소통(Communication), 팀워크/리더십(Teamwork_Leadership), 윤리성(Integrity), 적응력(Adaptability).\n"
         "- 그룹 호칭(‘여러분/모두’) 금지, 한 명의 지원자만 대상으로 합니다.\n"
-        "- 예/아니오로 끝나는 폐쇄형은 최소화하고, 판단/설명/선택 근거를 유도합니다."
+        "- 예/아니오로 끝나는 폐쇄형은 최소화하고, 판단/설명/선택 근거를 유도합니다.\n"
+        "- 반말 및 서술체(~다) 금지. 반드시 존댓말 종결(~요/~세요/~주시겠어요?/~하실 수 있나요?/~인가요?/~습니까?)만 사용.\n"
+        "  금지 예: '~해', '~한다', '~해라', '~하자', '~해봐'. 허용 예: '~해 주세요', '~하시겠어요?', '~하실 수 있나요?', '~인지 말씀해 주세요?', '~습니까?'"
     )
     user_prompt = (
         "아래 Job Description(JD)과 이력서를 바탕으로, 신입(주니어) 기준의 초기 면접 질문 {n}개를 생성하세요.\n\n"
@@ -978,7 +1027,9 @@ def _build_tail_question_prompts(jd_text: str, resume_text: str, qna_text: str, 
         "- JD와 이력서를 함께 고려하되, 이력서에 언급된 개념/도구/도메인을 우선적으로 파고듭니다(신입 기준 난이도).\n"
         "- 동일 주제 반복은 피하고, 관점을 바꾸거나(가정/작은 단계/경험 회상) 부족한 NCS 역량으로 전환합니다.\n"
         "- 구어체(존댓말, 말씀해 주세요/말해 주세요/알려주세요’) 사용.\n"
-        "- 그룹 호칭 금지, 한 명의 지원자만 대상으로 합니다."
+        "- 그룹 호칭 금지, 한 명의 지원자만 대상으로 합니다.\n"
+        "- 반말 및 서술체(~다) 금지. 반드시 존댓말 종결(~요/~세요/~주시겠어요?/~하실 수 있나요?/~인가요?/~습니까?)만 사용.\n"
+        "  금지 예: '~해', '~한다', '~해라', '~하자', '~해봐'. 허용 예: '~해 주세요', '~하시겠어요?', '~하실 수 있나요?', '~인지 말씀해 주세요?', '~습니까?'"
     )
     adaptive_guidelines = (
         "- 답변이 모호/부족/'잘 모르겠습니다' 유형이면: 첫 질문에서만 아주 짧게(<=12자) 언급 후 쉬운 관점(기초 개념, 작은 단계, 최근 시도, 단일 사례)으로 재질문\n"
@@ -1211,6 +1262,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 if _korean_ratio(text2) >= _korean_ratio(text):
                     text = text2
             questions = _parse_numbered_list(text)
+            questions = _ensure_polite_questions(questions)
             return _deduplicate_questions(questions, n_questions)
         except Exception as e:
             # If transformers isn't available or model fails, log and fall back
@@ -1235,6 +1287,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 resp_text = response.content if hasattr(response, 'content') else str(response)
                 logger.info(f"OpenAI chat generation took {time.perf_counter() - t_openai:.3f}s")
                 questions = _parse_numbered_list(resp_text)
+                questions = _ensure_polite_questions(questions)
                 return _deduplicate_questions(questions, n_questions)
             # Direct GMS fallback using the structured prompts
             resp_text = _chat_completion_via_gms([
@@ -1242,6 +1295,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 {"role": "user", "content": formatted_user},
             ])
             questions = _parse_numbered_list(resp_text)
+            questions = _ensure_polite_questions(questions)
             return _deduplicate_questions(questions, n_questions)
         except Exception as e:
             logger.warning(f"LangChain/LLM generation failed: {e}")
@@ -1304,7 +1358,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         
 
     # Return questions only (consistent return type)
-    return _deduplicate_questions(templates, n_questions)
+    return _deduplicate_questions(_ensure_polite_questions(templates), n_questions)
 
 
 if __name__ == "__main__":
