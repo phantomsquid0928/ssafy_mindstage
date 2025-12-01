@@ -819,6 +819,25 @@ def _parse_numbered_list(text: str) -> List[str]:
     return items
 
 
+def _deduplicate_questions(questions: List[str], limit: int) -> List[str]:
+    """Deduplicate questions by normalized text and cap to limit.
+
+    Normalization: lowercase + collapse whitespace + strip.
+    """
+    seen = set()
+    unique: List[str] = []
+    for q in questions:
+        if not q:
+            continue
+        norm = re.sub(r"\s+", " ", q).strip().lower()
+        if norm in seen:
+            continue
+        seen.add(norm)
+        unique.append(q.strip())
+        if len(unique) >= limit:
+            break
+    return unique
+
 
 def _parse_interviewer_types_output(text: str, n: int) -> List[int]:
     """Parse a model output into a list of 0/1 types of length n.
@@ -913,47 +932,53 @@ def determine_interviewer_types(questions: List[str], jd: str, qna_history: List
         return types
 
 def _build_initial_question_prompts(jd_text: str, resume_text: str, n_questions: int) -> Tuple[str, str]:
-    """Build system & user prompt for initial (s1) question generation."""
+    """Build system & user prompt for initial (s1) question generation.
+
+    Updated to be role-agnostic, Korean-first (terms can be English), junior-level by default,
+    and to prefer concepts mentioned in the resume while grounding in JD.
+    """
     system_prompt = (
-        "You are an experienced interviewer conducting NCS-based interviews. "
-        "Generate concise, relevant Korean conversational prompts as a numbered list (1., 2., 3., ...), one per line. Do not require lines to end with '?'.\n\n"
-        "Guidelines:\n"
-        "- Tailor to the JD and the candidate's resume (entry-level focus)\n"
-        "- Prefer abstract framing: focus on concepts, principles, decision criteria, or frameworks rather than concrete cases\n"
-        "- Use a natural, polite conversational tone (존댓말), 1–2 short sentences per item on a single line\n"
-        "- Avoid written-style request verbs (예: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요'); prefer spoken forms like '말씀해 주세요/말해 주세요/알려주세요'\n"
-        "- Cover diverse NCS areas: Job_Competency, Communication, Teamwork_Leadership, Integrity, Adaptability\n"
-        "- Korean only; no explanatory meta text\n"
-        "- Avoid yes/no formulations unless necessary as a quick qualifier.\n"
-        "- Assume exactly one interviewee; NEVER address a group. Ban plural audience terms like '여러분/여러분들/모두'; use second-person singular or subjectless polite phrasing."
+        "당신은 다양한 직무(IT/비IT 포함)의 면접을 진행하는 전문 면접관입니다. \n"
+        "항상 한국어로 질문하되, 기술/전문 용어(예: API, TCP, IFRS, ROI, ERP 등)는 영어 그대로 표기합니다. \n"
+        "질문은 번호 목록(1., 2., 3., …) 한 줄 1문항, 각 문항은 1~2개의 짧은 문장으로 된 자연스러운 구어체(존댓말)여야 합니다. 물음표는 선택 사항입니다.\n\n"
+        "[원칙]\n"
+        "- JD와 이력서를 함께 반영해 직무/도메인을 스스로 추론하고, 신입(주니어) 난이도로 질문합니다.\n"
+        "- 이력서에서 언급된 개념/도구/도메인(예: 특정 프레임워크/분야/방법론)을 우선 탐색하되, JD 요구와 균형을 맞춥니다.\n"
+        "- 추상적 개념·원리·의사결정 기준을 중심으로, 실무 상황/사례 기반 질문을 섞되 과도한 도구 나열은 지양합니다.\n"
+        "- 문어체 요청어휘 금지: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요' 대신 '말씀해 주세요/말해 주세요/알려주세요' 사용.\n"
+        "- NCS 역량 5개를 가능하면 고르게 분포: 직무수행능력(Job_Competency), 의사소통(Communication), 팀워크/리더십(Teamwork_Leadership), 윤리성(Integrity), 적응력(Adaptability).\n"
+        "- 그룹 호칭(‘여러분/모두’) 금지, 한 명의 지원자만 대상으로 합니다.\n"
+        "- 예/아니오로 끝나는 폐쇄형은 최소화하고, 판단/설명/선택 근거를 유도합니다."
     )
     user_prompt = (
-        "아래 정보를 참고해 {n}개의 초기 면접 질문을 생성하세요. (추상적·대화체)\n\n"
+        "아래 Job Description(JD)과 이력서를 바탕으로, 신입(주니어) 기준의 초기 면접 질문 {n}개를 생성하세요.\n\n"
         "Job Description:\n{jd}\n\n"
         "Resume:\n{resume}\n\n"
-        "요구사항:\n"
-        "1) 각 항목은 하나의 명확한 포인트만 탐색\n"
-        "2) 상위 개념/원리/의사결정 기준 수준의 추상적 프레이밍(도구·숫자 나열 지양)\n"
-        "3) 자연스러운 대화체(존댓말), 항목당 1~2문장을 한 줄에 작성\n"
-        "4) 문어체 요청어휘 금지: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요' 대신 '말씀해 주세요/말해 주세요/알려주세요' 사용\n"
-        "5) 5가지 NCS 역량을 가능한 한 고르게 포함\n"
-        "6) 각 항목은 150자 이내, 출력은 번호 + 문장만 (예: 1. ...)"
+        "[요구사항]\n"
+        "1) 각 문항은 하나의 명확한 포인트만 탐색합니다.\n"
+        "2) 이력서에 등장한 개념/도구/도메인을 우선적으로 묻되, JD 핵심 요구와의 연결성을 분명히 하세요.\n"
+        "3) 구어체(존댓말), 1~2문장/항목, 150자 이내. 출력은 번호 + 문장만.\n"
+        "4) 가능한 한 NCS 5개 역량이 고르게 분포되도록 전체 세트를 구성합니다.\n"
+        "5) 자소서/이력서에 이미 서술된 문장을 그대로 다시 요구하거나 재진술하지 마세요. 그 내용에서 파생된 새로운 관점의 질문으로 바꾸세요.\n"
+        "6) 이번 세트 내부에서도 질문 간 주제·표현이 중복되지 않도록 서로 다른 포인트를 다루세요."
     )
     formatted_user = user_prompt.format(n=n_questions, jd=jd_text, resume=resume_text)
     return system_prompt, formatted_user
 
 def _build_tail_question_prompts(jd_text: str, resume_text: str, qna_text: str, n_questions: int) -> Tuple[str, str]:
-    """Build system & user prompt for tail (follow-up, s2) question generation."""
+    """Build system & user prompt for tail (follow-up, s2) question generation.
+
+    Updated to keep Korean + English terms rule, junior default, and resume-preference.
+    """
     system_prompt = (
-        "You are an experienced interviewer conducting NCS-based follow-up. "
-        "Generate concise Korean follow-up questions referencing the latest answer context.\n\n"
-        "Guidelines:\n"
-        "- Focus on depth, clarification, or shifting to under-represented NCS competencies\n"
-        "- Avoid repeating prior questions verbatim; change angle if exploring same area\n"
-        "- Use natural spoken Korean (구어체·존댓말); avoid written-style request verbs like '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요'; prefer '말씀해 주세요/말해 주세요/알려주세요'\n"
-        "- Korean only; no meta commentary\n"
-        "- Latest answer is annotated; use markers implicitly (do not reproduce them).\n"
-        "- Assume exactly one interviewee; NEVER address a group. Ban plural audience terms like '여러분/여러분들/모두'; use second-person singular or subjectless polite phrasing."
+        "당신은 다양한 직무의 꼬리질문을 능숙하게 진행하는 전문 면접관입니다. \n"
+        "항상 한국어로 질문하되, 기술/전문 용어는 영어 표기를 유지합니다. \n"
+        "최신 답변 문맥을 활용해 심화/명확화 또는 부족 역량 전환을 수행하세요.\n\n"
+        "[원칙]\n"
+        "- JD와 이력서를 함께 고려하되, 이력서에 언급된 개념/도구/도메인을 우선적으로 파고듭니다(신입 기준 난이도).\n"
+        "- 동일 주제 반복은 피하고, 관점을 바꾸거나(가정/작은 단계/경험 회상) 부족한 NCS 역량으로 전환합니다.\n"
+        "- 구어체(존댓말), 문어체 요청어휘 금지(‘적어주세요…’ 계열 금지, ‘말씀해 주세요/말해 주세요/알려주세요’ 사용).\n"
+        "- 그룹 호칭 금지, 한 명의 지원자만 대상으로 합니다."
     )
     adaptive_guidelines = (
         "- 답변이 모호/부족/'잘 모르겠습니다' 유형이면: 첫 질문에서만 아주 짧게(<=12자) 언급 후 쉬운 관점(기초 개념, 작은 단계, 최근 시도, 단일 사례)으로 재질문\n"
@@ -964,17 +989,17 @@ def _build_tail_question_prompts(jd_text: str, resume_text: str, qna_text: str, 
         "- 가능하면 생성된 질문 집합 안에 최소 1개 이상 '주제 전환/다른 역량' 유형 포함"
     )
     user_prompt = (
-        "아래 정보를 참고해 {n}개의 꼬리(후속) 면접 질문을 생성하세요.\n\n"
+        "아래 정보를 참고해 꼬리(후속) 면접 질문 {n}개를 생성하세요.\n\n"
         "Job Description:\n{jd}\n\n"
         "Resume:\n{resume}\n\n"
         "Conversation Context:\n{qna}\n\n"
-        "요구사항:\n"
-        "1) 최신 답변을 활용해 자연스럽게 이어지며 한 번에 한 방향만 깊게\n"
-        "2) 이미 다룬 주제는 재진술 금지; 필요 시 다른 NCS 역량 전환\n"
-        "3) 부족한 의도(intent) 영역을 우선 탐색\n"
-        "4) 구어체(존댓말) 사용, 문어체 요청어휘 금지: '적어주세요/작성해 주세요/기재해 주세요/기술해 주세요/입력해 주세요' 대신 '말씀해 주세요/말해 주세요/알려주세요' 사용\n"
-        "5) 150자 이내, 번호 매김\n"
-        "6) 출력에는 괄호/라벨 불포함\n"
+        "[요구사항]\n"
+        "1) 최신 답변과 이력서의 용어/경험을 연결해 자연스럽게 이어가되, 한 번에 한 방향만 깊게 파고듭니다.\n"
+        "2) 이미 다룬 주제를 재진술하지 말고, 관점을 바꾸거나 부족한 NCS 역량(직무수행/의사소통/팀워크·리더십/윤리성/적응력)으로 전환합니다.\n"
+        "3) 구어체(존댓말), 문어체 요청어휘 금지, 항목당 1~2문장, 150자 이내, 번호만 출력.\n"
+        "4) 가능한 한 이력서에 언급된 개념/도구/도메인을 우선적으로 탐색하십시오.\n"
+        "5) 이전에 제시된 질문(Conversation Context 포함)과 동일/유사한 질문은 생성하지 마세요. 단순 재표현은 금지합니다.\n"
+        "6) 이번 세트 내부에서도 질문 간 중복을 피하고, 서로 다른 포인트를 다루세요.\n"
         "[적응형 지침]\n{adaptive}"
     )
     formatted_user = user_prompt.format(n=n_questions, jd=jd_text, resume=resume_text, qna=qna_text, adaptive=adaptive_guidelines)
@@ -1132,25 +1157,20 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
 
             # Build chat-style prompts for instruction-tuned models
             system_prompt = (
-                "당신은 경험 많은 NCS(국가직무능력표준) 기반 면접관입니다. 면접 질문을 한국어로만 생성하세요.\n"
+                "당신은 다양한 직무의 면접을 진행하는 전문 면접관입니다. 한국어로 질문하되, 기술/전문 용어는 영어 표기를 유지합니다.\n"
                 "규칙:\n"
-                "- 출력은 1부터 시작하는 번호 매긴 목록만 제공합니다.\n"
-                "- 한 줄에 한 항목만 작성하며, 항목은 1~2개의 짧은 문장으로 구성된 대화체(존댓말)로 만듭니다.\n"
-                "- 서론/결론/설명/면책 조항/날짜 언급(예: 오늘 날짜, 특정 기준일)은 금지합니다.\n"
-                "- 문장 끝에 '?'는 선택 사항입니다(강제하지 않음).\n"
-                "- 5가지 NCS 역량 영역을 고르게 다루세요:\n"
-                "  1. 직무수행능력 (Job_Competency): 기술적 역량, 문제해결\n"
-                "  2. 의사소통능력 (Communication): 대화, 발표, 경청\n"
-                "  3. 팀워크 및 리더십 (Teamwork_Leadership): 협업, 갈등해결, 리더십\n"
-                "  4. 도덕성/윤리성 (Integrity): 윤리, 책임감, 전문성\n"
-                "  5. 적응력/유연성 (Adaptability): 변화대응, 학습능력, 스트레스 관리\n"
+                "- 출력은 1부터 시작하는 번호 목록만 제공합니다(1., 2., …).\n"
+                "- 한 줄에 한 항목만 작성하며, 항목은 1~2개의 짧은 문장으로 구성된 구어체(존댓말)로 만듭니다.\n"
+                "- 서론/결론/설명/면책 조항/날짜 언급은 금지합니다. 문장 끝 '?'는 선택입니다.\n"
+                "- 신입(주니어) 기준 난이도, JD와 이력서를 함께 반영합니다.\n"
+                "- 이력서에 언급된 개념/도구/도메인을 우선 탐색하되 JD 핵심 요구와 연결합니다.\n"
+                "- 5가지 NCS 역량(직무수행/의사소통/팀워크·리더십/윤리성/적응력)을 고르게 다룹니다.\n"
             )
             user_prompt = (
-                f"Job description (JD):\n{jd_text}\n\n"
-                f"Resume snippets:\n{resume_text}\n\n"
+                f"Job Description (JD):\n{jd_text}\n\n"
+                f"Resume:\n{resume_text}\n\n"
                 f"Previous Q&A (recent first):\n{qna_text}\n\n"
-                f"Produce {n_questions} questions tailored to the JD and resume.\n"
-                f"질문들이 서로 다른 NCS 역량 영역을 다루도록 하세요."
+                f"위 정보를 반영해 질문 {n_questions}개를 생성하세요. 질문들이 서로 다른 NCS 역량을 고르게 다루도록 구성하십시오."
             )
 
             messages = [
@@ -1191,7 +1211,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 if _korean_ratio(text2) >= _korean_ratio(text):
                     text = text2
             questions = _parse_numbered_list(text)
-            return questions[:n_questions]
+            return _deduplicate_questions(questions, n_questions)
         except Exception as e:
             # If transformers isn't available or model fails, log and fall back
             logger.warning(f"Local LLM generation failed: {e}")
@@ -1215,14 +1235,14 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
                 resp_text = response.content if hasattr(response, 'content') else str(response)
                 logger.info(f"OpenAI chat generation took {time.perf_counter() - t_openai:.3f}s")
                 questions = _parse_numbered_list(resp_text)
-                return questions[:n_questions]
+                return _deduplicate_questions(questions, n_questions)
             # Direct GMS fallback using the structured prompts
             resp_text = _chat_completion_via_gms([
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": formatted_user},
             ])
             questions = _parse_numbered_list(resp_text)
-            return questions[:n_questions]
+            return _deduplicate_questions(questions, n_questions)
         except Exception as e:
             logger.warning(f"LangChain/LLM generation failed: {e}")
 
@@ -1284,7 +1304,7 @@ def generate_questions_from_context(context: Dict[str, Any], n_questions: int = 
         
 
     # Return questions only (consistent return type)
-    return templates[:n_questions]
+    return _deduplicate_questions(templates, n_questions)
 
 
 if __name__ == "__main__":
