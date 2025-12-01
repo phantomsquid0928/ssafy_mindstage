@@ -96,7 +96,6 @@ namespace App.Auth
         // ─────────────────────────────────────────
         public async Task<LoginResult> LoginAsync(string id, string password)
         {
-            // id = email
             var url = $"{_base}/api/auth/login";
             var body = JsonUtility.ToJson(new LoginReq { email = id?.Trim(), password = password });
 
@@ -109,23 +108,25 @@ namespace App.Auth
             var op = req.SendWebRequest();
             while (!op.isDone) await Task.Yield();
 
-            if (req.result != UnityWebRequest.Result.Success)
-                return new LoginResult { ok = false, message = $"HTTP {(long)req.responseCode}: {req.error}" };
+            if (req.result == UnityWebRequest.Result.ConnectionError)
+            {
+                return new LoginResult { ok = false, message = "서버와 연결할 수 없습니다. 인터넷 상태를 확인해주세요." };
+            }
+
 
             var status = (int)req.responseCode;
             var text = req.downloadHandler?.text?.Trim() ?? "";
             var ctype = req.GetResponseHeader("Content-Type") ?? "";
 
+            // 200번대 성공 처리 (기존 코드 유지)
             if (status is >= 200 and < 300)
             {
                 string access = null, refresh = null;
 
-                // 1) 바디가 JSON이면 표준 DTO 또는 유사 키들에서 추출
                 if (text.Length > 0 && (ctype.Contains("json") || text.StartsWith("{") || text.StartsWith("[")))
                 {
                     try
                     {
-                        // 표준 DTO 시도
                         var tok = JsonUtility.FromJson<TokenResponseDto>(text);
                         if (tok != null)
                         {
@@ -133,22 +134,19 @@ namespace App.Auth
                             refresh = string.IsNullOrEmpty(tok.refreshToken) ? null : tok.refreshToken;
                         }
                     }
-                    catch { /* 무시 */ }
+                    catch { }
 
                     if (access == null)
                     {
-                        // 유연 파싱: accessToken / access_token / token / access
                         access = ExtractStringValue(text, "accessToken", "access_token", "token", "access");
                         refresh = ExtractStringValue(text, "refreshToken", "refresh_token", "refresh");
                     }
                 }
 
-                // 2) 쿠키에서 토큰 추출(Set-Cookie)
                 var setCookie = req.GetResponseHeader("Set-Cookie") ?? "";
                 if (string.IsNullOrEmpty(access)) access = ExtractCookie(setCookie, "accessToken");
                 if (string.IsNullOrEmpty(refresh)) refresh = ExtractCookie(setCookie, "refreshToken");
 
-                // 3) 성공 판정 & 저장
                 if (!string.IsNullOrEmpty(access) || !string.IsNullOrEmpty(refresh))
                 {
                     if (!string.IsNullOrEmpty(access)) PlayerPrefs.SetString(KEY_ACCESS, access);
@@ -156,24 +154,34 @@ namespace App.Auth
                     PlayerPrefs.SetString("auth.pwHash", HashPw(password));
                     PlayerPrefs.Save();
 
-                    Debug.Log("access = " + PlayerPrefs.GetString("auth.accessToken", "<none>"));
-                    Debug.Log("refresh = " + PlayerPrefs.GetString("auth.refreshToken", "<none>"));
-
                     return new LoginResult { ok = true, message = "로그인 성공", accessToken = access };
                 }
 
-                Debug.LogWarning($"[Auth] Login 2xx but no token in body/cookie. Content-Type={ctype}, Body={text}");
-                return new LoginResult { ok = false, message = "로그인 응답을 해석할 수 없습니다." };
+                Debug.LogWarning($"[Auth] Login 2xx but no token. Status: {status}");
+                return new LoginResult { ok = false, message = "로그인 처리 중 오류가 발생했습니다." };
             }
             else
             {
-                string msg = $"로그인 실패 (HTTP {status})";
+                string msg = "";
+
                 try
                 {
-                    var ar = JsonUtility.FromJson<ApiResult>(text);
-                    if (!string.IsNullOrWhiteSpace(ar?.message)) msg = ar.message;
+                    if (!string.IsNullOrEmpty(text) && text.StartsWith("{"))
+                    {
+                        var ar = JsonUtility.FromJson<ApiResult>(text);
+                        if (!string.IsNullOrWhiteSpace(ar?.message))
+                        {
+                            msg = ar.message; // 서버 메시지 우선 사용
+                        }
+                    }
                 }
                 catch { }
+
+                if (string.IsNullOrEmpty(msg))
+                {
+                    msg = GetFriendlyErrorMessage(status);
+                }
+
                 return new LoginResult { ok = false, message = msg };
             }
         }
@@ -413,6 +421,23 @@ namespace App.Auth
             }
 
             return (false, $"변경 실패 (HTTP {status})");
+        }
+
+        private string GetFriendlyErrorMessage(long statusCode)
+        {
+            switch (statusCode)
+            {
+                case 400: return "요청 형식이 올바르지 않습니다.";
+                case 401: return "아이디 또는 비밀번호가 일치하지 않습니다."; // 로그인 실패
+                case 403: return "접근 권한이 없습니다.";
+                case 404: return "서버 주소를 찾을 수 없습니다.";
+                case 409: return "이미 존재하는 계정입니다.";
+                case 500: return "서버 내부 오류가 발생했습니다. 잠시 후 다시 시도해주세요.";
+                case 502: return "서버 게이트웨이 오류입니다.";
+                case 503: return "서버가 점검 중이거나 과부하 상태입니다.";
+                case 0: return "서버와 연결할 수 없습니다. 네트워크를 확인해주세요.";
+                default: return $"알 수 없는 오류가 발생했습니다. (코드: {statusCode})";
+            }
         }
     }
 }

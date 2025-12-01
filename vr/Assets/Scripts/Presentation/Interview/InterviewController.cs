@@ -38,6 +38,12 @@ namespace App.Presentation.Interview
         public Button btnBack;
         public LipSyncRouter lipSyncRouter;
 
+        [Header("Demo UI (1분 자기소개)")]
+        public GameObject demoGuidePanel;
+        public TMP_Text txtDemoScript;
+        public Button btnGuide;       
+        public Button btnGuideClose;
+
         [Header("Config")]
         [Min(0f)] public float askHoldSeconds = 2f;
         public float prepSeconds = 3f;
@@ -77,6 +83,8 @@ namespace App.Presentation.Interview
         public PanelModalError fatalModal;
 
         bool _stopRequested;
+        bool _exitRequested;   // 면접 종료(리포트 생성 요청) 플래그
+        bool _runStarted;      // Run()이 실제로 시작됐는지 여부
 
         string _lastUploadedS3Key;
 
@@ -109,10 +117,12 @@ namespace App.Presentation.Interview
 
         void Start()
         {
-            btnBack.onClick.AddListener(async () =>
+            if (btnBack != null)
             {
-                await SceneLoader.LoadSingleAsync(SceneIds.InterviewPrepare);
-            });
+                btnBack.onClick.RemoveAllListeners();
+                btnBack.onClick.AddListener(OnBackButtonClicked);
+            }
+
 
             if (btnStop != null)
             {
@@ -139,6 +149,26 @@ namespace App.Presentation.Interview
 
             _session = new InterviewSession { sessionId = System.Guid.NewGuid().ToString(), prepSeconds = prepSeconds, answerSeconds = answerSeconds };
 
+            if (demoGuidePanel) demoGuidePanel.SetActive(false);
+
+            if (btnGuide)
+            {
+                btnGuide.gameObject.SetActive(false);
+                btnGuide.onClick.RemoveAllListeners();
+                btnGuide.onClick.AddListener(() =>
+                {
+                    if (demoGuidePanel) demoGuidePanel.SetActive(true);
+                });
+            }
+
+            if (btnGuideClose)
+            {
+                btnGuideClose.onClick.RemoveAllListeners();
+                btnGuideClose.onClick.AddListener(() =>
+                {
+                    if (demoGuidePanel) demoGuidePanel.SetActive(false);
+                });
+            }
 
             if (introPanel != null && btnIntroStart != null)
             {
@@ -179,6 +209,33 @@ namespace App.Presentation.Interview
             }
         }
 
+        void OnBackButtonClicked()
+        {
+            // Run()이 아직 시작되지 않았다면, 기존처럼 바로 결과 목록으로 이동
+            if (!_runStarted)
+            {
+                SceneLoader.LoadSingleAsync(SceneIds.ResultsList).Forget();
+                return;
+            }
+
+            // 이미 종료 처리 중이면 무시
+            if (_exitRequested) return;
+
+            _exitRequested = true;
+
+            // 답변 녹음 중이었다면, 현재 답변을 강제로 종료해서 업로드까지 진행되도록 Stop 플래그만 세워준다
+            if (mic != null && mic.IsRecording)
+            {
+                _stopRequested = true;
+            }
+
+            if (hudText != null)
+            {
+                hudText.text = "면접 종료 중입니다. 잠시만 기다려 주세요...";
+            }
+        }
+
+
         void ShowStopButton(bool show)
         {
             if (!btnStop) return;
@@ -189,6 +246,7 @@ namespace App.Presentation.Interview
 
         async Task Run()
         {
+            _runStarted = true;
             _state = InterviewState.Init;
 
             // 0) 먼저 interviewId 유효성 확인
@@ -251,10 +309,24 @@ namespace App.Presentation.Interview
             // 3) 질문별 루프
             for (_session.index = 0; _session.index < _qclips.Count; _session.index++)
             {
+                if (_exitRequested) break;   // 종료 버튼이 눌렸으면 더 이상 새 질문으로 진입하지 않음
+
                 var total = _qclips.Count;
                 var q = _qclips[_session.index];
 
                 _lastSpeakerLabel = q.speakerLabel;
+
+                if (InterviewStartContext.Mode == InterviewMode.SelfIntro1Min && _session.index == 0)
+                {
+                    if (txtDemoScript) txtDemoScript.text = InterviewStartContext.DemoExampleText;
+                    if (btnGuide) btnGuide.gameObject.SetActive(true);
+                }
+                else
+                {
+                    // 그 외에는 패널 숨기고 버튼도 숨김
+                    if (demoGuidePanel) demoGuidePanel.SetActive(false);
+                    if (btnGuide) btnGuide.gameObject.SetActive(false);
+                }
 
                 // 질문 오디오 재생
                 _state = InterviewState.Asking;
@@ -369,19 +441,27 @@ namespace App.Presentation.Interview
                     HideBanner();
                 }
 
+                // 종료 버튼이 눌린 상태라면, 현재 문항까지 처리한 뒤 바로 루프를 탈출한다.
+                if (_exitRequested)
+                {
+                    break;
+                }
+
                 // 다음 진행
                 _state = InterviewState.NextOrEnd;
                 hudText.text = "다음 질문으로 이동합니다...";
                 await Task.Delay(400);
             }
 
-            // 모든 문항 처리 완료 → 안내 후 즉시 목록 화면으로 이동
-            hudText.text = "면접 종료 처리 중... (백그라운드 전송)";
+            // 모든 문항 처리 완료 또는 중간 종료 → 종료 통지 및 결과 목록으로 이동
+            hudText.text = "면접 종료 처리 중입니다. (리포트 생성 요청 중...)";
 
-            // 백그라운드로 전송/종료 통지 시작
-            BackgroundFinishAsync().Forget();
+            // 이제는 합본 음성 업로드는 사용하지 않으므로,
+            // 마지막으로 업로드에 성공한 답변 s3Key만 사용해서 종료 통지를 보낸다.
+            // (_lastUploadedS3Key가 null일 수도 있으므로 그대로 전달)
+            PostEndInterviewAsync(_lastUploadedS3Key).Forget();
 
-            // 화면은 바로 결과 목록으로 이동
+            // 화면은 결과 목록으로 이동
             await SceneLoader.LoadSingleAsync(SceneIds.ResultsList);
         }
 
