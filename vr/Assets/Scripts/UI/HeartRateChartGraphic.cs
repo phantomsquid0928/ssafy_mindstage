@@ -12,6 +12,24 @@ public struct HeartPoint
     public HeartPoint(float t, float bpm) { this.t = t; this.bpm = bpm; }
 }
 
+[System.Serializable]
+public struct QuestionRange
+{
+    /// <summary>[0,1] 정규화된 시작 X 좌표</summary>
+    public float start01;
+    /// <summary>[0,1] 정규화된 끝 X 좌표</summary>
+    public float end01;
+    /// <summary>질문 인덱스(1~5 등) - 색 분기 등에 쓰고 싶으면 사용</summary>
+    public int index;
+
+    public QuestionRange(float start01, float end01, int index = 0)
+    {
+        this.start01 = start01;
+        this.end01 = end01;
+        this.index = index;
+    }
+}
+
 [RequireComponent(typeof(CanvasRenderer))]
 public class HeartRateChartGraphic : Graphic
 {
@@ -29,6 +47,9 @@ public class HeartRateChartGraphic : Graphic
     public Color gridColor = new Color(1f, 1f, 1f, 0.25f);
     public Color baselineColor = new Color(1f, 1f, 1f, 0.35f);
 
+    [Header("Question Grid")]
+    public Color questionBoundaryColor = Color.yellow;
+
     [Header("Fill / Line")]
     public Color aboveColor = new Color(1f, 0f, 0f, 0.25f);   // 기준선 위(빨강)
     public Color belowColor = new Color(0f, 1f, 0f, 0.25f);   // 기준선 아래(초록)
@@ -39,9 +60,27 @@ public class HeartRateChartGraphic : Graphic
     public string baselineLabelFormat = "평균 심박수\n{0}";
     public float baselineLabelXOffset = -40f;
 
+    [Header("Smoothing")]
+    [Tooltip("그래프를 부드럽게 만들기 위한 이동 평균 윈도우 크기 (1이면 원본 그대로 사용).")]
+    [Range(1, 60)]
+    public int movingAverageWindow = 5;
+
+    [Tooltip("보고서용 그래프에서 사용할 최대 샘플 개수. 값이 작을수록 더 완만한 곡선이 됩니다.")]
+    [Range(8, 256)]
+    public int maxSampleCount = 24;
+
+    [Header("Question Ranges")]
+    public bool drawQuestionRanges = true;
+    public Color questionRangeColor = new Color(1f, 1f, 1f, 0.08f);
+    public List<QuestionRange> questionRanges = new();
+
     public List<Vector2> samples = new(); // x:[0,1], y=bpm
 
     private readonly List<HeartPoint> _tmp = new List<HeartPoint>(1024);
+
+    [Header("Question Labels")]
+    public TMP_Text[] questionLabels;
+    public string questionLabelFormat = "{0}번";
 
     protected override void OnPopulateMesh(VertexHelper vh)
     {
@@ -72,6 +111,7 @@ public class HeartRateChartGraphic : Graphic
 
         if (drawVerticalGrid)
         {
+            // 1) 기본 등간격 그리드 (예전 동작 그대로)
             int div = Mathf.Clamp(verticalDivisions, 2, 64);
             for (int i = 0; i <= div; i++)
             {
@@ -82,6 +122,40 @@ public class HeartRateChartGraphic : Graphic
                     new Vector2(x, r.yMax),
                     gridLineWidth,
                     gridColor);
+            }
+
+            // 2) 질문 구간 경계선 (있을 때만, 흰색으로 오버레이)
+            if (questionRanges != null && questionRanges.Count > 0)
+            {
+                var xs01 = BuildQuestionGridPoints01(); // 0~1 사이 정렬된 경계들
+
+                for (int i = 0; i < xs01.Count; i++)
+                {
+                    float t = xs01[i];
+                    float x = Mathf.Lerp(r.xMin, r.xMax, t);
+                    AddThickLine(vh,
+                        new Vector2(x, r.yMin),
+                        new Vector2(x, r.yMax),
+                        gridLineWidth * 2,
+                        questionBoundaryColor);   // ← 흰색
+                }
+            }
+        }
+
+
+        // ---------- 0.5) 질문 구간 밴드 ----------
+        if (drawQuestionRanges && questionRanges != null && questionRanges.Count > 0)
+        {
+            foreach (var qr in questionRanges)
+            {
+                float x0 = Mathf.Lerp(r.xMin, r.xMax, Mathf.Clamp01(qr.start01));
+                float x1 = Mathf.Lerp(r.xMin, r.xMax, Mathf.Clamp01(qr.end01));
+                if (x1 <= x0) continue;
+
+                AddRect(vh,
+                    new Vector2(x0, r.yMin),
+                    new Vector2(x1, r.yMax),
+                    questionRangeColor);
             }
         }
 
@@ -144,6 +218,43 @@ public class HeartRateChartGraphic : Graphic
         }
     }
 
+    /// <summary>
+    /// 질문 구간(start01/end01)들을 기반으로 0~1 사이 세로선 위치들을 반환.
+    /// 항상 0과 1을 포함하며, 중복/거의 같은 값은 제거한다.
+    /// </summary>
+    List<float> BuildQuestionGridPoints01()
+    {
+        var points = new List<float>();
+
+        // 기본 좌우 경계
+        points.Add(0f);
+        points.Add(1f);
+
+        if (questionRanges != null)
+        {
+            for (int i = 0; i < questionRanges.Count; i++)
+            {
+                var qr = questionRanges[i];
+                points.Add(Mathf.Clamp01(qr.start01));
+                points.Add(Mathf.Clamp01(qr.end01));
+            }
+        }
+
+        // 정렬 + 중복 제거
+        points.Sort();
+        const float eps = 0.0001f;
+        var uniq = new List<float>();
+        for (int i = 0; i < points.Count; i++)
+        {
+            float v = points[i];
+            if (uniq.Count == 0 || Mathf.Abs(v - uniq[uniq.Count - 1]) > eps)
+                uniq.Add(v);
+        }
+
+        return uniq;
+    }
+
+
     void AddThickLine(VertexHelper vh, Vector2 a, Vector2 b, float w, Color col)
     {
         var dir = (b - a).normalized;
@@ -166,6 +277,17 @@ public class HeartRateChartGraphic : Graphic
         var bB = new Vector2(b.x, yBase);
         int idx = vh.currentVertCount;
         AddVert(vh, aB, fill); AddVert(vh, a, fill); AddVert(vh, b, fill); AddVert(vh, bB, fill);
+        vh.AddTriangle(idx, idx + 1, idx + 2);
+        vh.AddTriangle(idx, idx + 2, idx + 3);
+    }
+
+    void AddRect(VertexHelper vh, Vector2 bottomLeft, Vector2 topRight, Color fill)
+    {
+        int idx = vh.currentVertCount;
+        AddVert(vh, new Vector2(bottomLeft.x, bottomLeft.y), fill);
+        AddVert(vh, new Vector2(bottomLeft.x, topRight.y), fill);
+        AddVert(vh, new Vector2(topRight.x, topRight.y), fill);
+        AddVert(vh, new Vector2(topRight.x, bottomLeft.y), fill);
         vh.AddTriangle(idx, idx + 1, idx + 2);
         vh.AddTriangle(idx, idx + 2, idx + 3);
     }
@@ -200,23 +322,93 @@ public class HeartRateChartGraphic : Graphic
         }
 
         UpdateBaselineLabel();
-
         SetVerticesDirty();
     }
 
     /// <summary>
-    /// int BPM 리스트를 그대로 줬을 때 샘플 시퀀스를 구성해서 SetData 호출.
+    /// int BPM 리스트를 그대로 줬을 때, 이동 평균 + 다운샘플링을 적용한 뒤 SetData 호출.
     /// </summary>
     public void SetValues(IList<int> beats, int baseline = 90, int yMin = 60, int yMax = 140)
     {
         _tmp.Clear();
-        if (beats != null)
+        if (beats != null && beats.Count > 0)
         {
-            int t = 0;
-            foreach (var bpm in beats)
-                _tmp.Add(new HeartPoint { t = t++, bpm = bpm });
+            BuildSmoothedPoints(beats, _tmp);
         }
+
         SetData(baseline, _tmp, yMin, yMax);
+    }
+
+    /// <summary>
+    /// 원본 BPM 리스트에 이동 평균을 적용하고, maxSampleCount 개 이하로 다운샘플링해서
+    /// 보다 완만한 곡선을 만들기 위한 포인트 시퀀스를 생성.
+    /// </summary>
+    void BuildSmoothedPoints(IList<int> beats, List<HeartPoint> outPoints)
+    {
+        int n = beats.Count;
+        if (n <= 0) return;
+
+        int win = Mathf.Max(1, movingAverageWindow);
+
+        // 1) 이동 평균 (노이즈 제거)
+        float[] smoothed = new float[n];
+        if (win <= 1)
+        {
+            for (int i = 0; i < n; i++)
+                smoothed[i] = beats[i];
+        }
+        else
+        {
+            int half = win / 2;
+            for (int i = 0; i < n; i++)
+            {
+                int start = Mathf.Max(0, i - half);
+                int end = Mathf.Min(n - 1, i + half);
+                float sum = 0f;
+                int cnt = 0;
+                for (int j = start; j <= end; j++)
+                {
+                    sum += beats[j];
+                    cnt++;
+                }
+
+                smoothed[i] = (cnt > 0) ? (sum / cnt) : beats[i];
+            }
+        }
+
+        // 2) 다운샘플링 (너무 촘촘한 포인트를 줄여서 경사를 완만하게)
+        int target = Mathf.Clamp(maxSampleCount, 2, n);
+        int windowDown = Mathf.CeilToInt(n / (float)target);
+
+        for (int start = 0; start < n; start += windowDown)
+        {
+            int end = Mathf.Min(n, start + windowDown);
+            if (end <= start)
+                break;
+
+            float sum = 0f;
+            int cnt = 0;
+            for (int i = start; i < end; i++)
+            {
+                sum += smoothed[i];
+                cnt++;
+            }
+
+            float avg = sum / Mathf.Max(1, cnt);
+            float midT = (start + (end - 1)) * 0.5f;   // 윈도우 중앙 인덱스를 시간으로 사용
+
+            outPoints.Add(new HeartPoint(midT, avg));
+        }
+    }
+
+    public void SetQuestionRanges(IList<QuestionRange> ranges)
+    {
+        questionRanges.Clear();
+        if (ranges != null)
+            questionRanges.AddRange(ranges);
+
+        UpdateQuestionLabels();   // 라벨도 같이 갱신
+        SetVerticesDirty();
     }
 
     void UpdateBaselineLabel()
@@ -245,9 +437,59 @@ public class HeartRateChartGraphic : Graphic
         baselineLabel.text = string.Format(baselineLabelFormat, baseline);
     }
 
+    void UpdateQuestionLabels()
+    {
+        if (questionLabels == null || questionLabels.Length == 0) return;
+
+        // 전부 숨김
+        for (int i = 0; i < questionLabels.Length; i++)
+        {
+            if (questionLabels[i] != null)
+                questionLabels[i].gameObject.SetActive(false);
+        }
+
+        if (questionRanges == null || questionRanges.Count == 0) return;
+
+        if (questionRanges.Count < 5) return;
+
+        var chartRt = (RectTransform)transform;
+        var rect = chartRt.rect;
+        float width = rect.width;
+
+        int labelCount = Mathf.Min(questionLabels.Length, questionRanges.Count);
+        for (int i = 0; i < labelCount; i++)
+        {
+            var lbl = questionLabels[i];
+            if (lbl == null) continue;
+
+            var qr = questionRanges[i];
+            float mid01 = Mathf.Lerp(qr.start01, qr.end01, 0.5f);
+
+            var lrt = lbl.rectTransform;
+
+            // 수평 기준은 항상 "가운데" 로 고정해서 좌표계 맞추기
+            lrt.anchorMin = new Vector2(0.5f, lrt.anchorMin.y);
+            lrt.anchorMax = new Vector2(0.5f, lrt.anchorMax.y);
+            lrt.pivot = new Vector2(0.5f, lrt.pivot.y);
+
+            // mid01(0~1) -> [-width/2, +width/2] 로 변환
+            float localX = (mid01 - 0.5f) * width;
+
+            var pos = lrt.anchoredPosition;
+            pos.x = localX;      // X 는 스크립트에서, Y 는 에디터에서 설정
+            lrt.anchoredPosition = pos;
+
+            int labelIndex = (qr.index > 0) ? qr.index : (i + 1);
+            lbl.text = string.Format(questionLabelFormat, labelIndex);
+            lbl.gameObject.SetActive(true);
+        }
+    }
+
+
     protected override void OnRectTransformDimensionsChange()
     {
         base.OnRectTransformDimensionsChange();
         UpdateBaselineLabel();
+        UpdateQuestionLabels();
     }
 }

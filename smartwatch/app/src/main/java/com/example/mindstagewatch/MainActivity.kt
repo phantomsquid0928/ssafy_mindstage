@@ -83,32 +83,27 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
         Api.setUuidProvider { deviceUuid() }
         Api.setDeviceSecretProvider { prefs.getString(KEY_DEVICE_SECRET, null) }
 
-        // 앱 시작 시 토큰 동기화: 토큰 변경, 시크릿 없음, 마지막 커밋 오래됨이면 서버에 커밋
+        // 앱 시작 시 항상 FCM 토큰을 서버에 전송
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
             if (task.isSuccessful) {
                 val t = task.result
                 if (!t.isNullOrBlank()) {
-                    val savedToken = prefs.getString(KEY_FCM_TOKEN, null)
-                    val lastCommitAt = prefs.getLong(KEY_LAST_COMMIT_AT, 0L)
-                    val now = System.currentTimeMillis()
-                    val stale = now - lastCommitAt > 6L * 60L * 60L * 1000L // 6시간
-                    val needCommit = (savedToken != t) || prefs.getString(KEY_DEVICE_SECRET, null).isNullOrBlank() || stale
-                    if (needCommit) {
-                        CoroutineScope(Dispatchers.IO).launch {
-                            try {
-                                val res = Api.galaxy.commitFcmToken(
-                                    TokenCommitRequest(uuid = deviceUuid(), token = t)
-                                )
-                                // 성공 시 토큰/시크릿 저장
-                                prefs.edit().putString(KEY_FCM_TOKEN, t).apply()
-                                prefs.edit().putLong(KEY_LAST_COMMIT_AT, System.currentTimeMillis()).apply()
-                                res.data?.deviceSecret?.let { secret ->
-                                    prefs.edit().putString(KEY_DEVICE_SECRET, secret).apply()
-                                    Api.setDeviceSecretProvider { secret }
-                                    Log.d("MainActivity", "Device secret bootstrapped on app start")
-                                }
-                            } catch (_: Exception) {
+                    CoroutineScope(Dispatchers.IO).launch {
+                        try {
+                            val res = Api.galaxy.commitFcmToken(
+                                TokenCommitRequest(uuid = deviceUuid(), token = t)
+                            )
+                            // 성공 시 토큰/시크릿 저장
+                            prefs.edit().putString(KEY_FCM_TOKEN, t).apply()
+                            prefs.edit().putLong(KEY_LAST_COMMIT_AT, System.currentTimeMillis()).apply()
+                            res.data?.deviceSecret?.let { secret ->
+                                prefs.edit().putString(KEY_DEVICE_SECRET, secret).apply()
+                                Api.setDeviceSecretProvider { secret }
+                                Log.d("MainActivity", "Device secret bootstrapped on app start")
                             }
+                            Log.d("MainActivity", "FCM token sent to server on app start")
+                        } catch (e: Exception) {
+                            Log.e("MainActivity", "Failed to send FCM token on app start", e)
                         }
                     }
                 }
@@ -153,7 +148,11 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
             val i = Intent(this, HrCaptureService::class.java).apply {
                 action = HrCaptureService.ACTION_STOP_AND_POST
             }
-            startService(i)
+            try {
+                ContextCompat.startForegroundService(this, i)
+            } catch (e: Exception) {
+                Log.e("MainActivity", "Failed to stop service", e)
+            }
             updateUi(isMeasuring = false)
             tvStatus.text = "[측정 종료 요청…]"
         }
@@ -175,7 +174,11 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
             val stop = Intent(this, HrCaptureService::class.java).apply {
                 action = HrCaptureService.ACTION_STOP_AND_POST
             }
-            try { startService(stop) } catch (_: Exception) {}
+            try {
+                ContextCompat.startForegroundService(this, stop)
+            } catch (e: Exception) {
+                Log.e("MainActivity", "Failed to stop service from push", e)
+            }
             tvStatus.text = "[측정 종료 요청…]"
             return
         }
@@ -213,7 +216,14 @@ class MainActivity : ComponentActivity(), HrCaptureService.ServiceCallback {
                 val stop = Intent(this@MainActivity, HrCaptureService::class.java).apply {
                     action = HrCaptureService.ACTION_STOP_AND_POST
                 }
-                startService(stop)
+                try {
+                    // Android 12+ 백그라운드 서비스 시작 제한 대응
+                    ContextCompat.startForegroundService(this@MainActivity, stop)
+                } catch (e: Exception) {
+                    Log.e("MainActivity", "Failed to stop service automatically", e)
+                    // 실패 시 알림으로 사용자에게 종료 요청
+                    tvStatus.text = "[측정 시간 종료 - 수동 종료 필요]"
+                }
             }
         } catch (e: Exception) {
             Log.e("MainActivity", "startForegroundService failed", e)
