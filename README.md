@@ -45,45 +45,6 @@ MindStage는 VR 면접과 AI 평가를 결합한 몰입형 인터뷰 훈련 서�
 5. **TTS**: 질문 텍스트를 GMS TTS로 음성화해 S3에 업로드, VR 씬에서 즉시 재생
 6. **리포트 작성**: 모든 점수·감정·QnA 기록을 기반으로 450-500자 피드백 생성
 
-## 🔌 API 개요
-| Endpoint | 설명 |
-| --- | --- |
-| `POST /api/v1/interview/start` | JD 기반 초기 질문 생성, TTS URL 반환 |
-| `POST /api/v1/interview/answer` | 음성/텍스트 답변 처리 후 후속 질문 제공 |
-| `POST /api/v1/interview/end` | 전체 세션을 요약해 리포트 반환 |
-자세한 요청/응답 및 에러 케이스는 `AI/API_DOCUMENTATION.md`를 참고하세요.
-
-## 🚀 실행 방법
-필수 요구 사항: Java 17, Python 3.10+, MySQL·Redis·MongoDB 실행, AWS S3 자격정보.
-
-```bash
-# 백엔드
-cd be
-cp example.env .env  # 누락 시 실행 에러 예방
-./gradlew bootRun --args='--spring.profiles.active=local'
-```
-
-```bash
-# AI 서버
-cd AI
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn main:app --reload
-```
-
-양쪽 서버가 모두 기동되어야 VR 클라이언트와 API가 정상 동작합니다.
-
-## 🔐 필수 환경 변수
-- `JWT_SECRET`
-- `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`
-- `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`
-- `REDIS_HOST`, `REDIS_PORT`
-- `MONGODB_HOST`, `MONGODB_PORT`, `MONGODB_DATABASE`
-- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_BUCKET`
-- `AI_FASTAPI_BASE_URL`
-
-누락 시 인증 실패 또는 외부 API 호출 오류가 발생할 수 있으므로 실행 전에 반드시 검증하세요.
-
 ## 👥 팀
 - **Backend**: 면접/리포트/자소서 도메인, 인증·보안, 데이터 관리
 - **AI**: STT/TTS, 질문 생성, 감정·의도 분석, 리포트 파이프라인
