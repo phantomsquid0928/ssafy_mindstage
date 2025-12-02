@@ -1,5 +1,5 @@
 # MindStage
-
+![title]()
 ![버전](https://img.shields.io/badge/version-1.0.0-blue?style=flat-square)
 ![라이선스](https://img.shields.io/badge/license-MIT-green?style=flat-square)
 
@@ -13,6 +13,7 @@ MindStage는 VR 면접과 AI 평가를 결합한 몰입형 인터뷰 훈련 서�
 ## ✨ 핵심 가치
 - **실감형 훈련**: VR 공간에서 실제 면접관과 마주하는 듯한 경험 제공
 - **맞춤형 질문**: JD·자소서·대화 이력을 조합해 GPT-4o-mini가 후속 질문 생성
+- **정량 평가**: KoBERT 감정·의도 분석, 음성·행동 데이터를 리포트로 시각화
 - **간편 검증**: 모든 파일 입출력을 presigned URL로 처리해 개발·운영 부담 최소화
 
 ## 🔧 주요 기능
