@@ -1,5 +1,4 @@
 # MindStage
-![title]()
 ![버전](https://img.shields.io/badge/version-1.0.0-blue?style=flat-square)
 ![라이선스](https://img.shields.io/badge/license-MIT-green?style=flat-square)
 
