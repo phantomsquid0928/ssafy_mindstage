@@ -1,5 +1,6 @@
 package com.ssafy.s13p21b204.report.dto;
 
+import com.ssafy.s13p21b204.heartBeat.dto.BpmWithMeasureAtDto;
 import com.ssafy.s13p21b204.report.entity.QnaItem;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
@@ -11,7 +12,7 @@ public record ReportResponseDetailDto(
     String comment,
     
     @Schema(description = "면접 중 측정된 심박수 리스트 (BPM)", example = "[72, 75, 78, 80, 82]")
-    List<Integer> heartBeats,
+    List<BpmWithMeasureAtDto> heartBeats,
     
     @Schema(description = "5가지 평가 항목별 점수", example = "{\"의사소통\": 85, \"진실성\": 90, \"적응성\": 80, \"대인관계\": 88, \"팀워크\": 82}")
     Map<String, Integer> myScores,

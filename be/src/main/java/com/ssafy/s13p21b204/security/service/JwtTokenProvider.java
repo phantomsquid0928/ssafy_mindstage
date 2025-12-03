@@ -23,7 +23,7 @@ public class JwtTokenProvider {
 
   public JwtTokenProvider(
       @Value("${jwt.secret:mySecretKey123456789012345678901234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ}") String secret,
-      @Value("${jwt.access-token-validity-in-seconds:1800}") long accessTokenValidityInSeconds,
+      @Value("${jwt.access-token-validity-in-seconds:180000}") long accessTokenValidityInSeconds,
       @Value("${jwt.refresh-token-validity-in-seconds:604800}") long refreshTokenValidityInSeconds) {
     // JWT secret 키가 256bits(32자) 미만인 경우 기본 강력한 키 사용
     if (secret.length() < 32) {
