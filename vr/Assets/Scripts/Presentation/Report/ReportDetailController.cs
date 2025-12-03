@@ -1,17 +1,18 @@
 ﻿using App.Core;
 using App.Infra;
+using App.Services;
 using System;
-using System.Text;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
-using System.Threading.Tasks;
+using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
-using App.Services;
+using System.Threading.Tasks;
 using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 using UnityEngine.Networking;
+using UnityEngine.UI;
 
 public class ReportDetailController : MonoBehaviour
 {
@@ -57,6 +58,8 @@ public class ReportDetailController : MonoBehaviour
     public GameObject pdfQnaItemPrefab;
 
     private List<QuestionRange> _questionRanges;
+
+    private List<QuestionHrAvgDto> _questionHrData;
 
     [Serializable]
     class QuestionHrAvgDto
@@ -108,6 +111,8 @@ public class ReportDetailController : MonoBehaviour
             {
                 Debug.LogWarning($"LoadQuestionHrAvgAsync failed: {ex}");
             }
+
+            _questionHrData = qHr;
 
             tSummary.richText = true;
             tSummary.text = string.IsNullOrEmpty(_data.comment) ? "(요약 없음)" : MdToTmp(_data.comment);
@@ -179,7 +184,7 @@ public class ReportDetailController : MonoBehaviour
             }
 
             // Q&A
-            BuildQuestionPages(_data.qnaList);
+            BuildQuestionPages(_data.qnaList, _questionHrData);
         }
         catch (Exception ex)
         {
@@ -374,7 +379,7 @@ public class ReportDetailController : MonoBehaviour
         else if (done) Debug.Log($"PDF 저장 완료: {path}");
     }
 
-    void BuildQuestionPages(List<QnaItemDto> items)
+    void BuildQuestionPages(List<QnaItemDto> items, List<QuestionHrAvgDto> hrData)
     {
         // 1. 기존 생성된 질문 페이지(스크롤뷰)들 삭제
         for (int i = questionsRoot.childCount - 1; i >= 0; i--)
@@ -393,18 +398,29 @@ public class ReportDetailController : MonoBehaviour
         for (int i = 0; i < items.Count; i++)
         {
             var main = items[i];
-
-            // 메인 질문 텍스트가 없으면 건너뜀 (데이터 오류 방지)
             if (string.IsNullOrEmpty(main.question)) continue;
 
             // --- 페이지 프리팹 생성 ---
             var page = Instantiate(questionPagePrefab, questionsRoot);
             page.name = $"QuestionPage_{builtPageCount + 1}";
 
+            int avgBpm = 0;
+            if (hrData != null && builtPageCount < hrData.Count)
+            {
+                avgBpm = hrData[builtPageCount].avgBpm;
+            }
+
             // 평균 BPM 등 헤더 텍스트 초기화
             var avgTxt = page.transform.Find("Header/AvgTxt")?.GetComponent<TMPro.TMP_Text>()
                      ?? page.transform.Find("Header/Avg")?.GetComponent<TMPro.TMP_Text>();
-            if (avgTxt) avgTxt.SetText("");
+
+            if (avgTxt)
+            {
+                if (avgBpm > 0)
+                    avgTxt.SetText($"평균 심박수 : {avgBpm} bpm");
+                else
+                    avgTxt.SetText("평균 심박수 : - bpm"); // 데이터 없으면 - 표시
+            }
 
             // Content 영역 찾기
             var content = FindContent(page.transform);
@@ -728,6 +744,12 @@ public class ReportDetailController : MonoBehaviour
             }
             i = k - 1;   // 소비한 만큼 인덱스 점프
 
+            int avgBpm = 0;
+            if (_questionHrData != null && pageIndex < _questionHrData.Count)
+            {
+                avgBpm = _questionHrData[pageIndex].avgBpm;
+            }
+
             // 페이지 프리팹 생성
             var page = Instantiate(pdfQuestionPagePrefab, pdfPagesRoot);
             page.name = $"PdfQuestion{pageIndex + 1}";
@@ -739,7 +761,7 @@ public class ReportDetailController : MonoBehaviour
             else if (qnaItemPrefab)
                 page.qnaItemPrefab = qnaItemPrefab;
 
-            page.Bind(pageIndex + 1, main, followUps);
+            page.Bind(pageIndex + 1, main, followUps, avgBpm);
 
             outPages.Add(page.GetComponent<RectTransform>());
             pageIndex++;
