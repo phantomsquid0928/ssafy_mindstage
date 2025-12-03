@@ -10,11 +10,12 @@ public interface ReportRepository extends MongoRepository<Report, String> {
 
   /**
    * 인터뷰 ID로 리포트 조회 (삭제되지 않은 데이터만)
+   * 여러 리포트가 존재할 수 있으므로 List로 반환
    * @param interviewId 인터뷰 ID
-   * @return 리포트 (삭제되지 않은 경우만)
+   * @return 리포트 리스트 (삭제되지 않은 것만)
    */
   @Query("{ 'interviewId': ?0, 'status': { $ne: 'DELETED' }, 'deletedAt': null }")
-  Optional<Report> findByInterviewId(Long interviewId);
+  List<Report> findAllByInterviewId(Long interviewId);
 
   /**
    * 여러 인터뷰 ID에 해당하는 리포트를 한 번에 조회 (N+1 쿼리 문제 해결)

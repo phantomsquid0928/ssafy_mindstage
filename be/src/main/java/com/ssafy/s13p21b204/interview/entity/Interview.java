@@ -40,6 +40,9 @@ public class Interview {
     @JoinColumn(name = "resume_id")
     private Resume resume;
 
+    @Column(name = "company_id")
+    private Long companyId;
+
     @CreatedDate
     private LocalDateTime createdAt;
 

@@ -1,15 +1,17 @@
 ﻿using App.Core;
 using App.Infra;
+using App.Services;
 using System;
-using System.Text;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
-using System.Threading.Tasks;
+using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
-using App.Services;
+using System.Threading.Tasks;
 using TMPro;
 using UnityEngine;
+using UnityEngine.Networking;
 using UnityEngine.UI;
 
 public class ReportDetailController : MonoBehaviour
@@ -55,6 +57,28 @@ public class ReportDetailController : MonoBehaviour
     public PdfQuestionPageBinder pdfQuestionPagePrefab;
     public GameObject pdfQnaItemPrefab;
 
+    private List<QuestionRange> _questionRanges;
+
+    private List<QuestionHrAvgDto> _questionHrData;
+
+    [Serializable]
+    class QuestionHrAvgDto
+    {
+        public int questionId;
+        public string startAt;
+        public string endAt;
+        public int avgBpm;
+    }
+
+    [Serializable]
+    class QuestionHrAvgEnvelope
+    {
+        public bool success;
+        public string message;
+        public int code;
+        public List<QuestionHrAvgDto> data;
+    }
+
     async void Start()
     {
         _reports = Services.Resolve<IReportService>();
@@ -78,6 +102,18 @@ public class ReportDetailController : MonoBehaviour
         {
             _data = await _reports.GetDetailAsync(id);
 
+            List<QuestionHrAvgDto> qHr = null;
+            try
+            {
+                qHr = await LoadQuestionHrAvgAsync(id);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"LoadQuestionHrAvgAsync failed: {ex}");
+            }
+
+            _questionHrData = qHr;
+
             tSummary.richText = true;
             tSummary.text = string.IsNullOrEmpty(_data.comment) ? "(요약 없음)" : MdToTmp(_data.comment);
 
@@ -89,40 +125,66 @@ public class ReportDetailController : MonoBehaviour
             // 심박 그래프
             if (heartChart != null && _data.heartBeats != null && _data.heartBeats.Count >= 2)
             {
-                var beats = _data.heartBeats;
-                int count = beats.Count;
-
-                float sum = 0f;
-                int min = int.MaxValue;
-                int max = int.MinValue;
-
-                for (int i = 0; i < count; i++)
+                // 1) 서버에서 온 샘플들을 bpm 리스트로 변환
+                var beats = new List<int>(_data.heartBeats.Count);
+                foreach (var hb in _data.heartBeats)
                 {
-                    int v = beats[i];
-                    sum += v;
-                    if (v < min) min = v;
-                    if (v > max) max = v;
+                    beats.Add(hb.bpm);
                 }
 
-                // 1) 평균 심박수 → 기준선
-                int baselineBpm = Mathf.RoundToInt(sum / count);
+                if (beats.Count >= 2)
+                {
+                    int count = beats.Count;
 
-                // 2) baseline을 중심으로 위/아래가 대칭이 되도록 범위 계산
-                float dLower = Mathf.Abs(baselineBpm - min);
-                float dUpper = Mathf.Abs(max - baselineBpm);
-                float d = Mathf.Max(dLower, dUpper);
+                    float sum = 0f;
+                    int min = int.MaxValue;
+                    int max = int.MinValue;
 
-                // 약간의 여유(10% + 최소 2 bpm) 패딩
-                int pad = Mathf.Max(2, Mathf.CeilToInt(d * 0.1f));
-                int halfRange = Mathf.CeilToInt(d + pad);
+                    for (int i = 0; i < count; i++)
+                    {
+                        int v = beats[i];
+                        sum += v;
+                        if (v < min) min = v;
+                        if (v > max) max = v;
+                    }
 
-                int yMin = Mathf.Max(40, baselineBpm - halfRange);
-                int yMax = baselineBpm + halfRange;
+                    int baselineBpm = Mathf.RoundToInt(sum / count);
 
-                heartChart.SetValues(beats, baselineBpm, yMin, yMax);
+                    float dLower = Mathf.Abs(baselineBpm - min);
+                    float dUpper = Mathf.Abs(max - baselineBpm);
+                    float d = Mathf.Max(dLower, dUpper);
+
+                    int pad = Mathf.Max(2, Mathf.CeilToInt(d * 0.1f));
+                    int halfRange = Mathf.CeilToInt(d + pad);
+
+                    int yMin = Mathf.Max(40, baselineBpm - halfRange);
+                    int yMax = baselineBpm + halfRange;
+
+                    // 메인 심박수 곡선
+                    heartChart.SetValues(beats, baselineBpm, yMin, yMax);
+
+                    _questionRanges = BuildQuestionRanges(qHr, _data.heartBeats);
+
+                    if (_questionRanges != null && _questionRanges.Count > 0)
+                    {
+                        heartChart.SetQuestionRanges(_questionRanges);
+                    }
+                    else
+                    {
+                        // 워치를 안 썼거나, 데이터가 부족한 경우
+                        _questionRanges = null;
+                        heartChart.SetQuestionRanges(null);
+                    }
+                }
             }
+            else
+            {
+                if (heartChart != null)
+                    heartChart.gameObject.SetActive(false);
+            }
+
             // Q&A
-            BuildQuestionPages(_data.qnaList);
+            BuildQuestionPages(_data.qnaList, _questionHrData);
         }
         catch (Exception ex)
         {
@@ -131,6 +193,131 @@ public class ReportDetailController : MonoBehaviour
         }
 
         ShowTab(-1);
+    }
+
+    List<QuestionRange> BuildQuestionRanges(
+    List<QuestionHrAvgDto> avgList,
+    List<HeartBeatSampleDto> beats)
+    {
+        var result = new List<QuestionRange>();
+        if (avgList == null || avgList.Count == 0) return result;
+        if (beats == null || beats.Count == 0) return result;
+
+        // 1) 심박수 전체 시간 범위
+        if (!TryGetBeatTimeRange(beats, out var beatStart, out var beatEnd))
+            return result;
+
+        double totalSec = (beatEnd - beatStart).TotalSeconds;
+        if (totalSec <= 0.1) return result;
+
+        // 2) 질문별 startAt 파싱
+        var starts = new List<DateTime>();
+        foreach (var item in avgList)
+        {
+            if (string.IsNullOrEmpty(item.startAt)) continue;
+            if (!DateTime.TryParse(item.startAt, out var s)) continue;
+            starts.Add(s);
+        }
+        if (starts.Count == 0) return result;
+
+        // 시간순 정렬
+        starts.Sort();
+
+        // 거의 같은 시각(startAt) 은 하나로 취급
+        var uniqueStarts = new List<DateTime>();
+        foreach (var s in starts)
+        {
+            if (uniqueStarts.Count == 0)
+            {
+                uniqueStarts.Add(s);
+            }
+            else
+            {
+                var last = uniqueStarts[uniqueStarts.Count - 1];
+                if (Math.Abs((s - last).TotalSeconds) > 0.01f)
+                    uniqueStarts.Add(s);
+            }
+        }
+
+        int uCount = uniqueStarts.Count;
+        if (uCount == 0) return result;
+
+        // 만들 구간 개수:
+        //  - 유니크한 시작 시간이 5개 이하이면 그대로 개수만큼
+        //  - 5개보다 많으면 앞에서 5개만 사용 (질문 5개)
+        int maxSegments = 5;
+        int segCount = Mathf.Min(maxSegments, uCount);
+
+        for (int i = 0; i < segCount; i++)
+        {
+            var sTime = uniqueStarts[i];
+            DateTime eTime;
+
+            if (i < segCount - 1)
+            {
+                // 다음 시작 시각까지
+                eTime = uniqueStarts[i + 1];
+            }
+            else
+            {
+                // 마지막 구간은 그래프 끝(마지막 심박수 시각)까지
+                eTime = beatEnd;
+            }
+
+            if (eTime <= sTime) continue;
+
+            float x0 = (float)((sTime - beatStart).TotalSeconds / totalSec);
+            float x1 = (float)((eTime - beatStart).TotalSeconds / totalSec);
+
+            result.Add(new QuestionRange(Mathf.Clamp01(x0), Mathf.Clamp01(x1), i + 1));
+        }
+
+        return result;
+    }
+
+
+
+    bool TryGetBeatTimeRange(List<HeartBeatSampleDto> beats, out DateTime first, out DateTime last)
+    {
+        first = default;
+        last = default;
+        bool hasAny = false;
+
+        foreach (var hb in beats)
+        {
+            if (string.IsNullOrEmpty(hb.measureAt)) continue;
+            if (!DateTime.TryParse(hb.measureAt, out var t)) continue;
+
+            if (!hasAny)
+            {
+                first = last = t;
+                hasAny = true;
+            }
+            else
+            {
+                if (t < first) first = t;
+                if (t > last) last = t;
+            }
+        }
+
+        return hasAny;
+    }
+
+
+    async Task<List<QuestionHrAvgDto>> LoadQuestionHrAvgAsync(string reportId)
+    {
+        var url = $"{HttpClientBase.BaseUrl}/api/report/{reportId}/heartbeat/questions-avg";
+        var (status, text, result, error) =
+            await HttpClientBase.GetAuto(url, auth: true);
+
+        if (result != UnityWebRequest.Result.Success || status >= 400)
+        {
+            Debug.LogWarning($"GET {url} failed {status} {error}\n{text}");
+            return null;
+        }
+
+        var env = JsonUtility.FromJson<QuestionHrAvgEnvelope>(text);
+        return env?.data;
     }
 
 
@@ -192,36 +379,50 @@ public class ReportDetailController : MonoBehaviour
         else if (done) Debug.Log($"PDF 저장 완료: {path}");
     }
 
-    void BuildQuestionPages(List<QnaItemDto> items)
+    void BuildQuestionPages(List<QnaItemDto> items, List<QuestionHrAvgDto> hrData)
     {
-        // 기존 페이지 정리
+        // 1. 기존 생성된 질문 페이지(스크롤뷰)들 삭제
         for (int i = questionsRoot.childCount - 1; i >= 0; i--)
             Destroy(questionsRoot.GetChild(i).gameObject);
 
+        // 데이터가 없으면 모든 질문 버튼 끄고 개요(Overview)만 보여줌
         if (items == null || items.Count == 0)
         {
-            WireTabButtons(0);
-            ShowTab(-1); // 개요 탭
+            WireTabButtons(0); // 0개를 전달하여 모든 질문 버튼 비활성화
+            ShowTab(-1);       // 개요 탭 열기
             return;
         }
 
-        int built = 0;
+        int builtPageCount = 0; // 실제 생성된 '질문 페이지(탭)' 수
 
         for (int i = 0; i < items.Count; i++)
         {
             var main = items[i];
-            if (string.IsNullOrEmpty(main.question)) continue; // 메인만 페이지 시작
+            if (string.IsNullOrEmpty(main.question)) continue;
 
-            // 페이지 생성
+            // --- 페이지 프리팹 생성 ---
             var page = Instantiate(questionPagePrefab, questionsRoot);
-            page.name = $"Question{built + 1}";
+            page.name = $"QuestionPage_{builtPageCount + 1}";
 
-            // 평균 BPM 텍스트가 있다면 비움(서버에 문항별 bpm 없음)
+            int avgBpm = 0;
+            if (hrData != null && builtPageCount < hrData.Count)
+            {
+                avgBpm = hrData[builtPageCount].avgBpm;
+            }
+
+            // 평균 BPM 등 헤더 텍스트 초기화
             var avgTxt = page.transform.Find("Header/AvgTxt")?.GetComponent<TMPro.TMP_Text>()
                      ?? page.transform.Find("Header/Avg")?.GetComponent<TMPro.TMP_Text>();
-            if (avgTxt) avgTxt.SetText("");
 
-            // Content 찾기(가능한 모든 경로 + fallback)
+            if (avgTxt)
+            {
+                if (avgBpm > 0)
+                    avgTxt.SetText($"평균 심박수 : {avgBpm} bpm");
+                else
+                    avgTxt.SetText("평균 심박수 : - bpm"); // 데이터 없으면 - 표시
+            }
+
+            // Content 영역 찾기
             var content = FindContent(page.transform);
             if (content == null)
             {
@@ -229,11 +430,11 @@ public class ReportDetailController : MonoBehaviour
                 continue;
             }
 
-            // 템플릿 비우기
+            // 기존 템플릿(예시 아이템) 제거
             for (int c = content.childCount - 1; c >= 0; c--)
                 Destroy(content.GetChild(c).gameObject);
 
-            // 메인 QnA
+            // 1) 메인 질문/답변 추가
             SetQnA(
                 Instantiate(qnaItemPrefab, content).transform,
                 main.question,
@@ -241,7 +442,7 @@ public class ReportDetailController : MonoBehaviour
                 main.labels
             );
 
-            // 바로 뒤에 연속되는 relatedQuestion들을 같은 페이지에 추가
+            // 꼬리질문(Related Question)이 이어지면 같은 페이지에 추가
             int k = i + 1;
             while (k < items.Count && !string.IsNullOrEmpty(items[k].relatedQuestion))
             {
@@ -255,13 +456,18 @@ public class ReportDetailController : MonoBehaviour
                 k++;
             }
 
-            i = k - 1;   // 소비한 만큼 index 점프
-            built++;
+            // 꼬리질문 처리한 만큼 인덱스 점프
+            i = k - 1;
+
+            // 페이지 생성 카운트 증가
+            builtPageCount++;
         }
 
-        WireTabButtons(built);
-        // 기본은 첫 문항 탭 열기(개요 먼저 보고 싶으면 -1로 바꿔도 됨)
-        ShowTab(built > 0 ? 0 : -1);
+        // 생성된 페이지 수만큼만 탭 버튼 활성화
+        WireTabButtons(builtPageCount);
+
+        // 첫 번째 질문 탭이 생성되었다면(built > 0) 1번 질문 탭을 열고, 아니면 개요 탭(-1)을 엶
+        ShowTab(builtPageCount > 0 ? 0 : -1);
     }
 
     // 2) Content 찾기: 다양한 프리팹 구조 대응
@@ -288,8 +494,9 @@ public class ReportDetailController : MonoBehaviour
     }
 
     // 3) 탭 버튼 연결: 개수만큼만 버튼을 살리고 클릭 시 ShowTab 호출
-    void WireTabButtons(int pageCount)
+    void WireTabButtons(int activeCount)
     {
+        // '전체(btnAll)' 버튼은 항상 활성화 및 리스너 연결
         if (btnAll)
         {
             btnAll.onClick.RemoveAllListeners();
@@ -298,15 +505,26 @@ public class ReportDetailController : MonoBehaviour
 
         if (btnQuestions != null)
         {
+            // btnQuestions 배열을 순회하며 activeCount보다 작은 인덱스만 SetActive(true)
             for (int i = 0; i < btnQuestions.Length; i++)
             {
-                var b = btnQuestions[i];
-                if (!b) continue;
+                var btn = btnQuestions[i];
+                if (!btn) continue;
 
-                int idx = i; // 클로저 캡처
-                b.gameObject.SetActive(idx < pageCount);
-                b.onClick.RemoveAllListeners();
-                b.onClick.AddListener(() => ShowTab(idx));
+                // 인덱스가 생성된 페이지 수보다 작으면 활성화 (예: 3개면 0,1,2 활성 / 3,4 비활성)
+                bool shouldActive = (i < activeCount);
+
+                btn.gameObject.SetActive(shouldActive);
+
+                if (shouldActive)
+                {
+                    int pageIndex = i; // 클로저 캡처
+                    btn.onClick.RemoveAllListeners();
+                    btn.onClick.AddListener(() => ShowTab(pageIndex));
+
+                    var txt = btn.GetComponentInChildren<TMP_Text>();
+                    if(txt) txt.text = $"Q{pageIndex + 1}";
+                }
             }
         }
     }
@@ -402,57 +620,76 @@ public class ReportDetailController : MonoBehaviour
         var fileName = $"Report_{DateTime.Now:yyyyMMdd_HHmm}_{safeJob}.pdf";
         var path = System.IO.Path.Combine(Application.persistentDataPath, fileName);
 
-        // 기존 푸터 숨기기
         if (footer) footer.SetActive(false);
 
-        // -------- 1) PDF 캔버스 / 페이지들 준비 --------
         if (!pdfCanvas || !pdfPagesRoot || !pdfOverviewPagePrefab || !pdfQuestionPagePrefab)
         {
             Debug.LogWarning("PDF export refs not set");
             yield break;
         }
 
-        // PDF 캔버스 + 루트 강제 활성화
+        var hiddenCamObj = new GameObject("PdfLayoutCam_Hidden");
+        var hiddenCam = hiddenCamObj.AddComponent<Camera>();
+
+        // 화면 해상도와 동일한 임시 텍스처 생성
+        var dummyRt = RenderTexture.GetTemporary(Screen.width, Screen.height, 24, RenderTextureFormat.ARGB32);
+
+        hiddenCam.targetTexture = dummyRt; // 렌더링 결과를 텍스처로 보냄 (화면 표시 X)
+        hiddenCam.enabled = true;          // 카메라는 켜둠 (UI 갱신 O)
+        hiddenCam.backgroundColor = Color.white;
+        hiddenCam.clearFlags = CameraClearFlags.SolidColor;
+        hiddenCam.orthographic = true;
+
+        // 기존 상태 백업
+        var oldRenderMode = pdfCanvas.renderMode;
+        var oldWorldCamera = pdfCanvas.worldCamera;
+
+        // 캔버스 연결
+        pdfCanvas.renderMode = RenderMode.ScreenSpaceCamera;
+        pdfCanvas.worldCamera = hiddenCam;
+
         pdfCanvas.gameObject.SetActive(true);
         pdfPagesRoot.gameObject.SetActive(true);
 
-        // 기존 PDF 페이지 비우기
         for (int i = pdfPagesRoot.childCount - 1; i >= 0; i--)
         {
             Destroy(pdfPagesRoot.GetChild(i).gameObject);
         }
 
-        // 새 페이지 목록
         var pages = new List<RectTransform>();
 
         var overview = Instantiate(pdfOverviewPagePrefab, pdfPagesRoot);
         overview.gameObject.SetActive(false);
-        overview.Bind(_data, tCompany.text, tJob.text, tDate.text);
+        overview.Bind(_data, tCompany.text, tJob.text, tDate.text, _questionRanges);
 
         var rtOverview = overview.GetComponent<RectTransform>();
         if (rtOverview != null) pages.Add(rtOverview);
 
         BuildPdfQuestionPages(pages);
 
-        // 안전하게 한 번 더 전체 페이지 활성화
         foreach (var rt in pages)
         {
             if (rt && !rt.gameObject.activeSelf)
                 rt.gameObject.SetActive(true);
         }
 
+        // 레이아웃 안정화 대기 (카메라가 켜져있으므로 정상 계산됨)
         for (int i = 0; i < 3; i++)
         {
-            Canvas.ForceUpdateCanvases();   // 레이아웃 강제 갱신
-            yield return null;              // 레이아웃 계산 프레임
-            yield return new WaitForEndOfFrame(); // 그 프레임 렌더가 끝날 때까지 대기
+            Canvas.ForceUpdateCanvases();
+            yield return null;
+            yield return new WaitForEndOfFrame();
         }
+
+        // 확실한 업데이트를 위해 강제 렌더링 호출
+        hiddenCam.Render();
 
         yield return new WaitForSecondsRealtime(0.1f);
 
         bool done = false;
         Exception err = null;
 
+        // 캡처 수행
         yield return PdfExporterMulti.SaveUiPagesToPdfCoroutine(
             pages,
             path,
@@ -461,7 +698,15 @@ public class ReportDetailController : MonoBehaviour
             ex => err = ex
         );
 
+        // [복구 및 정리]
         pdfCanvas.gameObject.SetActive(false);
+        pdfCanvas.renderMode = oldRenderMode;
+        pdfCanvas.worldCamera = oldWorldCamera;
+
+        hiddenCam.targetTexture = null;
+        RenderTexture.ReleaseTemporary(dummyRt); // 임시 텍스처 해제
+        Destroy(hiddenCamObj);
+
         if (footer) footer.SetActive(true);
         Canvas.ForceUpdateCanvases();
 
@@ -499,6 +744,12 @@ public class ReportDetailController : MonoBehaviour
             }
             i = k - 1;   // 소비한 만큼 인덱스 점프
 
+            int avgBpm = 0;
+            if (_questionHrData != null && pageIndex < _questionHrData.Count)
+            {
+                avgBpm = _questionHrData[pageIndex].avgBpm;
+            }
+
             // 페이지 프리팹 생성
             var page = Instantiate(pdfQuestionPagePrefab, pdfPagesRoot);
             page.name = $"PdfQuestion{pageIndex + 1}";
@@ -510,7 +761,7 @@ public class ReportDetailController : MonoBehaviour
             else if (qnaItemPrefab)
                 page.qnaItemPrefab = qnaItemPrefab;
 
-            page.Bind(pageIndex + 1, main, followUps);
+            page.Bind(pageIndex + 1, main, followUps, avgBpm);
 
             outPages.Add(page.GetComponent<RectTransform>());
             pageIndex++;
