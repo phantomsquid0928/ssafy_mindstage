@@ -1,13 +1,8 @@
 # MindStage
-![버전](https://img.shields.io/badge/version-1.0.0-blue?style=flat-square)
+![버전](https://img.shields.io/badge/version-1.2.0-blue?style=flat-square)
 ![라이선스](https://img.shields.io/badge/license-MIT-green?style=flat-square)
 
 MindStage는 VR 면접과 AI 평가를 결합한 몰입형 인터뷰 훈련 서비스입니다. 실제 채용 환경을 재현한 VR 씬과 실시간 AI 코치가 질문 생성, 음성 분석, 피드백 리포트를 담당합니다.
-
-## 📚 빠른 링크
-- 서비스 소개: https://j12b108.p.ssafy.io/landing/
-- 백엔드 Swagger: http://localhost:8080/swagger-ui.html
-- AI API 문서: `AI/API_DOCUMENTATION.md`
 
 ## ✨ 핵심 가치
 - **실감형 훈련**: VR 공간에서 실제 면접관과 마주하는 듯한 경험 제공
@@ -36,6 +31,14 @@ MindStage는 VR 면접과 AI 평가를 결합한 몰입형 인터뷰 훈련 서�
 - **FastAPI AI 서버**
   - STT(GMS Whisper), LangChain+GPT-4o-mini 질문 생성, KoBERT 감정/의도, TTS, OCR 모듈화
   - 비동기 구조와 글로벌 캐시로 API 지연을 관리하고 테스트 모드를 제공합니다.
+- **Unity 클라이언트**
+  - 하이브리드 UI 시스템: 데스크탑 스타일의 uGUI와 VR 전용 XR UI를 병행하여, 텍스트 입력이 많은 화면(로그인, 자소서 등)에서는 키보드/마우스 조작을 권장하는 UX를 제공합니다.
+  - 이중 입력 체계 (Input System): 상황에 따라 Desktop과 XR 액션 맵을 전환하며, 포커스 스왑 충돌을 방지합니다.
+  - 사실적 아바타: MetaHuman 파이프라인을 통해 고품질 면접관 캐릭터를 구현하고, 사용자의 HMD 위치를 추적하는 Look-At/Gaze IK를 적용하여 눈맞춤과 자연스러운 상호작용을 유도합니다.
+  - 정밀 립싱크 (Lip-Sync): OVRLipSync를 활용하여 15가지 Viseme(입모양)을 실시간으로 블렌딩하며, 스무딩 알고리즘을 통해 자연스러운 발화 애니메이션을 처리합니다.
+- **Galaxy Watch 하드웨어 연동**
+  - 다이렉트 스트리밍: Unity 클라이언트를 거치지 않고, 워치 앱이 백엔드로 심박(HR) 데이터를 직접 전송하는 구조를 채택하여 지연을 최소화했습니다.
+  - 페어링 UX: 워치 앱 uuid를 통해 VR 기기와 워치를 바인딩하며, 연결 상태(연결됨/미연결)를 VR 내 설정 패널에서 실시간으로 확인 가능합니다.
 
 ## 🤖 AI 파이프라인
 1. **STT**: presigned URL에서 음성을 다운로드해 GMS Whisper로 텍스트 변환 (테스트 스텁 지원)
