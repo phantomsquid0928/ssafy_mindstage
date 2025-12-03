@@ -76,7 +76,11 @@ async def _ensure_models_loaded() -> Dict[str, Any]:
         return _MODEL_CACHE
 
 def _map_question_to_competencies(question: str) -> List[str]:
-    """질문 키워드 분석을 통해 관련 역량 추출. 매칭 실패 시 전체 역량 반환."""
+    """질문 키워드 분석을 통해 관련 역량 추출.
+
+    변경: 매칭 실패 시 '모름'으로 간주하여 빈 리스트를 반환합니다.
+    (과거엔 전체 역량을 반환해 모든 역량에 점수가 분산되는 문제가 있었음)
+    """
     mappings = {
         "Communication": ["설명", "전달", "소통", "발표", "의사소통", "커뮤니케이션", "이야기", "말씀"],
         "Teamwork_Leadership": ["팀", "협업", "리더", "조율", "갈등", "협력", "동료", "함께"],
@@ -90,8 +94,8 @@ def _map_question_to_competencies(question: str) -> List[str]:
         if any(kw in question for kw in keywords):
             relevant.append(comp)
     
-    # 매칭 실패 시 전체 역량 평가 (보수적 접근)
-    return relevant if relevant else list(mappings.keys())
+    # 매칭 실패 시 비어있는 리스트를 반환하여 해당 문항은 '특정 역량을 묻지 않음'으로 처리
+    return relevant if relevant else []
 
 def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]]) -> Tuple[Dict[str, int], List[int]]:
     """Synchronous CPU-bound inference logic. Run in thread pool."""
@@ -153,13 +157,16 @@ def _compute_scores_sync(cache: Dict[str, Any], qna_history: List[Dict[str, str]
             logger.warning(f"Emotion prediction failed for answer: {e}")
 
     scores: Dict[str, int] = {}
+    # 환경변수로 '질문되지 않은' 역량의 기본 점수를 설정 (정수 0~5)
+    # 사용자 요구사항: 미출제 역량은 2.5점. API가 int를 요구하므로 기본값 3으로 근사치 적용.
+    default_unasked_score = int(os.getenv("NCS_UNASKED_SCORE_INT", "3"))
     for comp, total_prob in intent_probs_sum.items():
         if intent_count[comp] > 0:
             avg_prob = total_prob / intent_count[comp]
             scores[comp] = int(round(avg_prob * 100)) // 20
         else:
-            # 해당 역량 관련 질문/답변이 없으면 0점 (평가 불가)
-            scores[comp] = 0
+            # 해당 역량 관련 질문/답변이 없으면 기본 점수(미출제)를 부여
+            scores[comp] = max(0, min(5, default_unasked_score))
     
     total_sentences = sum(intent_count.values())
     logger.info(f"Analysis: computed intent scores from {total_sentences} sentences; competency distribution: {intent_count}; {len(emotion_labels)} emotion labels")
@@ -263,6 +270,7 @@ def generate_final_report(
             "- 공격적/방어적 표현은 피하고 건설적·격려적 톤 유지"
         )
         
+        default_unasked = int(os.getenv("NCS_UNASKED_SCORE_INT", "3"))
         user_prompt = f"""다음 데이터를 바탕으로 면접자(지원자)에게 제공할 개인 피드백 보고서를 작성하세요:
 
 **점수 (0-5 scale):**
@@ -272,6 +280,7 @@ def generate_final_report(
 개선 필요 역량 (2점 이하): {', '.join(low_scores) if low_scores else '없음'}
 
 **점수 해석 가이드 (NCS 기반 리커트 척도):**
+미출제(질문되지 않은) 역량은 기본점수 {default_unasked}/5로 처리합니다. (환경변수 NCS_UNASKED_SCORE_INT로 조정 가능)
 
 **Communication (의사소통능력):**
 - 5점: 질문 의도 완벽 파악, 구조적·설득적 서술. 행동·결과·의미를 논리로 연결. → 전문적·신뢰도 최고
@@ -308,7 +317,7 @@ def generate_final_report(
 - 2점: 기술·지식 나열, 응용력 부족. 표면적 이해. → 기초 수준 인상
 - 1점: 직무 관련성 없음. 단순 흥미 수준. → 업무 이해도 결여
 
-**0점: 평가 불가 또는 관련 답변 없음**
+**0점: 모델 신뢰 불가/무응답 등 특수 상황**
 
 **감정 분석:**
 {emotion_summary}
@@ -319,10 +328,10 @@ def generate_final_report(
 - {emotion_note}
 
 **직무 설명 (JD):**
-{jd_text[:500]}
+{jd_text[:2000]}
 
 **면접 Q&A:**
-{qna_text[:2000]}
+{qna_text[:4000]}
 
 작성 지침(면접자용):
 - 2인칭 존댓말로 직접 안내하고, 한 문장 안에 과도한 정보 나열을 피함

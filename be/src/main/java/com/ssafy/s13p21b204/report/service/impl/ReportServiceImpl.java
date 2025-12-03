@@ -15,6 +15,8 @@ import com.ssafy.s13p21b204.interview.entity.Reply;
 import com.ssafy.s13p21b204.interview.repository.InterviewQuestionRepository;
 import com.ssafy.s13p21b204.interview.repository.InterviewRepository;
 import com.ssafy.s13p21b204.interview.repository.ReplyRepository;
+import com.ssafy.s13p21b204.company.repository.CompanyRepository;
+import com.ssafy.s13p21b204.jobPosting.entity.JobPosting.Part;
 import com.ssafy.s13p21b204.report.dto.ReportResponseDetailDto;
 import com.ssafy.s13p21b204.report.dto.ReportResponseSummaryDto;
 import com.ssafy.s13p21b204.report.entity.QnaItem;
@@ -49,6 +51,7 @@ public class ReportServiceImpl implements ReportService {
   private final HeartbeatService heartbeatService;
   private final InterviewQuestionRepository interviewQuestionRepository;
   private final ReplyRepository replyRepository;
+  private final CompanyRepository companyRepository;
 
   @Override
   @Transactional
@@ -400,17 +403,23 @@ public class ReportServiceImpl implements ReportService {
       return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.REPORT_NOT_FOUND);
     });
 
-    // Step 2: Interview 조회 및 권한 확인
-    Interview interview = interviewRepository.findByIdWithResume(report.getInterviewId())
+    // Step 2: Interview 조회 및 권한 확인 (시연용 면접도 포함)
+    Interview interview = interviewRepository.findById(report.getInterviewId())
         .orElseThrow(() -> {
           log.warn("[ReportService] 인터뷰 조회 실패 - interviewId={}", report.getInterviewId());
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
         });
 
     Resume resume = interview.getResume();
-    if (resume == null || !resume.getUserId().equals(userId)) {
-      log.warn("[ReportService] 보고서 조회 실패 - 접근 권한 없음 ");
-      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    if (resume != null) {
+      // 일반 면접: userId 확인
+      if (!resume.getUserId().equals(userId)) {
+        log.warn("[ReportService] 보고서 조회 실패 - 접근 권한 없음 ");
+        throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+      }
+    } else {
+      // 시연용 면접: 권한 검증 생략 (모든 사용자가 조회 가능)
+      log.info("[ReportService] 시연용 면접 - 권한 검증 생략");
     }
 
     // Step 3: Report 상태 확인 (COMPLETED 또는 REPORTED 상태일 때만 조회 가능)
@@ -449,7 +458,7 @@ public class ReportServiceImpl implements ReportService {
 
     // Step 6: Average Scores 계산 (같은 jobPostingId를 가진 모든 인터뷰의 REPORTED 상태인 리포트들의 scores 평균)
     HashMap<String, Integer> averageScores = new HashMap<>();
-    if (resume.getJobPosting() != null) {
+    if (resume != null && resume.getJobPosting() != null) {
       Long jobPostingId = resume.getJobPosting().getJobPostingId();
 
       // 같은 jobPostingId를 가진 모든 인터뷰 조회 (쿼리 최적화)
@@ -469,9 +478,10 @@ public class ReportServiceImpl implements ReportService {
         log.info("[ReportService] 리포트 일괄 조회 완료 - 인터뷰 수: {}, 리포트 수: {}",
             interviewIds.size(), allReports.size());
 
-        // REPORTED 상태인 리포트만 필터링
+        // COMPLETED 또는 REPORTED 상태인 리포트만 필터링
         List<Report> reports = allReports.stream()
-            .filter(r -> r.getProgressStatus().equals(ProgressStatus.COMPLETED))
+            .filter(r -> r.getProgressStatus().equals(ProgressStatus.COMPLETED)
+                || r.getProgressStatus().equals(ProgressStatus.REPORTED))
             .collect(Collectors.toList());
 
         // scores 평균 계산
@@ -515,84 +525,124 @@ public class ReportServiceImpl implements ReportService {
   public List<ReportResponseSummaryDto> getReports(Long userId) {
     log.info("[ReportService] 보고서 목록 조회 시도 - userId={}", userId);
 
-    // Step 1: userId로 해당 사용자의 모든 Interview 조회 (Resume, JobPosting, Company 함께 조회)
-    List<Interview> interviews = interviewRepository.findByUserId(userId);
-    log.info("[ReportService] 사용자 인터뷰 조회 완료 - userId: {}, 인터뷰 수: {}", userId, interviews.size());
+    // Step 1: userId로 해당 사용자의 모든 Interview 조회 (일반 면접만, Resume이 있는 것만)
+    List<Interview> userInterviews = interviewRepository.findByUserId(userId);
+    log.info("[ReportService] 사용자 일반 인터뷰 조회 완료 - userId: {}, 인터뷰 수: {}", userId, userInterviews.size());
 
-    if (interviews.isEmpty()) {
-      log.info("[ReportService] 보고서 목록 조회 완료 - 인터뷰가 없어 빈 리스트 반환");
+    // Step 2: 모든 인터뷰 ID를 리스트로 추출 (일반 면접)
+    List<Long> userInterviewIds = userInterviews.stream()
+        .map(Interview::getInterviewId)
+        .collect(Collectors.toList());
+    
+    // Step 3: MongoDB에서 COMPLETED 또는 REPORTED 상태인 모든 리포트 조회
+    // (시연용 면접도 포함하기 위해 먼저 리포트를 조회)
+    List<Report> allReports = reportRepository.findAll().stream()
+        .filter(report -> report.getProgressStatus().equals(ProgressStatus.COMPLETED)
+            || report.getProgressStatus().equals(ProgressStatus.REPORTED))
+        .collect(Collectors.toList());
+    
+    log.info("[ReportService] 모든 리포트 조회 완료 - 리포트 수: {}", allReports.size());
+    
+    // Step 4: 리포트의 interviewId 목록 추출
+    List<Long> reportInterviewIds = allReports.stream()
+        .map(Report::getInterviewId)
+        .distinct()
+        .collect(Collectors.toList());
+    
+    // Step 5: 리포트의 interviewId로 인터뷰 일괄 조회 (N+1 쿼리 방지)
+    List<Interview> reportInterviews = interviewRepository.findAllById(reportInterviewIds);
+    
+    // Step 6: 시연용 면접(resume이 null)의 interviewId 목록 추출
+    List<Long> demoInterviewIds = reportInterviews.stream()
+        .filter(interview -> interview.getResume() == null)
+        .map(Interview::getInterviewId)
+        .collect(Collectors.toList());
+    
+    log.info("[ReportService] 시연용 면접 ID 목록 - demoInterviewIds: {}", demoInterviewIds);
+    
+    // Step 7: 사용자 소유 인터뷰의 리포트만 필터링 (일반 면접 + 시연용 면접)
+    List<Report> userReports = allReports.stream()
+        .filter(report -> {
+          Long interviewId = report.getInterviewId();
+          // 일반 면접인 경우 userId 확인
+          if (userInterviewIds.contains(interviewId)) {
+            return true;
+          }
+          // 시연용 면접인 경우도 포함
+          return demoInterviewIds.contains(interviewId);
+        })
+        .collect(Collectors.toList());
+    
+    log.info("[ReportService] 사용자 리포트 필터링 완료 - 리포트 수: {}", userReports.size());
+    
+    if (userReports.isEmpty()) {
+      log.info("[ReportService] 보고서 목록 조회 완료 - 리포트가 없어 빈 리스트 반환");
       return new ArrayList<>();
     }
 
-    // Step 2: 모든 인터뷰 ID를 리스트로 추출
-    List<Long> interviewIds = interviews.stream()
-        .map(Interview::getInterviewId)
-        .collect(Collectors.toList());
-
-    // Step 3: 한 번의 쿼리로 모든 리포트 조회 (N+1 쿼리 문제 해결)
-    List<Report> allReports = reportRepository.findByInterviewIdIn(interviewIds);
-    log.info("[ReportService] 리포트 일괄 조회 완료 - 인터뷰 수: {}, 리포트 수: {}",
-        interviewIds.size(), allReports.size());
-
-    // Step 4: REPORTED 상태인 리포트만 필터링하고, interviewId를 키로 하는 Map 생성
-    // 중복 키 발생 시 더 최신 리포트(createdAt이 더 큰 것)를 사용
-    Map<Long, Report> reportMap = allReports.stream()
-        .filter(report -> report.getProgressStatus().equals(ProgressStatus.COMPLETED))
-        .collect(Collectors.toMap(
-            Report::getInterviewId,
-            report -> report,
-            (existing, replacement) -> {
-              // createdAt이 null이 아닌 경우 더 최신 것을 선택
-              LocalDateTime existingCreatedAt = existing.getCreatedAt();
-              LocalDateTime replacementCreatedAt = replacement.getCreatedAt();
-              
-              if (existingCreatedAt == null) {
-                return replacement;
-              }
-              if (replacementCreatedAt == null) {
-                return existing;
-              }
-              // 더 최신 리포트 반환 (createdAt이 더 큰 것)
-              return replacementCreatedAt.isAfter(existingCreatedAt) ? replacement : existing;
-            }
-        ));
-
-    // Step 5: Interview와 Report를 매핑하여 DTO 변환
+    // Step 8: 리포트의 interviewId로 Interview 조회 및 DTO 변환
+    // Step 5에서 이미 조회한 reportInterviews를 Map으로 변환하여 재사용
+    Map<Long, Interview> interviewMap = reportInterviews.stream()
+        .collect(Collectors.toMap(Interview::getInterviewId, interview -> interview));
+    
     List<ReportResponseSummaryDto> reportSummaries = new ArrayList<>();
-    for (Interview interview : interviews) {
-      Report report = reportMap.get(interview.getInterviewId());
-      if (report == null) {
-        // REPORTED 상태인 리포트가 없으면 건너뜀
+    for (Report report : userReports) {
+      Long interviewId = report.getInterviewId();
+      
+      // Step 5에서 이미 조회한 인터뷰 사용
+      Interview interview = interviewMap.get(interviewId);
+      if (interview == null) {
+        log.warn("[ReportService] 인터뷰 조회 실패 - interviewId: {}", interviewId);
         continue;
       }
-
-      // Resume, JobPosting, Company 정보 추출
       Resume resume = interview.getResume();
-      if (resume == null || resume.getJobPosting() == null) {
-        log.warn("[ReportService] 보고서 목록 조회 실패 - Resume 또는 JobPosting이 null (interviewId: {})",
-            interview.getInterviewId());
-        continue;
-      }
-
-      com.ssafy.s13p21b204.jobPosting.entity.JobPosting jobPosting = resume.getJobPosting();
-      if (jobPosting.getCompany() == null) {
-        log.warn("[ReportService] 보고서 목록 조회 실패 - Company가 null (interviewId: {})",
-            interview.getInterviewId());
-        continue;
+      
+      String companyName;
+      Part part;
+      LocalDateTime createdAt;
+      
+      if (resume != null && resume.getJobPosting() != null) {
+        // 일반 면접: Resume -> JobPosting -> Company
+        com.ssafy.s13p21b204.jobPosting.entity.JobPosting jobPosting = resume.getJobPosting();
+        if (jobPosting.getCompany() == null) {
+          log.warn("[ReportService] 보고서 목록 조회 실패 - Company가 null (interviewId: {})", interviewId);
+          continue;
+        }
+        companyName = jobPosting.getCompany().getName();
+        part = jobPosting.getPart();
+        createdAt = report.getCreatedAt() != null ? report.getCreatedAt() : interview.getCreatedAt();
+      } else {
+        // 시연용 면접: companyId로 Company 조회
+        Long companyId = interview.getCompanyId();
+        if (companyId == null) {
+          log.warn("[ReportService] 보고서 목록 조회 실패 - companyId가 null (interviewId: {})", interviewId);
+          continue;
+        }
+        com.ssafy.s13p21b204.company.entity.Company company = companyRepository.findById(companyId)
+            .orElse(null);
+        if (company == null) {
+          log.warn("[ReportService] 보고서 목록 조회 실패 - Company가 없음 (companyId: {}, interviewId: {})", 
+              companyId, interviewId);
+          continue;
+        }
+        companyName = company.getName();
+        // 시연용 면접은 part 정보가 없으므로 기본값 사용
+        part = Part.SOFTWARE;
+        createdAt = report.getCreatedAt() != null ? report.getCreatedAt() : interview.getCreatedAt();
       }
 
       // ReportResponseSummaryDto 생성
       ReportResponseSummaryDto summaryDto = new ReportResponseSummaryDto(
           report.getReportId(),
-          jobPosting.getCompany().getName(),
-          jobPosting.getPart(),
-          report.getCreatedAt() != null ? report.getCreatedAt() : interview.getCreatedAt()
+          companyName,
+          part,
+          createdAt
       );
 
       reportSummaries.add(summaryDto);
     }
 
-    // Step 6: 최신순 정렬 (createdAt 기준 내림차순)
+    // Step 9: 최신순 정렬 (createdAt 기준 내림차순)
     reportSummaries.sort((a, b) -> {
       LocalDateTime aCreatedAt = a.createdAt();
       LocalDateTime bCreatedAt = b.createdAt();
@@ -632,17 +682,23 @@ public class ReportServiceImpl implements ReportService {
       throw ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.REPORT_NOT_FOUND);
     }
 
-    // Step 3: Interview 조회 및 권한 확인
-    Interview interview = interviewRepository.findByIdWithResume(report.getInterviewId())
+    // Step 3: Interview 조회 및 권한 확인 (시연용 면접도 포함)
+    Interview interview = interviewRepository.findById(report.getInterviewId())
         .orElseThrow(() -> {
           log.warn("[ReportService] 인터뷰 조회 실패 - interviewId={}", report.getInterviewId());
           return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
         });
 
     Resume resume = interview.getResume();
-    if (resume == null || !resume.getUserId().equals(userId)) {
-      log.warn("[ReportService] 보고서 삭제 실패 - 접근 권한 없음 (reportId: {}, userId: {})", reportId, userId);
-      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    if (resume != null) {
+      // 일반 면접: userId 확인
+      if (!resume.getUserId().equals(userId)) {
+        log.warn("[ReportService] 보고서 삭제 실패 - 접근 권한 없음 (reportId: {}, userId: {})", reportId, userId);
+        throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+      }
+    } else {
+      // 시연용 면접: 권한 검증 생략 (모든 사용자가 삭제 가능)
+      log.info("[ReportService] 시연용 면접 - 권한 검증 생략");
     }
 
     // Step 4: 소프트 딜리트 수행
@@ -664,18 +720,35 @@ public class ReportServiceImpl implements ReportService {
       return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.REPORT_NOT_FOUND);
     });
 
-    // Interview 조회 및 권한 확인
-    Interview interview = interviewRepository.findByIdWithResume(report.getInterviewId())
-        .orElseThrow(() -> {
-          log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 인터뷰 없음 (interviewId: {})",
-              report.getInterviewId());
-          return ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
-        });
+    // Interview 조회 및 권한 확인 (시연용 면접도 포함)
+    Long interviewId = report.getInterviewId();
+    log.info("[ReportService] 인터뷰 조회 시도 - interviewId: {}", interviewId);
+    
+    Optional<Interview> interviewOpt = interviewRepository.findById(interviewId);
+    if (interviewOpt.isEmpty()) {
+      log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 인터뷰 없음 (interviewId: {})", interviewId);
+      // 디버깅: findAll로 확인
+      List<Interview> allInterviews = interviewRepository.findAll();
+      log.warn("[ReportService] 디버깅 - 전체 인터뷰 수: {}, interviewId 목록: {}", 
+          allInterviews.size(), 
+          allInterviews.stream().map(Interview::getInterviewId).collect(Collectors.toList()));
+      throw ApiException.of(HttpStatus.NOT_FOUND, ErrorMessage.INTERVIEW_NOT_FOUND);
+    }
+    
+    Interview interview = interviewOpt.get();
+    log.info("[ReportService] 인터뷰 조회 성공 - interviewId: {}, resume: {}", 
+        interviewId, interview.getResume() != null ? "있음" : "null(시연용)");
 
     Resume resume = interview.getResume();
-    if (resume == null || !resume.getUserId().equals(userId)) {
-      log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 접근 권한 없음");
-      throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+    if (resume != null) {
+      // 일반 면접: userId 확인
+      if (!resume.getUserId().equals(userId)) {
+        log.warn("[ReportService] 질문별 평균 심박 조회 실패 - 접근 권한 없음");
+        throw ApiException.of(HttpStatus.FORBIDDEN, ErrorMessage.ACCESS_DENIED);
+      }
+    } else {
+      // 시연용 면접: 권한 검증 생략 (모든 사용자가 조회 가능)
+      log.info("[ReportService] 시연용 면접 - 권한 검증 생략");
     }
 
     // 위임 실행
