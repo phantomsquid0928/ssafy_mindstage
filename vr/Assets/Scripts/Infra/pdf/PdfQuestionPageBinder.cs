@@ -16,7 +16,8 @@ public class PdfQuestionPageBinder : MonoBehaviour
     public void Bind(
         int questionIndex,
         QnaItemDto main,
-        IList<QnaItemDto> followUps)
+        IList<QnaItemDto> followUps,
+        int avgBpm)
     {
         if (!contentRoot || !qnaItemPrefab || main == null) return;
 
@@ -28,19 +29,27 @@ public class PdfQuestionPageBinder : MonoBehaviour
             // 메인 질문 텍스트가 null 일 수도 있어서 방어
             var q = main.question ?? main.relatedQuestion ?? string.Empty;
 
-            // "질문 1" + 실제 질문 텍스트 같이 보여주고 싶으면 이렇게
-            if (string.IsNullOrEmpty(q))
-                tTitle.SetText($"질문 {questionIndex}");
-            else
-                tTitle.SetText($"질문 {questionIndex}\n{q}");
+            tTitle.SetText($"질문 {questionIndex}");
+
         }
 
         // ----- 평균 심박수 (지금은 문항별 데이터 없으니 자리만 표시) -----
         if (tAvg)
         {
-            tAvg.text = "평균 심박수 : - bpm";
-            var c = tAvg.color;
-            tAvg.color = new Color(c.r, c.g, c.b, 0.5f); // 반투명 처리로 비활성 느낌
+            if (avgBpm > 0)
+            {
+                tAvg.text = $"평균 심박수 : {avgBpm} bpm";
+                // 활성 색상 (필요 시 색상 조정)
+                var c = tAvg.color;
+                tAvg.color = new Color(c.r, c.g, c.b, 1.0f);
+            }
+            else
+            {
+                tAvg.text = "평균 심박수 : - bpm";
+                // 반투명 처리
+                var c = tAvg.color;
+                tAvg.color = new Color(c.r, c.g, c.b, 0.5f);
+            }
         }
 
         // ----- 기존 QnA 아이템 제거 -----

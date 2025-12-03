@@ -315,16 +315,23 @@ namespace App.Auth
 
         public async Task<(bool ok, string accessToken, string message)> RefreshAsync()
         {
+            var savedRefreshToken = PlayerPrefs.GetString(KEY_REFRESH, null);
+            if (string.IsNullOrEmpty(savedRefreshToken))
+            {
+                ClearToken();
+                return (false, null, "리프레시 토큰이 없습니다(클라이언트).");
+            }
+
             var url = $"{_base}/api/auth/refresh";
             using var req = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST);
             req.downloadHandler = new DownloadHandlerBuffer();
             req.SetRequestHeader("Accept", "application/json");
 
-            // 일반적으로 refresh는 쿠키 기반이므로 Authorization 헤더 없어도 됨.
-            // 혹시 서버가 요구하면 아래 주석 해제:
-            // var access = PlayerPrefs.GetString(KEY_ACCESS, null);
-            // if (!string.IsNullOrEmpty(access))
-            //     req.SetRequestHeader("Authorization", $"Bearer {access}");
+            // 서버가 Set-Cookie로 줬던 키 이름("refreshToken")과 동일하게 설정
+            req.SetRequestHeader("Cookie", $"refreshToken={savedRefreshToken}");
+
+            // (만약 서버가 헤더 방식을 원한다면 아래 주석을 사용)
+            // req.SetRequestHeader("Authorization", $"Bearer {savedRefreshToken}");
 
             var op = req.SendWebRequest();
             while (!op.isDone) await Task.Yield();
@@ -333,8 +340,17 @@ namespace App.Auth
             var text = req.downloadHandler?.text?.Trim() ?? "";
             var ctype = req.GetResponseHeader("Content-Type") ?? "";
 
+            // 네트워크/서버 에러 처리
             if (req.result != UnityWebRequest.Result.Success)
+            {
+                // 401이면 리프레시 토큰도 만료된 것 -> 로그아웃 처리
+                if (status == 401)
+                {
+                    ClearToken();
+                    return (false, null, "리프레시 토큰이 만료되었습니다. 다시 로그인해주세요.");
+                }
                 return (false, null, $"HTTP {(long)req.responseCode}: {req.error}");
+            }
 
             if (status is >= 200 and < 300)
             {
@@ -365,11 +381,17 @@ namespace App.Auth
                 if (string.IsNullOrEmpty(newAccess)) newAccess = ExtractCookie(setCookie, "accessToken");
                 if (string.IsNullOrEmpty(newRefresh)) newRefresh = ExtractCookie(setCookie, "refreshToken");
 
-                if (!string.IsNullOrEmpty(newAccess) || !string.IsNullOrEmpty(newRefresh))
+                if (!string.IsNullOrEmpty(newAccess))
                 {
-                    if (!string.IsNullOrEmpty(newAccess)) PlayerPrefs.SetString(KEY_ACCESS, newAccess);
-                    if (!string.IsNullOrEmpty(newRefresh)) PlayerPrefs.SetString(KEY_REFRESH, newRefresh);
+                    PlayerPrefs.SetString(KEY_ACCESS, newAccess);
+                    // 리프레시 토큰도 새로 왔다면 갱신 (Rotation 적용 시)
+                    if (!string.IsNullOrEmpty(newRefresh))
+                    {
+                        PlayerPrefs.SetString(KEY_REFRESH, newRefresh);
+                    }
                     PlayerPrefs.Save();
+
+                    Debug.Log("[Auth] 토큰 재발급 성공");
                     return (true, newAccess, "토큰 재발급 완료");
                 }
 
@@ -378,15 +400,6 @@ namespace App.Auth
 
             // 400/401/404 → 리프레시 토큰 만료/무효. 로컬 토큰 정리 권장.
             ClearToken();
-
-            try
-            {
-                var ar = JsonUtility.FromJson<ApiResult>(text);
-                if (!string.IsNullOrWhiteSpace(ar?.message))
-                    return (false, null, ar.message);
-            }
-            catch { /* ignore */ }
-
             return (false, null, $"토큰 재발급 실패 (HTTP {status})");
         }
 
