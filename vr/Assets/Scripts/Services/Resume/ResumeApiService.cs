@@ -144,7 +144,10 @@ public class ResumeApiService : IResumeService
             var qa = dto.answers[i];
             var qid = (i + 1).ToString(); // 로컬 표시용 가상 questionId
             questions.Add(new Question { id = qid, number = qid, text = qa.question });
-            answers.Add(new AnswerItem { questionId = qid, answer = qa.answer });
+
+            string restoredAnswer = UnsanitizeFromJson(qa.answer);
+
+            answers.Add(new AnswerItem { questionId = qid, answer = restoredAnswer });
         }
 
         return new ResumeDetail
@@ -153,6 +156,13 @@ public class ResumeApiService : IResumeService
             questions = questions.ToArray(),
             answers = answers
         };
+
+        string UnsanitizeFromJson(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return string.Empty;
+            // 저장할 때 변환했던 \\n, \\t를 다시 원래대로 복구
+            return raw.Replace("\\n", "\n").Replace("\\t", "\t");
+        }
     }
 
     // 등록
