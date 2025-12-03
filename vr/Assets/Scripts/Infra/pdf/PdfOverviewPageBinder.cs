@@ -1,6 +1,7 @@
 ﻿using App.Services;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using TMPro;
 using UnityEngine;
 
@@ -24,8 +25,20 @@ public class PdfOverviewPageBinder : MonoBehaviour
         ReportDetailDto data,
         string companyText,
         string jobText,
-        string totalText)
+        string totalText,
+        List<QuestionRange> questionRanges = null
+        )
     {
+        if (tCompany != null) tCompany.text = companyText;
+        if (tJob != null) tJob.text = jobText;
+        if (tTotal != null) tTotal.text = totalText;
+
+        if (tSummary != null)
+        {
+            // 기존 요약 텍스트 바인딩 그대로
+            tSummary.text = ReportDetailController.MdToTmp(data.comment);
+        }
+
         if (tTitle) tTitle.SetText("면접 결과 분석");
 
         if (tCompany) tCompany.SetText(companyText ?? "");
@@ -65,11 +78,68 @@ public class PdfOverviewPageBinder : MonoBehaviour
             radar.SetScores(my, avg);
         }
 
-        // 심박수 차트 (전체 heartBeats)
-        if (data != null && heart != null && data.heartBeats != null)
+        // 심박수 그래프
+        if (heart != null && data.heartBeats != null && data.heartBeats.Count >= 2)
         {
-            heart.SetValues(data.heartBeats);
+            // HeartBeatSampleDto → int bpm 리스트로 변환
+            var beats = new List<int>(data.heartBeats.Count);
+            foreach (var hb in data.heartBeats)
+            {
+                beats.Add(hb.bpm);
+            }
+
+            if (beats.Count >= 2)
+            {
+                int count = beats.Count;
+
+                float sum = 0f;
+                int min = int.MaxValue;
+                int max = int.MinValue;
+
+                for (int i = 0; i < count; i++)
+                {
+                    int v = beats[i];
+                    sum += v;
+                    if (v < min) min = v;
+                    if (v > max) max = v;
+                }
+
+                // 화면 리포트와 동일한 방식으로 기준선/범위 계산
+                int baselineBpm = Mathf.RoundToInt(sum / count);
+
+                float dLower = Mathf.Abs(baselineBpm - min);
+                float dUpper = Mathf.Abs(max - baselineBpm);
+                float d = Mathf.Max(dLower, dUpper);
+
+                int pad = Mathf.Max(2, Mathf.CeilToInt(d * 0.1f));
+                int halfRange = Mathf.CeilToInt(d + pad);
+
+                int yMin = Mathf.Max(40, baselineBpm - halfRange);
+                int yMax = baselineBpm + halfRange;
+
+                // HeartRateChartGraphic 내부에서 이동평균 + 다운샘플링 + 색칠/라인 모두 처리
+                heart.SetValues(beats, baselineBpm, yMin, yMax);
+
+                // 질문별 구간/경계선/라벨까지 함께 적용
+                if (questionRanges != null && questionRanges.Count > 0)
+                {
+                    heart.SetQuestionRanges(questionRanges);
+                }
+                else
+                {
+                    heart.SetQuestionRanges(null);
+                }
+            }
+            else
+            {
+                heart.gameObject.SetActive(false);
+            }
         }
+        else if (heart != null)
+        {
+            heart.gameObject.SetActive(false);
+        }
+
     }
 
     static float[] ToRadarArray(ScoresDto s)
